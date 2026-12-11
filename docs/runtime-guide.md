@@ -4,7 +4,7 @@
 
 ## 1. 启动模式
 
-运行环境以 `package.json` 为准：Node.js 支持 `^22.13.0`、`^24.0.0` 或 `>=26.0.0`，包管理器固定为 `pnpm 12.4.1`。仓库只维护 `pnpm-lock.yaml`，不要运行 `npm install` 重新生成 `package-lock.json`。
+运行环境以 `package.json` 为准：Node.js 支持 `^22.22.2`、`^24.15.0` 或 `>=26.0.0`，Node.js 26 及以上若缺少 Corepack 可执行 `npm install -g corepack`。包管理器固定为 `pnpm 12.4.1`。仓库只维护 `pnpm-lock.yaml`，不要运行 `npm install` 重新生成 `package-lock.json`。
 
 `package.json` 当前提供以下脚本：
 
@@ -144,9 +144,15 @@ Vite 8 使用 Rolldown 打包并由 Oxc 完成转换和压缩。项目统一使�
 | `VITE_ENABLE_MOCK`            | 在开发模式下启用 Mock          |
 | `VITE_ENABLE_MOCK_FALLBACK`   | 在开发模式下启用 Mock fallback |
 | `VITE_NOTIFICATION_WS_URL`    | 显式指定通知 WebSocket 地址    |
-| `VITE_IFRAME_ALLOWED_ORIGINS` | 限制 iframe 可访问源           |
+| `VITE_IFRAME_ALLOWED_ORIGINS` | 外部 iframe 可访问源，以逗号分隔，默认仅同源 |
 | `VITE_DEV_USERNAME`           | 开发环境默认用户名             |
 | `VITE_DEV_PASSWORD`           | 开发环境默认密码               |
+
+### Nginx 部署
+
+若菜单要在管理端内嵌外站，请在构建时把外站的 origin 加入 `VITE_IFRAME_ALLOWED_ORIGINS`，并在 `nginx.conf.final` 的 `$admin_frame_sources` 中列出相同来源。环境变量以逗号分隔，CSP 以空格分隔。对于 `https://docs.example.com,https://reports.example.com`，对应配置为 `set $admin_frame_sources "'self' https://docs.example.com https://reports.example.com";`。同时确认外站允许管理端页面嵌入。
+
+样例将请求频率和并发连接拒绝状态统一设为 HTTP 429，管理端会显示本地化限流提示。把其他网关放在 Nginx 前面时，网关也应使用 429 表示限流，并在能确定等待时间时返回 `Retry-After`。
 
 ## 8. 主题与国际化
 

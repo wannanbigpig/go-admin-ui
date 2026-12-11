@@ -84,7 +84,7 @@ src
 
 ## 环境要求
 
-- `Node.js ^22.13.0、^24.0.0 或 >= 26.0.0`
+- `Node.js ^22.22.2、^24.15.0 或 >= 26.0.0`
 - `pnpm 12.4.1`（由 `packageManager` 固定）
 
 项目只维护 `pnpm-lock.yaml`，并统一使用 TypeScript 6 稳定版，确保与 Vue、`vue-tsc` 和 ESLint 工具链保持在同一条受支持链路上。
@@ -94,6 +94,8 @@ src
 ### 1. 安装依赖
 
 ```bash
+# Node.js 25 起不附带 Corepack，首次使用时安装
+command -v corepack >/dev/null || npm install -g corepack
 corepack pnpm install --frozen-lockfile
 ```
 
@@ -154,6 +156,8 @@ corepack pnpm run test:coverage
 - `VITE_DEV_USERNAME`
 - `VITE_DEV_PASSWORD`
 
+使用 Nginx 样例并启用外部 iframe 时，将相同的来源写入 `VITE_IFRAME_ALLOWED_ORIGINS` 和 Nginx 的 CSP。
+
 详细说明见 [docs/runtime-guide.md](docs/runtime-guide.md)。
 
 ## 运行机制摘要
@@ -190,5 +194,7 @@ corepack pnpm run build:production
 ## 许可证
 
 [MIT](LICENSE)
+
+管理端 v0.11.0 与后端 v0.11.0 配套。双方要求对端版本 `>=0.11.0 <0.12.0`。需要保留旧业务库的 v0.10.x 部署应继续使用相匹配的前后端。[v0.11.0 升级与回滚说明](docs/upgrades/0.11.0.md)
 
 版本仅在 `package.json` 手工维护，兼容范围和升级说明入口在 `docs/release.json`。发布前运行 `pnpm run check:release`、`pnpm run test:release`；构建输出 `build-info.json`。后台与后端独立发布；官网不维护独立版本，API 文档可切换后端正式 Release，自动发现并核对配套后台 Tag，在线阅读对应资料；已发布版本与实际部署版本分别核对，详见 [版本与升级策略](docs/compatibility.md)。

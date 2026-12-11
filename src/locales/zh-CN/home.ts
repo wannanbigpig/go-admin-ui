@@ -8,6 +8,10 @@ export default {
     unknown: '未知',
     dashboard: {
         today: '今日工作台',
+        lunarDate: '农历 {month}月{day}',
+        lunarLeapDate: '农历 闰{month}月{day}',
+        showAnalogClock: '切换为圆钟',
+        showDigitalClock: '切换为数字时钟',
         greeting: '{name}，欢迎回来',
         summary: '这里优先展示你的登录信息和最近操作；拥有相应权限时，还会展示全局运营指标与系统状态。',
         refresh: '刷新数据',
@@ -33,6 +37,8 @@ export default {
         shortcuts: '快捷入口',
         todoTitle: '待办事项',
         activityTitle: '我的最近操作',
+        myWork: '我的工作',
+        diagnostics: '请求诊断',
         activity: {
             subtitle: '聚焦我的重要操作、异常结果和高风险事件',
             viewAll: '查看全部',
@@ -77,9 +83,10 @@ export default {
         },
         errorCodes: {
             title: '错误响应状态码分布',
+            visibleTotal: '当前错误数',
             empty: '暂无错误响应状态码数据',
             statusCode: '状态码',
-            count: '次数',
+            count: '{count} 次',
         },
         storage: {
             title: '存储占用',
@@ -98,6 +105,7 @@ export default {
             },
         },
         range: {
+            label: '趋势与诊断',
             sevenDays: '7 天',
             thirtyDays: '30 天',
             custom: '自定义',

@@ -165,91 +165,112 @@
             </template>
         </xl-pro-table>
 
-        <!-- 详情抽屉 -->
-        <el-drawer v-model="showDetailDrawer" :title="t('log.request.detailTitle')" direction="rtl" size="min(100vw, var(--xl-drawer-lg))">
+        <el-drawer v-model="showDetailDrawer" class="xl-detail-drawer" :title="t('log.request.detailTitle')" direction="rtl" size="min(100vw, var(--xl-drawer-lg))" destroy-on-close>
             <div v-loading="detailLoading" :element-loading-text="t('log.request.loadingText')" class="detail-content">
                 <template v-if="currentDetail">
-                    <DetailGrid :title="t('common.labels.basicInfo')">
-                        <DetailItem :label="t('log.request.operationName')" :span="2">{{ currentDetail.operation_name || '-' }}</DetailItem>
-                        <DetailItem v-if="adminDetail" :label="t('log.request.requestId')" :span="2">{{ currentDetail.request_id || '-' }}</DetailItem>
-                        <DetailItem v-if="adminDetail" :label="t('log.request.operationApi')" :span="2">
-                            <el-tag :type="getMethodTagType(currentDetail.method)" class="xl-m-right-10">{{ currentDetail.method || '-' }}</el-tag>
-                            {{ currentDetail.base_url || '-' }}
-                        </DetailItem>
-                        <DetailItem v-if="adminDetail" :label="t('log.request.requestKind')">
-                            <el-tag v-if="currentDetail.request_kind" :type="getRequestKindTagType(currentDetail.request_kind)">
-                                {{ getRequestKindText(currentDetail.request_kind) }}
-                            </el-tag>
-                            <span v-else>-</span>
-                        </DetailItem>
-                        <DetailItem :label="t('log.request.operationStatus')">
-                            <el-tag :type="currentDetail.operation_status === 0 ? 'success' : 'danger'">
+                    <DetailHero :title="currentDetail.operation_name || '-'" :subtitle="[adminDetail?.operator_account, currentDetail.created_at].filter(Boolean).join(' · ')">
+                        <template #icon>
+                            <el-icon><Document /></el-icon>
+                        </template>
+                        <template #status>
+                            <el-tag :aria-label="t('log.request.operationStatus')" :type="currentDetail.operation_status === 0 ? 'success' : 'danger'">
                                 {{ currentDetail.operation_status === 0 ? t('common.status.success') : t('common.status.failed') }}
                             </el-tag>
-                        </DetailItem>
-                        <DetailItem :label="t('log.request.duration')">{{ formatExecutionTimeDisplay(currentDetail) }}</DetailItem>
-                        <DetailItem v-if="adminDetail" :label="t('log.request.executionTimeScope')">
-                            <el-tag v-if="currentDetail.execution_time_scope" size="small" effect="plain" :type="getExecutionTimeScopeTagType(currentDetail.execution_time_scope)">
-                                {{ getExecutionTimeScopeText(currentDetail.execution_time_scope) }}
-                            </el-tag>
-                            <span v-else>-</span>
-                        </DetailItem>
-                        <DetailItem v-if="adminDetail" :label="t('log.request.responseCode')">
-                            <el-tag :type="getResponseStatusTagType(currentDetail.response_status)">{{ currentDetail.response_status || '-' }}</el-tag>
-                        </DetailItem>
+                        </template>
+                    </DetailHero>
+                    <div v-if="adminDetail" class="request-endpoint" :aria-label="t('log.request.operationApi')">
+                        <el-tag :type="getMethodTagType(adminDetail.method)">{{ adminDetail.method || '-' }}</el-tag>
+                        <code>{{ adminDetail.base_url || '-' }}</code>
+                    </div>
+                    <DetailMetrics :items="detailMetrics" />
+                    <DetailGrid variant="plain" :title="t('log.request.requestInfo')" class="drawer-section">
+                        <DetailItem v-if="adminDetail" :label="t('log.request.requestId')" :span="2"><CodeValue :value="adminDetail.request_id" :label="t('log.request.requestId')" /></DetailItem>
                         <DetailItem :label="t('common.labels.ipAddress')" :span="2">{{ formatIpAddress(currentDetail.ip, currentDetail.ip_location) }}</DetailItem>
-                        <DetailItem v-if="adminDetail" :label="t('log.request.operatorAccount')">{{ currentDetail.operator_account || '-' }}</DetailItem>
-                        <DetailItem v-if="adminDetail" :label="t('log.request.operatorName')">{{ currentDetail.operator_name || '-' }}</DetailItem>
-                        <DetailItem v-if="adminDetail" :label="t('log.request.jwtId')" :span="2">{{ adminDetail.jwt_id || '-' }}</DetailItem>
+                        <DetailItem v-if="adminDetail" :label="t('log.request.operatorAccount')">{{ adminDetail.operator_account || '-' }}</DetailItem>
+                        <DetailItem v-if="adminDetail" :label="t('log.request.operatorName')">{{ adminDetail.operator_name || '-' }}</DetailItem>
+                        <DetailItem v-if="adminDetail" :label="t('log.request.requestKind')">{{ adminDetail.request_kind ? getRequestKindText(adminDetail.request_kind) : '-' }}</DetailItem>
                         <DetailItem :label="t('log.login.os')">{{ currentDetail.os || '-' }}</DetailItem>
                         <DetailItem :label="t('log.login.browser')">{{ currentDetail.browser || '-' }}</DetailItem>
                         <DetailItem :label="t('log.request.createdAt')" :span="2">{{ currentDetail.created_at || '-' }}</DetailItem>
-                        <DetailItem v-if="adminDetail" :label="t('log.request.userAgent')" :span="2">{{ currentDetail.user_agent || '-' }}</DetailItem>
                     </DetailGrid>
-
-                    <section v-if="selfDetail?.change_summary?.has_changes" class="self-change-summary">
-                        <div class="self-change-summary__title">{{ t('log.request.changeSummary') }}</div>
-                        <ul class="self-change-summary__items" data-testid="self-change-summary">
-                            <li v-for="(item, index) in selfDetail.change_summary.items" :key="index">{{ formatSelfChangeItem(item) }}</li>
+                    <section v-if="selfDetail?.change_summary?.has_changes" class="drawer-section">
+                        <h3 class="drawer-section-title">{{ t('log.request.changeSummary') }}</h3>
+                        <ul v-if="selfChangeRows.length" class="self-change-summary" role="list" data-testid="self-change-summary">
+                            <li v-for="(item, index) in selfChangeRows" :key="index" class="self-change-summary__row" :class="{ 'self-change-summary__row--action': item.change_type === ChangeKind.action }">
+                                <span class="self-change-summary__label">{{ item.label }}</span>
+                                <span v-if="item.change_type === ChangeKind.created" class="self-change-summary__value" :class="{ 'is-unset': item.after === unsetChangeText }">
+                                    {{ item.after }}
+                                </span>
+                                <I18nT v-else-if="item.change_type === ChangeKind.updated" keypath="log.request.changeUpdated" scope="global" tag="span">
+                                    <template #before>{{ item.before }}</template>
+                                    <template #after>
+                                        <span class="self-change-summary__value" :class="{ 'is-unset': item.after === unsetChangeText }">{{ item.after }}</span>
+                                    </template>
+                                </I18nT>
+                                <I18nT v-else-if="item.change_type === ChangeKind.removed" keypath="log.request.changeRemoved" scope="global" tag="span">
+                                    <template #before>{{ item.before }}</template>
+                                </I18nT>
+                                <span v-else-if="item.change_type !== ChangeKind.action">{{ t('log.request.changeProtected') }}</span>
+                            </li>
                         </ul>
                         <p v-if="selfDetail.change_summary.omitted_count" class="self-change-summary__note">
                             {{ t('log.request.changeOmitted', { count: selfDetail.change_summary.omitted_count }) }}
                         </p>
-                        <p v-if="!selfDetail.change_summary.items.length && !selfDetail.change_summary.omitted_count" class="self-change-summary__note">
+                        <p v-else-if="!selfChangeRows.length" class="self-change-summary__note">
                             {{ t('log.request.changeUnknown') }}
                         </p>
                     </section>
 
-                    <el-divider v-if="adminDetail" />
-
-                    <el-collapse v-if="adminDetail" v-model="activeCollapse">
-                        <el-collapse-item v-if="adminDetail.request_headers" name="requestHeaders" :title="t('log.request.requestHeaders')">
-                            <pre class="json-content">{{ formatJson(adminDetail.request_headers) }}</pre>
-                        </el-collapse-item>
-                        <el-collapse-item v-if="adminDetail.request_query" name="requestQuery" :title="t('log.request.requestQuery')">
-                            <pre class="json-content">{{ formatJson(adminDetail.request_query) }}</pre>
-                        </el-collapse-item>
-                        <el-collapse-item v-if="adminDetail.request_body" name="requestBody" :title="t('log.request.requestBody')">
-                            <pre class="json-content">{{ formatJson(adminDetail.request_body) }}</pre>
-                        </el-collapse-item>
-                        <el-collapse-item v-if="adminDetail.response_header" name="responseHeader" :title="t('log.request.responseHeader')">
-                            <pre class="json-content">{{ formatJson(adminDetail.response_header) }}</pre>
-                        </el-collapse-item>
-                        <el-collapse-item name="responseBody" :title="t('log.request.responseBody')">
-                            <pre class="json-content">{{ formatJson(adminDetail.response_body || '') }}</pre>
-                        </el-collapse-item>
-                        <el-collapse-item v-if="adminDetail.change_diff" name="changeDiff" :title="t('log.request.changeDiff')">
-                            <pre class="json-content">{{ formatJson(adminDetail.change_diff) }}</pre>
-                        </el-collapse-item>
-                    </el-collapse>
+                    <template v-if="adminDetail">
+                        <el-collapse v-model="activeCollapse" class="drawer-disclosures">
+                            <el-collapse-item name="terminal" :title="t('log.request.terminalSession')">
+                                <DetailGrid variant="plain" :columns="1">
+                                    <DetailItem :label="t('log.request.jwtId')"><CodeValue :value="adminDetail.jwt_id" :label="t('log.request.jwtId')" /></DetailItem>
+                                    <DetailItem :label="t('log.request.userAgent')">{{ adminDetail.user_agent || '-' }}</DetailItem>
+                                </DetailGrid>
+                            </el-collapse-item>
+                        </el-collapse>
+                        <el-tabs v-model="activeDetailTab" class="request-data-tabs">
+                            <el-tab-pane name="request" :label="t('log.request.requestData')">
+                                <template v-for="field in requestDataFields" :key="field.key">
+                                    <section v-if="adminDetail[field.key]" class="request-data-section">
+                                        <h4>{{ t(field.label) }}</h4>
+                                        <pre class="drawer-code">{{ formatJson(adminDetail[field.key] || '') }}</pre>
+                                    </section>
+                                </template>
+                                <el-empty v-if="!adminDetail.request_headers && !adminDetail.request_query && !adminDetail.request_body" :description="t('common.noData')" :image-size="64" />
+                            </el-tab-pane>
+                            <el-tab-pane name="response" :label="t('log.request.responseBody')" lazy>
+                                <section v-if="adminDetail.response_header" class="request-data-section">
+                                    <h4>{{ t('log.request.responseHeader') }}</h4>
+                                    <pre class="drawer-code">{{ formatJson(adminDetail.response_header) }}</pre>
+                                </section>
+                                <pre class="drawer-code">{{ formatJson(adminDetail.response_body || '') }}</pre>
+                            </el-tab-pane>
+                            <el-tab-pane name="audit" :label="t('log.request.auditChanges')" lazy>
+                                <pre v-if="adminDetail.change_diff" class="drawer-code">{{ formatJson(adminDetail.change_diff) }}</pre>
+                                <el-empty v-else :description="t('common.noData')" :image-size="64" />
+                            </el-tab-pane>
+                        </el-tabs>
+                    </template>
                 </template>
             </div>
+            <template #footer>
+                <div class="drawer-footer-actions">
+                    <el-button @click="showDetailDrawer = false">{{ t('common.actions.close') }}</el-button>
+                </div>
+            </template>
         </el-drawer>
     </div>
 </template>
 
 <script setup lang="ts">
+import { ProtocolKind, TimeScope, AuditScope, ChangeKind } from '@/constants/businessEnums'
 import PageHeading from '@/components/pageHeading/index.vue'
+import DetailHero from '@/components/detailDrawer/DetailHero.vue'
+import DetailMetrics from '@/components/detailDrawer/DetailMetrics.vue'
+import CodeValue from '@/components/detailDrawer/CodeValue.vue'
+import { Document } from '@element-plus/icons-vue'
 import DetailGrid from '@/components/detailGrid/index.vue'
 import DetailItem from '@/components/detailGrid/DetailItem.vue'
 import xlCollapsibleSearchBtn from '@/components/collapsibleSearchBtn/index.vue'
@@ -267,8 +288,8 @@ import { Logger } from '@/utils/logger'
 import { EXECUTION_TIME_SCOPE_ALL_VALUE, EXECUTION_TIME_SCOPE_FILTER_OPTIONS, LOG_METHOD_OPTIONS, REQUEST_KIND_ALL_VALUE, REQUEST_KIND_FILTER_OPTIONS } from '@/modules/log/model'
 import { parseRequestLogRouteQuery } from '@/modules/dashboard/activity'
 import type { TableColumn } from '@/types/common'
-import type { ExecutionTimeScope, RequestKind, RequestLog, RequestLogChangeSummaryItem, RequestLogSelfDetail, RequestLogSelfScope } from '@/types/log'
-import { useI18n } from 'vue-i18n'
+import type { ExecutionTimeScope, RequestKind, RequestLog, RequestLogSelfDetail, RequestLogSelfScope } from '@/types/log'
+import { I18nT, useI18n } from 'vue-i18n'
 
 const props = withDefaults(
     defineProps<{
@@ -288,13 +309,13 @@ const requestKindOptions = REQUEST_KIND_FILTER_OPTIONS
 const executionTimeScopeOptions = EXECUTION_TIME_SCOPE_FILTER_OPTIONS
 const methodOptions = LOG_METHOD_OPTIONS
 const selfScopeOptions: Array<{ value: RequestLogSelfScope; label: string }> = [
-    { value: 'regular', label: 'log.request.scopeRegular' },
-    { value: 'all', label: 'log.request.scopeAll' },
-    { value: 'important', label: 'log.request.scopeImportant' },
-    { value: 'changes', label: 'log.request.scopeChanges' },
-    { value: 'failed', label: 'log.request.scopeFailed' },
-    { value: 'high_risk', label: 'log.request.scopeHighRisk' },
-    { value: 'self_reads', label: 'log.request.scopeSelfReads' },
+    { value: AuditScope.regular, label: 'log.request.scopeRegular' },
+    { value: AuditScope.all, label: 'log.request.scopeAll' },
+    { value: AuditScope.important, label: 'log.request.scopeImportant' },
+    { value: AuditScope.changes, label: 'log.request.scopeChanges' },
+    { value: AuditScope.failed, label: 'log.request.scopeFailed' },
+    { value: AuditScope.high_risk, label: 'log.request.scopeHighRisk' },
+    { value: AuditScope.self_reads, label: 'log.request.scopeSelfReads' },
 ]
 
 const {
@@ -324,14 +345,56 @@ const {
     openMaskConfigDialog,
     exportCsv,
 } = useRequestLogPage({ mode })
-if (isSelfMode.value) queryWhere.scope = 'regular'
+if (isSelfMode.value) queryWhere.scope = AuditScope.regular
 
 const handleReset = async () => {
     await resetRequestLogPage()
-    queryWhere.scope = isSelfMode.value ? 'regular' : null
+    queryWhere.scope = isSelfMode.value ? AuditScope.regular : null
 }
+const activeDetailTab = ref('request')
+const requestDataFields = [
+    { key: 'request_headers', label: 'log.request.requestHeaders' },
+    { key: 'request_query', label: 'log.request.requestQuery' },
+    { key: 'request_body', label: 'log.request.requestBody' },
+] as const
+const detailMetrics = computed(() => {
+    if (!currentDetail.value) return []
+    const items = [{ label: t('log.request.duration'), value: formatExecutionTimeDisplay(currentDetail.value) }]
+    if (adminDetail.value) {
+        items.push({ label: t('log.request.httpStatus'), value: String(adminDetail.value.response_status ?? '-') })
+        items.push({ label: t('log.request.executionTimeScope'), value: adminDetail.value.execution_time_scope ? getExecutionTimeScopeText(adminDetail.value.execution_time_scope) : '-' })
+    }
+    return items
+})
+watch([() => currentDetail.value?.id, mode], () => {
+    activeDetailTab.value = 'request'
+})
 const adminDetail = computed(() => (!isSelfMode.value ? (currentDetail.value as RequestLog | null) : null))
 const selfDetail = computed(() => (isSelfMode.value ? (currentDetail.value as RequestLogSelfDetail | null) : null))
+const unsetChangeText = computed(() => t('log.request.changeUnset'))
+// 兼容旧接口对“未设置”占位文案做脱敏后返回的固定结果。
+const legacyUnsetContactText = new Map([
+    ['手机号', '未设置****'],
+    ['Phone number', 'Not**** set'],
+    ['邮箱', '未设***'],
+    ['Email', 'No***'],
+])
+const formatSelfChangeValue = (label: string, value?: string) => {
+    const text = value?.trim()
+    return !text || text === legacyUnsetContactText.get(label) ? unsetChangeText.value : text
+}
+const selfChangeRows = computed(
+    () =>
+        selfDetail.value?.change_summary?.items.map((item) => {
+            const label = item.label.trim()
+            return {
+                ...item,
+                label: label || t('log.request.changeUnknownField'),
+                before: formatSelfChangeValue(label, item.before_text),
+                after: formatSelfChangeValue(label, item.after_text),
+            }
+        }) ?? []
+)
 
 onMounted(async () => {
     const initialQuery = parseRequestLogRouteQuery(route.query)
@@ -356,7 +419,7 @@ watch(mode, async () => {
     if (!isSelfMode.value) await remoteSearchOperators('')
 })
 
-const requestKindValue = computed<string>({
+const requestKindValue = computed<number | ''>({
     get: () => queryWhere.request_kind ?? REQUEST_KIND_ALL_VALUE,
     set: (value) => {
         queryWhere.request_kind = value ? (value as RequestKind) : null
@@ -378,7 +441,7 @@ const remoteSearchOperators = async (keyword: string) => {
     }
 }
 
-const executionTimeScopeValue = computed<string>({
+const executionTimeScopeValue = computed<number | ''>({
     get: () => queryWhere.execution_time_scope ?? EXECUTION_TIME_SCOPE_ALL_VALUE,
     set: (value) => {
         queryWhere.execution_time_scope = value ? (value as ExecutionTimeScope) : null
@@ -387,9 +450,9 @@ const executionTimeScopeValue = computed<string>({
 
 const getRequestKindText = (kind?: RequestKind) => {
     switch (kind) {
-        case 'websocket':
+        case ProtocolKind.websocket:
             return t('log.request.requestKindWebsocket')
-        case 'http':
+        case ProtocolKind.http:
             return t('log.request.requestKindHttp')
         default:
             return '-'
@@ -398,39 +461,21 @@ const getRequestKindText = (kind?: RequestKind) => {
 
 const getExecutionTimeScopeText = (scope?: ExecutionTimeScope) => {
     switch (scope) {
-        case 'request':
+        case TimeScope.request:
             return t('log.request.executionTimeScopeRequest')
-        case 'connection':
+        case TimeScope.connection:
             return t('log.request.executionTimeScopeConnection')
-        case 'none':
+        case TimeScope.none:
             return t('log.request.executionTimeScopeNone')
         default:
             return '-'
     }
 }
 
-const normalizeChangeText = (value?: string) => value?.trim() || t('log.request.changeUnset')
-
-const formatSelfChangeItem = (item: RequestLogChangeSummaryItem) => {
-    const label = item.label.trim() || t('log.request.changeUnknownField')
-    switch (item.change_type) {
-        case 'created':
-            return t('log.request.changeCreated', { label, after: normalizeChangeText(item.after_text) })
-        case 'updated':
-            return t('log.request.changeUpdated', { label, before: normalizeChangeText(item.before_text), after: normalizeChangeText(item.after_text) })
-        case 'removed':
-            return t('log.request.changeRemoved', { label, before: normalizeChangeText(item.before_text) })
-        case 'action':
-            return label
-        default:
-            return t('log.request.changeProtected', { label })
-    }
-}
-
 const formatSelfOperationSummary = (row: RequestLog) => {
     const summary = row.change_summary
     if (summary?.has_changes) {
-        if (summary.items.length === 1 && summary.omitted_count === 0 && summary.items[0].change_type === 'action') {
+        if (summary.items.length === 1 && summary.omitted_count === 0 && summary.items[0].change_type === ChangeKind.action) {
             return summary.items[0].label
         }
         return t('log.request.changeCount', { count: summary.items.length + summary.omitted_count })
@@ -468,8 +513,8 @@ const tableTitle = computed(() => {
             width: 120,
             customRow: true,
             tag: {
-                http: { type: getRequestKindTagType('http'), text: t('log.request.requestKindHttp') },
-                websocket: { type: getRequestKindTagType('websocket'), text: t('log.request.requestKindWebsocket') },
+                [ProtocolKind.http]: { type: getRequestKindTagType(ProtocolKind.http), text: t('log.request.requestKindHttp') },
+                [ProtocolKind.websocket]: { type: getRequestKindTagType(ProtocolKind.websocket), text: t('log.request.requestKindWebsocket') },
             },
         },
         {
@@ -518,6 +563,37 @@ const tableTitle = computed(() => {
 </script>
 
 <style lang="scss" scoped>
+.request-endpoint {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin-top: 20px;
+    padding: 12px 14px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 6px;
+    background: var(--el-fill-color-extra-light);
+    code {
+        min-width: 0;
+        overflow-wrap: anywhere;
+        line-height: 1.7;
+        font-size: 13px;
+    }
+    .el-tag {
+        flex-shrink: 0;
+    }
+}
+.request-data-tabs {
+    margin-top: 20px;
+}
+.request-data-section {
+    margin-bottom: 20px;
+    h4 {
+        font-size: 13px;
+        margin: 0 0 10px;
+        font-weight: 500;
+    }
+}
+
 .request-log-duration {
     display: inline-flex;
     align-items: center;
@@ -530,49 +606,58 @@ const tableTitle = computed(() => {
     width: 100%;
 }
 .detail-content {
-    .json-content {
-        background-color: var(--el-fill-color-light);
-        padding: 15px;
-        border-radius: var(--xl-radius-sm);
-        font-size: var(--xl-font-sm);
-        line-height: 1.6;
-        overflow-x: auto;
-        white-space: pre-wrap;
-    }
+    min-width: 0;
 }
 
 .self-change-summary {
-    margin-top: var(--xl-space-4);
-    padding: var(--xl-space-4);
-    border-radius: var(--xl-radius-sm);
-    background: var(--el-fill-color-light);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: var(--xl-radius-md);
+    background: var(--el-bg-color);
     color: var(--el-text-color-regular);
+    font-size: var(--xl-font-md);
+    line-height: 1.6;
 
-    &__title {
-        margin-bottom: var(--xl-space-2);
-        color: var(--el-text-color-primary);
-        font-weight: 600;
+    &__row {
+        display: grid;
+        grid-template-columns: clamp(72px, 22%, 112px) minmax(0, 1fr);
+        align-items: baseline;
+        gap: var(--xl-space-3);
+        padding: var(--xl-space-2) var(--xl-space-3);
+        overflow-wrap: anywhere;
     }
 
-    &__items {
-        display: grid;
-        gap: var(--xl-space-2);
-        margin: 0;
-        padding: 0;
-        list-style: none;
+    &__row + &__row {
+        border-top: 1px solid var(--el-border-color-lighter);
+    }
 
-        li {
-            padding: var(--xl-space-2) var(--xl-space-3);
-            border-radius: var(--xl-radius-sm);
-            background: var(--el-bg-color);
-            line-height: 1.6;
-            overflow-wrap: anywhere;
+    &__row--action {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    &__label {
+        font-weight: 500;
+    }
+
+    &__value {
+        color: var(--el-text-color-primary);
+        font-size: var(--el-font-size-base);
+        font-weight: 500;
+
+        &.is-unset {
+            color: inherit;
+            font-size: inherit;
+            font-weight: 400;
         }
     }
 
     &__note {
         margin: var(--xl-space-2) 0 0;
-        color: var(--el-text-color-secondary);
+        color: var(--el-text-color-regular);
+        font-size: var(--xl-font-md);
+        line-height: 1.6;
     }
 }
 

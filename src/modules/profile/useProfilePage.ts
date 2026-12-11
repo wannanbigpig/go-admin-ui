@@ -1,3 +1,4 @@
+import { OTPPurpose } from '@/constants/businessEnums'
 import { onMounted, onBeforeUnmount, reactive, ref, computed } from 'vue'
 import { Logger } from '@/utils/logger'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
@@ -234,7 +235,7 @@ export function useProfilePage() {
         if (required !== true) return
         codeSending.value = true
         try {
-            const result = await requestProfileCode({ purpose: 'password' })
+            const result = await requestProfileCode({ purpose: OTPPurpose.password })
             if (!isCurrentSession()) return
             formData.sms_challenge_id = result.challenge_id
             formData.sms_code = ''
@@ -314,7 +315,7 @@ export function useProfilePage() {
         phoneCodeSending.value = true
         try {
             const result = await requestProfileCode({
-                purpose: 'phone', country_code: phoneData.country_code,
+                purpose: OTPPurpose.phone, country_code: phoneData.country_code,
                 phone_number: phoneData.phone_number, current_password: phoneData.current_password,
             })
             if (!isCurrentSession()) return

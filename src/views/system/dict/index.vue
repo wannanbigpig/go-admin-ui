@@ -117,7 +117,7 @@
         <xl-drawer v-model="showItemDrawer" :title="itemFormTitle" :formRef="itemFormRef" :onConfirm="submitItemForm" :isSubmitting="itemSubmitting" size="md">
             <el-form ref="itemFormRef" :model="itemFormData" :rules="itemFormRules" label-width="auto">
                 <el-form-item :label="t('system.dict.typeCode')" prop="type_code">
-                    <el-select v-model="itemFormData.type_code" filterable>
+                    <el-select v-model="itemFormData.type_code" filterable @change="itemFormData.value = ''">
                         <el-option v-for="type in typeOptions" :key="type.type_code" :label="`${type.type_name} (${type.type_code})`" :value="type.type_code" />
                     </el-select>
                 </el-form-item>
@@ -127,7 +127,15 @@
                 <el-row :gutter="16">
                     <el-col :span="12">
                         <el-form-item :label="t('system.dict.itemValue')" prop="value">
-                            <el-input v-model.trim="itemFormData.value" />
+                            <el-input-number
+                                v-if="isNumericDictionary(itemFormData.type_code)"
+                                :model-value="typeof itemFormData.value === 'number' ? itemFormData.value : undefined"
+                                :min="0"
+                                :max="255"
+                                :precision="0"
+                                @update:model-value="itemFormData.value = $event ?? ''"
+                            />
+                            <el-input v-else v-model.trim="itemFormData.value" />
                         </el-form-item>
                     </el-col>
                     <el-col :span="12">
@@ -183,7 +191,7 @@ import { usePermission } from '@/composables/usePermission'
 import { invalidateDictOptionsCache, useDictOptions } from '@/composables/useDictOptions'
 import { validateFormSafely } from '@/modules/shared/form'
 import { createLocaleTextMap, createDictTypeQuery, createDictItemQuery } from '@/modules/system/model'
-import { SYSTEM_DICT_TYPES, commonStatusFallbackOptions, yesNoFallbackOptions } from '@/modules/system/dictOptions'
+import { SYSTEM_DICT_TYPES, isNumericDictionary, commonStatusFallbackOptions, yesNoFallbackOptions } from '@/modules/system/dictOptions'
 import { fetchDictTypeList, fetchDictTypeDetail, addDictType, modifyDictType, removeDictType, fetchDictItemList, addDictItem, modifyDictItem, removeDictItem } from '@/modules/system/service'
 import { mergeI18nField } from '@/modules/shared/i18n'
 import type { DictType, DictItem } from '@/types/system'
@@ -191,7 +199,7 @@ import type { ProTableColumns } from '@/components/proTable/types'
 import { Logger } from '@/utils/logger'
 import { CONFIRM_DIALOG_TITLE } from '@/constants/messages'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { getButtonInfoFull } = usePermission()
 
 const updateButtonInfo = getButtonInfoFull('sysDict:update')
@@ -252,10 +260,28 @@ const {
     },
 })
 
-const typeOptions = computed(() => typeList.value)
+const typeOptions = ref<DictType[]>([])
+const loadTypeOptions = async () => {
+    try {
+        const options: DictType[] = []
+        let page = 1
+        let total = 0
+        do {
+            const result = await fetchDictTypeList({ page, per_page: 200 })
+            options.push(...result.list)
+            total = result.total
+            if (!result.list.length) break
+            page += 1
+        } while (options.length < total)
+        typeOptions.value = options
+        syncSelectedTypeCode()
+    } catch (error) {
+        Logger.error('获取字典类型选项失败:', error)
+    }
+}
 
 const syncSelectedTypeCode = () => {
-    const list = typeList.value
+    const list = typeOptions.value
     if (selectedTypeCode.value && list.some((item) => item.type_code === selectedTypeCode.value)) {
         itemQuery.type_code = selectedTypeCode.value
         return
@@ -266,7 +292,7 @@ const syncSelectedTypeCode = () => {
 }
 
 watch(
-    () => typeList.value,
+    () => typeOptions.value,
     () => {
         syncSelectedTypeCode()
     }
@@ -281,8 +307,8 @@ watch(selectedTypeCode, async (value) => {
 
 watch(activeTab, async (tab) => {
     if (tab === 'item') {
-        if (typeList.value.length === 0) {
-            await getTypeList()
+        if (typeOptions.value.length === 0) {
+            await loadTypeOptions()
         }
         syncSelectedTypeCode()
         await handleItemSearch()
@@ -335,7 +361,7 @@ const currentItemId = ref<number | string | null>(null)
 const itemFormData = reactive({
     type_code: '',
     label_i18n: createLocaleTextMap(),
-    value: '',
+    value: '' as string | number,
     color: '',
     tag_type: '',
     is_default: 0,
@@ -364,7 +390,19 @@ const itemFormRules = computed(() => ({
     ],
 }))
 
+let detailRequest = 0
+watch(
+    showTypeDrawer,
+    (opened) => {
+        if (!opened) {
+            detailRequest++
+        }
+    },
+    { flush: 'sync' }
+)
+
 const resetTypeForm = () => {
+    detailRequest++
     currentTypeId.value = null
     Object.assign(typeFormData, {
         type_code: '',
@@ -396,41 +434,49 @@ const resetItemForm = () => {
     })
 }
 
-const openCreateDrawer = () => {
+const openCreateDrawer = async () => {
     if (activeTab.value === 'type') {
         resetTypeForm()
         showTypeDrawer.value = true
+        await nextTick()
+        typeFormRef.value?.setInitialValues(typeFormData)
         return
     }
     resetItemForm()
     showItemDrawer.value = true
+    await nextTick()
+    itemFormRef.value?.setInitialValues(itemFormData)
 }
 
 const openEditTypeDrawer = async (row: DictType) => {
     resetTypeForm()
-    currentTypeId.value = row.id
+    const request = detailRequest
     try {
         const detail = await fetchDictTypeDetail(row.id)
+        if (request !== detailRequest || String(detail.id) !== String(row.id)) return
+        currentTypeId.value = row.id
         Object.assign(typeFormData, {
             type_code: detail.type_code || '',
-            type_name_i18n: mergeI18nField(detail as unknown as Record<string, unknown>, 'type_name_i18n'),
+            type_name_i18n: mergeI18nField(detail as unknown as Record<string, unknown>, 'type_name_i18n', undefined, locale.value),
             status: Number(detail.status ?? 1),
             sort: Number(detail.sort ?? 0),
             remark: detail.remark || '',
         })
         showTypeDrawer.value = true
+        await nextTick()
+        typeFormRef.value?.setInitialValues(typeFormData)
     } catch (error) {
         Logger.error('获取字典类型详情失败:', error)
     }
 }
 
-const openEditItemDrawer = (row: DictItem) => {
+const openEditItemDrawer = async (row: DictItem) => {
     resetItemForm()
     currentItemId.value = row.id
     Object.assign(itemFormData, {
         type_code: row.type_code,
-        label_i18n: mergeI18nField(row as unknown as Record<string, unknown>, 'label_i18n', 'label'),
-        value: row.value || '',
+        label_i18n: mergeI18nField(row as unknown as Record<string, unknown>, 'label_i18n', undefined, locale.value),
+        value: row.value ?? '',
         color: row.color || '',
         tag_type: row.tag_type || '',
         is_default: Number(row.is_default || 0),
@@ -439,6 +485,8 @@ const openEditItemDrawer = (row: DictItem) => {
         remark: row.remark || '',
     })
     showItemDrawer.value = true
+    await nextTick()
+    itemFormRef.value?.setInitialValues(itemFormData)
 }
 
 const submitTypeForm = async () => {
@@ -464,7 +512,7 @@ const submitTypeForm = async () => {
         }
         invalidateDictOptionsCache()
         showTypeDrawer.value = false
-        await getTypeList()
+        await Promise.all([getTypeList(), loadTypeOptions()])
     } catch (error) {
         Logger.error('提交字典类型失败:', error)
     } finally {
@@ -514,7 +562,7 @@ const handleDeleteType = async (row: DictType) => {
         await removeDictType(row.id)
         invalidateDictOptionsCache()
         ElMessage.success(t('common.result.deleteSuccess'))
-        await getTypeList()
+        await Promise.all([getTypeList(), loadTypeOptions()])
         syncSelectedTypeCode()
         await handleItemSearch()
     } catch (error) {
@@ -628,7 +676,7 @@ const itemColumns = computed<ProTableColumns<DictItem>>(() => [
 ])
 
 onMounted(async () => {
-    await Promise.all([loadCommonStatusOptions(), loadYesNoOptions(), getTypeList()])
+    await Promise.all([loadCommonStatusOptions(), loadYesNoOptions(), getTypeList(), loadTypeOptions()])
     if (selectedTypeCode.value) {
         await handleItemSearch()
     }

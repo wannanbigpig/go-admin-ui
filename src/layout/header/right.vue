@@ -110,10 +110,10 @@
 </template>
 
 <script setup lang="ts">
+import { nextTick } from 'vue'
 import router from '@/router'
 import { useAuthStore } from '@/stores/auth'
 import { useSettingStore, type ThemeMode } from '@/stores/setting'
-import { logout } from '@/api/auth'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CANCEL_BUTTON_TEXT, CONFIRM_BUTTON_TEXT, CONFIRM_DIALOG_TITLE, CONFIRM_MESSAGES, RESULT_MESSAGES } from '@/constants/messages'
 import { getImageUrl } from '@/utils/helper'
@@ -121,7 +121,6 @@ import { Logger } from '@/utils/logger'
 import { useI18n } from 'vue-i18n'
 import type { LocaleCode } from '@/types/i18n'
 import { LOCALE_OPTIONS, ENABLE_I18N } from '@/locales'
-import { addDynamicRoutes } from '@/router/dynamicRoutes'
 import { resolveRouteTitle } from '@/utils/routeTitle'
 import NotificationCenter from './notificationCenter.vue'
 
@@ -162,14 +161,10 @@ const handleLogout = async () => {
     }
 
     const redirectUrl = router.currentRoute.value.fullPath
-    try {
-        await logout()
-        ElMessage({ type: 'success', message: t(RESULT_MESSAGES.LOGOUT_SUCCESS) })
-    } catch (error) {
-        Logger.error('退出登录接口失败，继续清理本地状态:', error)
+    if (await authStore.logout(redirectUrl)) {
+        ElMessage.success(t(RESULT_MESSAGES.LOGOUT_SUCCESS))
+    } else {
         ElMessage.warning(t('layout.logoutLocalOnly'))
-    } finally {
-        authStore.logout(redirectUrl)
     }
 }
 
@@ -226,22 +221,26 @@ const updateDocumentTitle = () => {
 const handleLanguageCommand = async (locale: LocaleCode) => {
     if (settingStore.locale === locale) return
 
+    const sessionVersion = authStore.sessionVersion
     settingStore.setLocale(locale)
 
     // 语言切换后，立即为本地静态路由标题触发一次更新
+    await nextTick()
+    if (settingStore.locale !== locale || authStore.sessionVersion !== sessionVersion) return
     updateDocumentTitle()
 
     // 菜单标题由后端按请求语言返回，切换语言后需刷新菜单缓存
     if (!authStore.token) return
 
     try {
-        await authStore.refreshUserInfo()
-        if (authStore.routerData.length > 0) {
-            addDynamicRoutes(authStore.routerData)
-        }
-        // 动态路由和用户信息刷新后，再次更新一次标题，确保动态标题和后端翻译一致
+        await authStore.refreshUserInfo({ force: true })
+        if (settingStore.locale !== locale || authStore.sessionVersion !== sessionVersion) return
+        const current = router.currentRoute.value
+        // 菜单已注册新记录，重新匹配当前 URL 后，标题和面包屑才会读取新的 meta。
+        if (current.meta.isDynamic) await router.replace(current.fullPath)
         updateDocumentTitle()
     } catch (error) {
+        if (settingStore.locale !== locale || authStore.sessionVersion !== sessionVersion) return
         Logger.error('切换语言后刷新菜单失败:', error)
         ElMessage({ type: 'error', message: t(RESULT_MESSAGES.REFRESH_FAILED) })
     }
@@ -249,7 +248,6 @@ const handleLanguageCommand = async (locale: LocaleCode) => {
 </script>
 
 <style lang="scss" scoped>
-@use '@/assets/styles/layout/header.scss' as *;
 
 .xl-right-content {
     display: flex;

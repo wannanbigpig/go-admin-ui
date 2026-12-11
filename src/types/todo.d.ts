@@ -1,8 +1,8 @@
 import type { WithId } from './common'
 
-export type TodoPriority = 'low' | 'normal' | 'high' | 'urgent'
-export type TodoStatus = 'pending' | 'processing' | 'completed' | 'canceled'
-export type TodoDueScope = 'all' | 'overdue' | 'today' | 'upcoming' | 'no_due'
+export type TodoPriority = 1 | 2 | 3 | 4
+export type TodoStatus = 1 | 2 | 3 | 5
+export type TodoDueScope = 0 | 1 | 2 | 3 | 4
 
 export interface TodoItem extends WithId {
     title: string
@@ -27,10 +27,13 @@ export interface TodoListQuery {
     page?: number
     per_page?: number
     keyword?: string
-    status?: TodoStatus | string
+    status?: TodoStatus
+    priority?: TodoPriority
+    source_type?: string
     group_id?: number
-    due_scope?: TodoDueScope | string
-    order_by?: string
+    due_scope?: TodoDueScope
+    sort_by?: 'due_at'
+    sort_order?: 1 | 2
 }
 
 export interface TodoSummary {

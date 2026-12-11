@@ -86,16 +86,17 @@
                 <el-form-item :label="t('permission.department.name')">
                     <el-input :value="currentDeptName" disabled></el-input>
                 </el-form-item>
+                <el-form-item :label="t('common.actions.search')">
+                    <el-input v-model="roleSearch" :placeholder="t('permission.common.searchRoles')" clearable @keydown.enter.prevent="searchRoleOptions(roleSearch)" @clear="searchRoleOptions()" />
+                </el-form-item>
                 <el-form-item :label="t('common.labels.role')" prop="role_ids">
                     <el-transfer
                         v-model="bindRoleData.role_ids"
-                        filterable
-                        :filter-method="filterRole"
+                        v-loading="searchingRoleOptions"
                         :props="{ key: 'id', label: 'name' }"
                         :data="roleOptions"
                         :titles="[t('permission.common.allRoles'), t('permission.common.boundRoles')]"
                         target-order="push"
-                        :filter-placeholder="t('permission.department.roleFilterPlaceholder')"
                     />
                 </el-form-item>
             </el-form>
@@ -113,6 +114,7 @@ import xlActionButton from '@/components/actionButton/index.vue'
 import { onMounted, ref, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { usePermission } from '@/composables/usePermission'
+import { useAuthStore } from '@/stores/auth'
 import { CONFIRM_DIALOG_TITLE, CONFIRM_MESSAGES, RESULT_MESSAGES } from '@/constants/messages'
 import { isProtectedDepartment } from '@/modules/department/model'
 import { removeDepartment } from '@/modules/department/service'
@@ -125,6 +127,7 @@ import type { TableColumn } from '@/types/common'
 import { useI18n } from 'vue-i18n'
 
 const { getButtonInfoFull } = usePermission()
+const auth = useAuthStore()
 const addChildButtonInfo = getButtonInfoFull('department:addChild')
 const addButtonInfo = getButtonInfoFull('department:add')
 const updateButtonInfo = getButtonInfoFull('department:update')
@@ -154,7 +157,7 @@ const handleResetWrapper = () => {
 
 const { showDrawer, formDataRef, formTitle, currentIndex, isSubmitting, detailLoading, isProtectedEditingDepartment, formData, getDynamicRules, filteredParentOptions, openEditDrawer, handleAddChild, editConfirmSubmit } =
     useDepartmentForm({ departmentOptions, getChildrenIds, refreshList: getList })
-const { showBindRoleDrawer, bindRoleFormRef, isBindingRole, currentDeptName, roleOptions, roleOptionsLoading, bindRoleData, bindRoleRules, filterRole, handleBindRole, bindRoleConfirmSubmit } = useDepartmentRoleBinding({
+const { showBindRoleDrawer, bindRoleFormRef, isBindingRole, currentDeptName, roleOptions, roleOptionsLoading, roleSearch, searchingRoleOptions, searchRoleOptions, bindRoleData, bindRoleRules, handleBindRole, bindRoleConfirmSubmit } = useDepartmentRoleBinding({
     refreshList: getList,
 })
 
@@ -174,6 +177,7 @@ const actionButtons = computed(() => {
         },
         {
             permission: 'department:bindRole',
+            visible: () => auth.userInfo.can_bind_department_roles !== false,
             buttonInfo: bindRoleButtonInfo || undefined,
             showIcon: false,
             click: (row: Department) => handleBindRole(row),

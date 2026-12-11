@@ -1,5 +1,5 @@
 <template>
-    <xl-drawer v-model="showDrawer" :title="formTitle" :formRef="formDataRef" :onConfirm="handleSubmit" :isSubmitting="isSubmitting" :withReset="false" size="md">
+    <xl-drawer v-model="showDrawer" :title="formTitle" :formRef="formDataRef" :onConfirm="handleSubmit" :isSubmitting="isSubmitting" :withReset="false" :beforeClose="handleDrawerClose" size="md">
         <template #footer v-if="step === 1">
             <el-divider />
             <div style="display: flex; justify-content: flex-end">
@@ -22,7 +22,8 @@
             <el-step :title="t('permission.menu.selectPermission')" />
         </el-steps>
         <el-divider />
-        <el-form v-if="step === 1" ref="formDataRef" size="default" :model="formData" label-width="auto" label-position="top" :rules="editFormRules" :key="currentIndex ?? 0">
+        <el-form ref="formDataRef" size="default" :model="formData" label-width="auto" label-position="top" :rules="editFormRules" :key="currentIndex ?? 0">
+            <div v-show="step === 1">
             <el-form-item :label="t('permission.menu.parentMenu')" prop="pid">
                 <el-cascader
                     v-model="formData.pid"
@@ -102,7 +103,7 @@
                         <el-radio-group id="" :aria-label="t('permission.menu.menuType')" size="small" v-model="formData.type" :placeholder="t('permission.menu.menuType')">
                             <el-radio :value="MENU_TYPE.DIRECTORY">{{ t('permission.menu.typeDirectory') }}</el-radio>
                             <el-radio :value="MENU_TYPE.MENU">{{ t('permission.menu.typeMenu') }}</el-radio>
-                            <el-radio :value="MENU_TYPE.BUTTON">{{ t('permission.menu.typeButton') }}</el-radio>
+                            <el-radio :value="MENU_TYPE.BUTTON" :disabled="editedMenuHasChildren" :title="editedMenuHasChildren ? t('permission.menu.moveChildrenFirst') : undefined">{{ t('permission.menu.typeButton') }}</el-radio>
                         </el-radio-group>
                     </el-form-item>
                 </el-col>
@@ -295,31 +296,32 @@
             <el-form-item :label="t('permission.menu.menuDescription')" prop="description">
                 <el-input v-model.trim="formData.description" maxlength="255" :placeholder="t('permission.menu.descriptionPlaceholder')" show-word-limit type="textarea" />
             </el-form-item>
+            </div>
+            <div v-show="step === 2" class="xl-transfer">
+                <el-skeleton v-if="permissionListLoading" animated>
+                    <template #template>
+                        <el-form-item>
+                            <template #label>
+                                <el-skeleton-item variant="text" style="width: 80px; margin-bottom: 8px" />
+                            </template>
+                            <el-skeleton-item variant="rect" style="width: 100%; height: 300px" />
+                        </el-form-item>
+                    </template>
+                </el-skeleton>
+                <el-form-item v-else :label="t('permission.menu.menuPermission')" prop="api_list">
+                    <el-transfer
+                        v-model="formData.api_list"
+                        filterable
+                        :filter-method="filterPermission"
+                        :props="{ key: 'id', label: 'name' }"
+                        :data="permissionList || []"
+                        :titles="[t('permission.menu.bindableApi'), t('permission.menu.boundApi')]"
+                        target-order="push"
+                        :filter-placeholder="t('permission.menu.permissionFilterPlaceholder')"
+                    />
+                </el-form-item>
+            </div>
         </el-form>
-        <div v-else-if="step === 2" class="xl-transfer">
-            <el-skeleton v-if="permissionListLoading" animated>
-                <template #template>
-                    <el-form-item>
-                        <template #label>
-                            <el-skeleton-item variant="text" style="width: 80px; margin-bottom: 8px" />
-                        </template>
-                        <el-skeleton-item variant="rect" style="width: 100%; height: 300px" />
-                    </el-form-item>
-                </template>
-            </el-skeleton>
-            <el-form-item v-else :label="t('permission.menu.menuPermission')" prop="api_list">
-                <el-transfer
-                    v-model="formData.api_list"
-                    filterable
-                    :filter-method="filterPermission"
-                    :props="{ key: 'id', label: 'name' }"
-                    :data="permissionList || []"
-                    :titles="[t('permission.menu.bindableApi'), t('permission.menu.boundApi')]"
-                    target-order="push"
-                    :filter-placeholder="t('permission.menu.permissionFilterPlaceholder')"
-                />
-            </el-form-item>
-        </div>
     </xl-drawer>
 </template>
 
@@ -348,6 +350,7 @@ const {
     editFormRules,
     isParentFixed,
     menuCascaderOptions,
+    editedMenuHasChildren,
     permissionListLoading,
     permissionList,
     openEditDrawer,
@@ -355,6 +358,7 @@ const {
     handleSubmit,
     handleDelete,
     handleCancel,
+    handleDrawerClose,
     handleStepChange,
     handlePathChange,
     handleAnimateDurationChange,

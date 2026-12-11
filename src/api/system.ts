@@ -12,6 +12,7 @@ import type {
     TaskDefinition,
     TaskRun,
     CronTaskState,
+    CronRecordIncidentResult,
     SystemFile,
     SystemFilePayload,
     StorageConfig,
@@ -163,6 +164,10 @@ export function getCronTaskStateList(params?: Record<string, unknown>) {
     return get<PageData<CronTaskState>>('/v1/task/cron/state', params)
 }
 
+export function getCronRecordIncidents(params: Record<string, unknown>) {
+    return get<CronRecordIncidentResult>('/v1/task/cron/incidents', params)
+}
+
 export function getExportRecordList(params?: Record<string, unknown>) {
     return get<PageData<ExportRecord> & { summary?: ExportSummary | null }>('/v1/system/export/list', params)
 }
@@ -196,15 +201,21 @@ export function deleteNotification(data: NotificationReadPayload) {
 }
 
 export function markAllNotificationsRead() {
-    return post<unknown>('/v1/system/notification/read-all')
+    return post<{ affected: number; unread_count: number }>('/v1/system/notification/read-all')
 }
 
 export function sendSystemNotification(data: NotificationSendPayload) {
     return post<NotificationSendResult>('/v1/system/notification/send', data)
 }
 
+/** Gin 的 GET 筛选读取 file_type，多选分类按同一字段传逗号分隔的编号。 */
+function fileListQuery(params?: Record<string, unknown>) {
+    if (!Array.isArray(params?.file_type)) return params
+    return { ...params, file_type: params.file_type.join(',') }
+}
+
 export function getSystemFileList(params?: Record<string, unknown>) {
-    return get<PageData<SystemFile>>('/v1/system/file/list', params)
+    return get<PageData<SystemFile>>('/v1/system/file/list', fileListQuery(params))
 }
 
 export function submitSystemFileExport(data: SystemFileExportPayload) {
@@ -224,7 +235,7 @@ export function deleteSystemFileBatch(data: SystemFileBatchDeletePayload) {
 }
 
 export function getSystemFileTrashList(params?: Record<string, unknown>) {
-    return get<PageData<SystemFile>>('/v1/system/file/trash/list', params)
+    return get<PageData<SystemFile>>('/v1/system/file/trash/list', fileListQuery(params))
 }
 
 export function restoreSystemFile(data: { id: number | string }) {
@@ -251,8 +262,8 @@ export function updateSystemFile(data: SystemFilePayload) {
     return post<SystemFile>('/v1/system/file/update', data)
 }
 
-export function getSystemFileFolderTree() {
-    return get<SystemFileFolder[]>('/v1/system/file/folder/tree')
+export function getSystemFileFolderTree(includeHidden?: boolean) {
+    return get<SystemFileFolder[]>('/v1/system/file/folder/tree', includeHidden ? { include_hidden: 1 } : undefined)
 }
 
 export function getSystemFileFolderStats(data: { id: number | string }) {
@@ -276,7 +287,7 @@ export function moveSystemFileFolder(data: { id: number | string; target_parent_
 }
 
 export function moveSystemFile(data: SystemFileMovePayload) {
-    return post<unknown>('/v1/system/file/move', data)
+    return post<{ total: number; moved: number; skipped: number }>('/v1/system/file/move', data)
 }
 
 export function uploadSystemFileLocal(files: File | File[], extra: Record<string, unknown> = {}, options: AxiosRequestConfig = {}) {

@@ -11,7 +11,7 @@ import type { LocaleTextMap } from '@/types/system'
  * 此函数将其归一为完整的 LocaleTextMap：
  *   1. 以 createLocaleTextMap() 作为底（所有受支持的 locale 都有 key）
  *   2. 覆盖 detail[key + '_i18n']（若存在）
- *   3. 若主语言（默认 zh-CN）仍为空但 detail[fallbackKey] 有值，则用 fallbackKey 填充
+ *   3. 仅旧响应没有翻译映射时，将展示文本回填到请求语言
  *
  * @param detail 详情对象，可能为 null/undefined
  * @param i18nKey 形如 'type_name_i18n' 的字段名
@@ -32,6 +32,7 @@ export function mergeI18nField(detail: Record<string, unknown> | null | undefine
                 merged[key] = typeof val === 'string' ? val : ''
             }
         }
+        return merged
     }
 
     const resolvedFallbackKey = fallbackKey ?? i18nKey.replace(/_i18n$/, '')

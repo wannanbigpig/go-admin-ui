@@ -20,19 +20,19 @@
                 <el-row :gutter="20">
                     <el-col :span="12">
                         <el-form-item :label="t('permission.role.name')" prop="name" :rules="[{ required: true, message: t('validation.role.nameInputRequired'), trigger: 'blur' }]">
-                            <el-input v-model.trim="formData.name" :placeholder="t('permission.role.namePlaceholder')" :disabled="isSuperAdminEditing"></el-input>
+                            <el-input v-model.trim="formData.name" :placeholder="t('permission.role.namePlaceholder')"></el-input>
                         </el-form-item>
                     </el-col>
                     <el-col :span="12">
                         <el-form-item :label="t('permission.role.code')" prop="code">
-                            <el-input v-model.trim="formData.code" :placeholder="t('permission.role.codePlaceholder')" :disabled="isEditMode || isSuperAdminEditing"></el-input>
+                            <el-input v-model.trim="formData.code" :placeholder="t('permission.role.codePlaceholder')" :disabled="isEditMode"></el-input>
                         </el-form-item>
                     </el-col>
                 </el-row>
                 <el-row :gutter="20">
                     <el-col :span="12">
                         <el-form-item prop="status" :label="t('common.labels.status')">
-                            <el-select v-model="formData.status" :placeholder="t('permission.role.statusPlaceholder')" clearable :disabled="isSuperAdminEditing">
+                            <el-select v-model="formData.status" :placeholder="t('permission.role.statusPlaceholder')" clearable>
                                 <el-option :label="t('common.status.enabled')" :value="ROLE_STATUS.NORMAL" />
                                 <el-option :label="t('common.status.disabled')" :value="ROLE_STATUS.DISABLED" />
                             </el-select>
@@ -40,10 +40,10 @@
                     </el-col>
                 </el-row>
                 <el-form-item :label="t('permission.role.description')" prop="description">
-                    <el-input v-model.trim="formData.description" maxlength="255" :placeholder="t('permission.role.descriptionPlaceholder')" show-word-limit type="textarea" :rows="3" :disabled="isSuperAdminEditing" />
+                    <el-input v-model.trim="formData.description" maxlength="255" :placeholder="t('permission.role.descriptionPlaceholder')" show-word-limit type="textarea" :rows="3" />
                 </el-form-item>
                 <el-form-item :label="t('permission.role.dataScope')" prop="data_scope">
-                    <el-select v-model="formData.data_scope" :placeholder="t('permission.role.dataScopePlaceholder')" style="width: 100%" :disabled="isSuperAdminEditing">
+                    <el-select v-model="formData.data_scope" :placeholder="t('permission.role.dataScopePlaceholder')" style="width: 100%">
                         <el-option v-for="item in DATA_SCOPE_OPTIONS" :key="item.value" :label="t(item.label)" :value="item.value" />
                     </el-select>
                 </el-form-item>
@@ -53,7 +53,7 @@
                     prop="dept_ids"
                     :rules="[{ required: true, type: 'array', min: 1, message: t('validation.role.customDeptRequired'), trigger: 'change' }]"
                 >
-                    <DeptTreeSelect v-model="formData.dept_ids" :disabled="isSuperAdminEditing" :placeholder="t('common.placeholders.selectDepartment')" />
+                    <DeptTreeSelect v-model="formData.dept_ids" :placeholder="t('common.placeholders.selectDepartment')" />
                 </el-form-item>
                 <el-form-item :label="t('permission.role.menuPermission')" prop="menu_list">
                     <div style="width: 100%; border: 1px solid var(--el-border-color); border-radius: 4px; padding: 12px">
@@ -62,7 +62,7 @@
                             v-else
                             ref="menuTreeRef"
                             :data="menuTreeData"
-                            :props="{ label: 'title', children: 'children', disabled: 'disabled' }"
+                            :props="{ label: 'title', children: 'children' }"
                             show-checkbox
                             node-key="id"
                             :default-checked-keys="formData.menu_list"
@@ -120,7 +120,6 @@ const {
     menuTreeRef,
     formData,
     isEditMode,
-    isSuperAdminEditing,
     menuTreeData,
     menuTreeLoading,
     handleMenuCheck,
@@ -142,14 +141,12 @@ const actionButtons = (_scope: RoleActionScope): ActionButtonConfig<Role>[] => {
             buttonInfo: updateButtonInfo || undefined,
             showIcon: false,
             click: (row: Role, index: number) => openEditDrawer(row, index),
-            disabled: (row: Role) => row.code === 'super_admin',
         },
         {
             permission: 'role:delete',
             buttonInfo: deleteButtonInfo || undefined,
             showIcon: false,
             click: (row: Role) => handleDelete(row),
-            disabled: (row: Role) => row.code === 'super_admin',
             divided: true,
         }
     )
@@ -157,11 +154,6 @@ const actionButtons = (_scope: RoleActionScope): ActionButtonConfig<Role>[] => {
 }
 
 const handleDelete = async (row: Role) => {
-    if (row.code === 'super_admin') {
-        ElMessage.warning(t('permission.role.superAdminDeleteForbidden'))
-        return
-    }
-
     try {
         await ElMessageBox.confirm(t(CONFIRM_MESSAGES.DELETE_ROLE), t(CONFIRM_DIALOG_TITLE), {
             type: 'warning',

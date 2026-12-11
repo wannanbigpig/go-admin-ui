@@ -37,34 +37,34 @@
                 </div>
                 <el-row :gutter="16">
                     <el-col :span="12">
-                        <el-form-item :label="t('system.sms.routeProvider')" prop="routes.login_otp.provider">
-                            <el-select v-model="formData.routes.login_otp.provider" @change="handleSceneProviderChange('login_otp')">
+                        <el-form-item :label="t('system.sms.routeProvider')" prop="routes.1.provider">
+                            <el-select v-model="formData.routes[SmsScene.login_otp].provider" @change="handleSceneProviderChange(SmsScene.login_otp)">
                                 <el-option v-for="provider in providerOptions" :key="provider.value" :label="provider.label" :value="provider.value" />
                             </el-select>
                         </el-form-item>
                     </el-col>
                     <el-col :span="12">
-                        <el-form-item :label="t('system.sms.routeTemplate')" prop="routes.login_otp.template">
-                            <el-select v-model="formData.routes.login_otp.template" @change="ensureSceneTemplate('login_otp')">
-                                <el-option v-for="template in sceneTemplateOptions('login_otp')" :key="template.value" :label="template.label" :value="template.value" />
+                        <el-form-item :label="t('system.sms.routeTemplate')" prop="routes.1.template">
+                            <el-select v-model="formData.routes[SmsScene.login_otp].template" @change="ensureSceneTemplate(SmsScene.login_otp)">
+                                <el-option v-for="template in sceneTemplateOptions(SmsScene.login_otp)" :key="template.value" :label="template.label" :value="template.value" />
                             </el-select>
                         </el-form-item>
                     </el-col>
                 </el-row>
                 <el-row :gutter="16">
                     <el-col :span="12">
-                        <el-form-item :label="t('system.sms.signName')" :prop="sceneTemplateProp('login_otp', 'sign_name')" :rules="sceneTemplateRules('login_otp', 'sign_name')">
+                        <el-form-item :label="t('system.sms.signName')" :prop="sceneTemplateProp(SmsScene.login_otp, 'sign_name')" :rules="sceneTemplateRules(SmsScene.login_otp, 'sign_name')">
                             <el-input v-model.trim="loginTemplateSignName" />
                         </el-form-item>
                     </el-col>
                     <el-col :span="12">
-                        <el-form-item :label="t('system.sms.templateCode')" :prop="sceneTemplateProp('login_otp', 'template_code')" :rules="sceneTemplateRules('login_otp', 'template_code')">
+                        <el-form-item :label="t('system.sms.templateCode')" :prop="sceneTemplateProp(SmsScene.login_otp, 'template_code')" :rules="sceneTemplateRules(SmsScene.login_otp, 'template_code')">
                             <el-input v-model.trim="loginTemplateCode" />
                         </el-form-item>
                     </el-col>
                 </el-row>
                 <el-form-item :label="t('system.sms.templateVariables')">
-                    <el-tag v-for="variable in sceneVariables.login_otp" :key="variable" type="info">{{ variable }}</el-tag>
+                    <el-tag v-for="variable in sceneVariables[SmsScene.login_otp]" :key="variable" type="info">{{ variable }}</el-tag>
                 </el-form-item>
                 <p class="sms-field-tip">{{ t('system.sms.routeHint') }}</p>
             </section>
@@ -80,35 +80,35 @@
                 <template v-if="todoDueEnabled">
                     <el-row :gutter="16">
                         <el-col :span="12">
-                            <el-form-item :label="t('system.sms.routeProvider')" prop="routes.todo_due.provider">
-                                <el-select v-model="todoDueRoute.provider" @change="handleSceneProviderChange('todo_due')">
+                            <el-form-item :label="t('system.sms.routeProvider')" prop="routes.2.provider">
+                                <el-select v-model="todoDueRoute.provider" @change="handleSceneProviderChange(SmsScene.todo_due)">
                                     <el-option v-for="provider in providerOptions" :key="provider.value" :label="provider.label" :value="provider.value" />
                                 </el-select>
                             </el-form-item>
                         </el-col>
                         <el-col :span="12">
-                            <el-form-item :label="t('system.sms.routeTemplate')" prop="routes.todo_due.template">
-                                <el-select v-model="todoDueRoute.template" @change="ensureSceneTemplate('todo_due')">
-                                    <el-option v-for="template in sceneTemplateOptions('todo_due')" :key="template.value" :label="template.label" :value="template.value" />
+                            <el-form-item :label="t('system.sms.routeTemplate')" prop="routes.2.template">
+                                <el-select v-model="todoDueRoute.template" @change="ensureSceneTemplate(SmsScene.todo_due)">
+                                    <el-option v-for="template in sceneTemplateOptions(SmsScene.todo_due)" :key="template.value" :label="template.label" :value="template.value" />
                                 </el-select>
                             </el-form-item>
                         </el-col>
                     </el-row>
                     <el-row :gutter="16">
                         <el-col :span="12">
-                            <el-form-item :label="t('system.sms.signName')" :prop="sceneTemplateProp('todo_due', 'sign_name')" :rules="sceneTemplateRules('todo_due', 'sign_name')">
+                            <el-form-item :label="t('system.sms.signName')" :prop="sceneTemplateProp(SmsScene.todo_due, 'sign_name')" :rules="sceneTemplateRules(SmsScene.todo_due, 'sign_name')">
                                 <el-input v-model.trim="todoTemplateSignName" />
                             </el-form-item>
                         </el-col>
                         <el-col :span="12">
-                            <el-form-item :label="t('system.sms.templateCode')" :prop="sceneTemplateProp('todo_due', 'template_code')" :rules="sceneTemplateRules('todo_due', 'template_code')">
+                            <el-form-item :label="t('system.sms.templateCode')" :prop="sceneTemplateProp(SmsScene.todo_due, 'template_code')" :rules="sceneTemplateRules(SmsScene.todo_due, 'template_code')">
                                 <el-input v-model.trim="todoTemplateCode" />
                             </el-form-item>
                         </el-col>
                     </el-row>
                     <el-form-item :label="t('system.sms.templateVariables')">
                         <div class="sms-tags">
-                            <el-tag v-for="variable in sceneVariables.todo_due" :key="variable" type="info">{{ variable }}</el-tag>
+                            <el-tag v-for="variable in sceneVariables[SmsScene.todo_due]" :key="variable" type="info">{{ variable }}</el-tag>
                         </div>
                     </el-form-item>
                     <p class="sms-field-tip">{{ t('system.sms.todoRouteHint') }}</p>
@@ -158,6 +158,7 @@
 </template>
 
 <script setup lang="ts">
+import { SmsScene } from '@/constants/businessEnums'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -169,12 +170,12 @@ import { Logger } from '@/utils/logger'
 import { ALIYUN_SMS_ENDPOINT, createRegisteredSmsProviderDefaults, createRegisteredSmsTemplateDefaults, smsProviderForms } from './smsProviders/registry'
 
 const { t } = useI18n()
-type SmsScene = 'login_otp' | 'todo_due'
+type SmsSceneCode = (typeof SmsScene)[keyof typeof SmsScene]
 type SmsTemplateField = 'sign_name' | 'template_code'
 
-const sceneVariables: Record<SmsScene, string[]> = {
-    login_otp: ['code'],
-    todo_due: ['title', 'due_at'],
+const sceneVariables: Record<SmsSceneCode, string[]> = {
+    [SmsScene.login_otp]: ['code'],
+    [SmsScene.todo_due]: ['title', 'due_at'],
 }
 
 const cloneTemplates = (templates: SmsConfig['templates'] | Record<string, Record<string, SmsTemplateConfig>>) =>
@@ -209,7 +210,7 @@ const createDefaultConfig = (): SmsConfig => {
         providers,
         templates,
         routes: {
-            login_otp: {
+            [SmsScene.login_otp]: {
                 provider: 'aliyun',
                 template: 'login_otp',
             },
@@ -243,11 +244,11 @@ const providerOptions = computed(() => {
     }))
 })
 
-const routeForScene = (scene: SmsScene): SmsRouteConfig => (scene === 'login_otp' ? formData.routes.login_otp : todoDueRoute)
-const isSceneEnabled = (scene: SmsScene) => formData.enabled && (scene === 'login_otp' || todoDueEnabled.value)
+const routeForScene = (scene: SmsSceneCode): SmsRouteConfig => (scene === SmsScene.login_otp ? formData.routes[SmsScene.login_otp] : todoDueRoute)
+const isSceneEnabled = (scene: SmsSceneCode) => formData.enabled && (scene === SmsScene.login_otp || todoDueEnabled.value)
 const sameVariables = (left: string[], right: string[]) => left.length === right.length && left.every((value) => right.includes(value))
 
-const ensureSceneTemplate = (scene: SmsScene): SmsTemplateConfig => {
+const ensureSceneTemplate = (scene: SmsSceneCode): SmsTemplateConfig => {
     const route = routeForScene(scene)
     const provider = route.provider.trim()
     const template = route.template.trim()
@@ -260,27 +261,28 @@ const ensureSceneTemplate = (scene: SmsScene): SmsTemplateConfig => {
     return formData.templates[provider][template]
 }
 
-const sceneTemplateOptions = (scene: SmsScene) => {
+const sceneTemplateOptions = (scene: SmsSceneCode) => {
     const route = routeForScene(scene)
     return Object.entries(formData.templates[route.provider] || {})
         .filter(([name, template]) => name === route.template || sameVariables(template.variables, sceneVariables[scene]))
         .map(([name]) => ({ label: name, value: name }))
 }
 
-const handleSceneProviderChange = (scene: SmsScene) => {
+const handleSceneProviderChange = (scene: SmsSceneCode) => {
     const route = routeForScene(scene)
     const templates = formData.templates[route.provider] || {}
     const compatible = Object.entries(templates).find(([, template]) => sameVariables(template.variables, sceneVariables[scene]))?.[0]
-    route.template = templates[scene] ? scene : compatible || scene
+    const defaultTemplate = scene === SmsScene.login_otp ? 'login_otp' : 'todo_due'
+    route.template = templates[defaultTemplate] ? defaultTemplate : compatible || defaultTemplate
     ensureSceneTemplate(scene)
 }
 
-const sceneTemplateProp = (scene: SmsScene, field: SmsTemplateField) => {
+const sceneTemplateProp = (scene: SmsSceneCode, field: SmsTemplateField) => {
     const route = routeForScene(scene)
     return ['templates', route.provider, route.template, field]
 }
 
-const sceneTemplateRules = (scene: SmsScene, field: SmsTemplateField) => [
+const sceneTemplateRules = (scene: SmsSceneCode, field: SmsTemplateField) => [
     {
         required: isSceneEnabled(scene),
         message: t(field === 'sign_name' ? 'system.sms.form.signNameRequired' : 'system.sms.form.templateCodeRequired'),
@@ -288,7 +290,7 @@ const sceneTemplateRules = (scene: SmsScene, field: SmsTemplateField) => [
     },
 ]
 
-const sceneTemplateField = (scene: SmsScene, field: SmsTemplateField) =>
+const sceneTemplateField = (scene: SmsSceneCode, field: SmsTemplateField) =>
     computed({
         get: () => ensureSceneTemplate(scene)[field],
         set: (value: string) => {
@@ -296,19 +298,19 @@ const sceneTemplateField = (scene: SmsScene, field: SmsTemplateField) =>
         },
     })
 
-const loginTemplateSignName = sceneTemplateField('login_otp', 'sign_name')
-const loginTemplateCode = sceneTemplateField('login_otp', 'template_code')
-const todoTemplateSignName = sceneTemplateField('todo_due', 'sign_name')
-const todoTemplateCode = sceneTemplateField('todo_due', 'template_code')
+const loginTemplateSignName = sceneTemplateField(SmsScene.login_otp, 'sign_name')
+const loginTemplateCode = sceneTemplateField(SmsScene.login_otp, 'template_code')
+const todoTemplateSignName = sceneTemplateField(SmsScene.todo_due, 'sign_name')
+const todoTemplateCode = sceneTemplateField(SmsScene.todo_due, 'template_code')
 
-const isProviderRouted = (provider: string) => formData.routes.login_otp.provider === provider || (todoDueEnabled.value && todoDueRoute.provider === provider)
+const isProviderRouted = (provider: string) => formData.routes[SmsScene.login_otp].provider === provider || (todoDueEnabled.value && todoDueRoute.provider === provider)
 const requiredWhenEnabled = computed(() => formData.enabled && formData.providers.aliyun.enabled && isProviderRouted('aliyun'))
 const formRules = computed(() => ({
     'providers.aliyun.access_key_id': [{ required: requiredWhenEnabled.value, message: t('system.sms.form.accessKeyIdRequired'), trigger: 'blur' }],
     'providers.aliyun.access_key_secret': [{ required: requiredWhenEnabled.value, message: t('system.sms.form.accessKeySecretRequired'), trigger: 'blur' }],
     'providers.aliyun.endpoint': [{ required: requiredWhenEnabled.value, message: t('system.sms.form.endpointRequired'), trigger: 'blur' }],
-    'routes.login_otp.provider': [{ required: formData.enabled, message: t('system.sms.form.routeProviderRequired'), trigger: 'blur' }],
-    'routes.login_otp.template': [{ required: formData.enabled, message: t('system.sms.form.routeTemplateRequired'), trigger: 'blur' }],
+    'routes.1.provider': [{ required: formData.enabled, message: t('system.sms.form.routeProviderRequired'), trigger: 'blur' }],
+    'routes.1.template': [{ required: formData.enabled, message: t('system.sms.form.routeTemplateRequired'), trigger: 'blur' }],
 }))
 
 const applyConfig = (config: Partial<SmsConfig>) => {
@@ -328,32 +330,32 @@ const applyConfig = (config: Partial<SmsConfig>) => {
         templates: mergeTemplates(defaults.templates, config.templates),
         routes: {
             ...config.routes,
-            login_otp: { ...defaults.routes.login_otp, ...(config.routes?.login_otp || {}) },
+            [SmsScene.login_otp]: { ...defaults.routes[SmsScene.login_otp], ...(config.routes?.[SmsScene.login_otp] || {}) },
         },
         otp: { ...defaults.otp, ...(config.otp || {}) },
     }
     Object.assign(formData, merged)
-    todoDueEnabled.value = Boolean(config.routes?.todo_due)
-    Object.assign(todoDueRoute, config.routes?.todo_due || { provider: 'aliyun', template: 'todo_due' })
-    ensureSceneTemplate('login_otp')
-    ensureSceneTemplate('todo_due')
+    todoDueEnabled.value = Boolean(config.routes?.[SmsScene.todo_due])
+    Object.assign(todoDueRoute, config.routes?.[SmsScene.todo_due] || { provider: 'aliyun', template: 'todo_due' })
+    ensureSceneTemplate(SmsScene.login_otp)
+    ensureSceneTemplate(SmsScene.todo_due)
 }
 
 const buildPayload = (): SmsConfigPayload => {
-    const routes: Record<string, SmsRouteConfig> = {
+    const routes: SmsConfig['routes'] = {
         ...formData.routes,
-        login_otp: {
-            provider: formData.routes.login_otp.provider.trim(),
-            template: formData.routes.login_otp.template.trim(),
+        [SmsScene.login_otp]: {
+            provider: formData.routes[SmsScene.login_otp].provider.trim(),
+            template: formData.routes[SmsScene.login_otp].template.trim(),
         },
     }
     if (todoDueEnabled.value) {
-        routes.todo_due = { provider: todoDueRoute.provider.trim(), template: todoDueRoute.template.trim() }
+        routes[SmsScene.todo_due] = { provider: todoDueRoute.provider.trim(), template: todoDueRoute.template.trim() }
     } else {
-        delete routes.todo_due
+        delete routes[SmsScene.todo_due]
     }
     const templates = cloneTemplates(formData.templates)
-    const normalizeSceneTemplate = (scene: SmsScene, route: SmsRouteConfig) => {
+    const normalizeSceneTemplate = (scene: SmsSceneCode, route: SmsRouteConfig) => {
         const source = formData.templates[route.provider]?.[route.template] || ensureSceneTemplate(scene)
         templates[route.provider] ||= {}
         templates[route.provider][route.template] = {
@@ -363,8 +365,9 @@ const buildPayload = (): SmsConfigPayload => {
             variables: [...sceneVariables[scene]],
         }
     }
-    normalizeSceneTemplate('login_otp', routes.login_otp)
-    if (routes.todo_due) normalizeSceneTemplate('todo_due', routes.todo_due)
+    normalizeSceneTemplate(SmsScene.login_otp, routes[SmsScene.login_otp])
+    const todoRoute = routes[SmsScene.todo_due]
+    if (todoRoute) normalizeSceneTemplate(SmsScene.todo_due, todoRoute)
     return {
         enabled: formData.enabled,
         providers: {
@@ -377,7 +380,7 @@ const buildPayload = (): SmsConfigPayload => {
             },
         },
         templates,
-        routes: routes as SmsConfigPayload['routes'],
+        routes,
         otp: {
             ttl_seconds: Number(formData.otp.ttl_seconds),
             resend_interval_seconds: Number(formData.otp.resend_interval_seconds),

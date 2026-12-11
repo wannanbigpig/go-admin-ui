@@ -9,20 +9,32 @@ vi.mock('@/utils/request', () => ({ request, get: vi.fn(), post: vi.fn() }))
 import FileDetailDrawer from './FileDetailDrawer.vue'
 
 const file = {
-    uuid: 'private-document', origin_name: 'untrusted.html', url: '/admin/v1/file/private-document',
-    is_public: 0, file_type: 'document', mime_type: 'image/png',
+    uuid: 'private-document',
+    origin_name: 'untrusted.html',
+    url: '/admin/v1/file/private-document',
+    is_public: 0,
+    file_type: 2,
+    mime_type: 'image/png',
 } as SystemFile
 const tab = { opener: {}, location: { replace: vi.fn() }, close: vi.fn() }
 let downloads: { url: string; name: string }[]
 
-const mountDrawer = () => shallowMount(FileDetailDrawer, {
-    props: { modelValue: true, file, references: [], loading: false },
-    global: {
-        plugins: [i18n], renderStubDefaultSlot: true,
-        directives: { loading: {} },
-        stubs: { ElTable: { template: '<div />' }, ElLink: { template: '<a class="detail-link"><slot /></a>' } },
-    },
-})
+const mountDrawer = () =>
+    shallowMount(FileDetailDrawer, {
+        props: { modelValue: true, file, references: [], loading: false },
+        global: {
+            plugins: [i18n],
+            renderStubDefaultSlot: true,
+            directives: { loading: {} },
+            stubs: {
+                DetailHero: false,
+                ElDrawer: { template: '<div><slot /><slot name="footer" /></div>' },
+                ElButton: { template: '<button><slot /></button>' },
+                ElTable: { template: '<div />' },
+                ElLink: { template: '<a class="detail-link"><slot /></a>' },
+            },
+        },
+    })
 
 describe('private file document preview', () => {
     beforeEach(() => {
@@ -76,6 +88,34 @@ describe('private file document preview', () => {
         expect(tab.close).toHaveBeenCalledOnce()
         expect(tab.location.replace).not.toHaveBeenCalled()
         expect(downloads).toEqual([])
+        wrapper.unmount()
+    })
+    it('downloads once with authentication and keeps the original filename if selection changes', async () => {
+        let resolveDownload!: (blob: Blob) => void
+        request.mockReturnValue(
+            new Promise<Blob>((resolve) => {
+                resolveDownload = resolve
+            })
+        )
+        const wrapper = mountDrawer()
+        const download = wrapper.findAll('button').find((button) => button.text() === '下载')!
+        await download.trigger('click')
+        await download.trigger('click')
+        expect(request).toHaveBeenCalledOnce()
+        await wrapper.setProps({ file: { ...file, uuid: 'different-file', origin_name: 'different.pdf' } })
+        resolveDownload(new Blob(['original file'], { type: 'text/plain' }))
+        await flushPromises()
+        expect(downloads).toEqual([{ url: 'blob:document', name: 'untrusted.html' }])
+        expect(window.open).not.toHaveBeenCalled()
+        wrapper.unmount()
+    })
+
+    it('does not offer file download or preview actions for folders', async () => {
+        const wrapper = mountDrawer()
+        await wrapper.setProps({ file: { ...file, item_type: 'folder', file_type: undefined, file_count: 0, child_folder_count: 0 } })
+        expect(wrapper.find('.detail-link').exists()).toBe(false)
+        expect(wrapper.findAll('button').map((button) => button.text())).toEqual(['关闭'])
+        expect(request).not.toHaveBeenCalled()
         wrapper.unmount()
     })
 })

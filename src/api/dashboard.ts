@@ -1,4 +1,4 @@
-import { get } from '@/utils/request'
+import { get, request } from '@/utils/request'
 
 export interface DashboardOverview {
     user_count?: number
@@ -95,6 +95,6 @@ export function getDashboardStatistics(params?: DashboardStatisticsQuery) {
     return get<DashboardStatistics>('/v1/dashboard/statistics', params)
 }
 
-export function getDashboardMonitor() {
-    return get<DashboardMonitor>('/v1/dashboard/monitor')
+export function getDashboardMonitor(signal?: AbortSignal) {
+    return request<DashboardMonitor>('/v1/dashboard/monitor', 'GET', { signal })
 }

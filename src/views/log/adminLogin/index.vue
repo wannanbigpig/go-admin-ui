@@ -33,56 +33,77 @@
             </template>
         </xl-pro-table>
 
-        <!-- 详情抽屉 -->
-        <el-drawer v-model="showDetailDrawer" :title="t('log.login.detailTitle')" direction="rtl" size="var(--xl-drawer-md)">
+        <el-drawer v-model="showDetailDrawer" class="xl-detail-drawer" :title="t('log.login.detailTitle')" direction="rtl" size="var(--xl-drawer-md)" destroy-on-close>
             <div v-loading="detailLoading" :element-loading-text="t('log.login.loadingText')" class="detail-content">
                 <template v-if="currentDetail">
-                    <DetailGrid :title="t('common.labels.basicInfo')">
-                        <DetailItem :label="t('log.login.username')">{{ currentDetail.username || '-' }}</DetailItem>
-                        <DetailItem :label="t('log.login.ipAddress')">{{ formatIpAddress(currentDetail.ip, currentDetail.ip_location) }}</DetailItem>
-                        <DetailItem :label="t('log.login.operationType')">
-                            <el-tag :type="currentDetail.type === 1 ? 'primary' : 'info'">
-                                {{ currentDetail.type_name || (currentDetail.type === 1 ? t('log.login.loginAction') : currentDetail.type === 2 ? t('log.login.refresh') : '-') }}
-                            </el-tag>
-                        </DetailItem>
-                        <DetailItem :label="t('log.login.loginStatus')">
-                            <el-tag :type="currentDetail.login_status === 1 ? 'success' : 'danger'">
+                    <DetailHero
+                        :title="currentDetail.username || '-'"
+                        :subtitle="
+                            [currentDetail.type_name || (currentDetail.type === 1 ? t('log.login.loginAction') : currentDetail.type === 2 ? t('log.login.refresh') : ''), currentDetail.created_at]
+                                .filter(Boolean)
+                                .join(' · ')
+                        "
+                    >
+                        <template #icon>{{ (currentDetail.username || '?').slice(0, 1).toUpperCase() }}</template>
+                        <template #status>
+                            <el-tag :aria-label="t('log.login.loginStatus')" :type="currentDetail.login_status === 1 ? 'success' : 'danger'">
                                 {{ currentDetail.login_status_name || (currentDetail.login_status === 1 ? t('common.status.success') : t('common.status.failed')) }}
                             </el-tag>
-                        </DetailItem>
-                        <DetailItem :label="t('log.login.durationMs')">{{ currentDetail.execution_time || '-' }}</DetailItem>
-                        <DetailItem v-if="currentDetail.os" :label="t('log.login.os')">{{ currentDetail.os || '-' }}</DetailItem>
-                        <DetailItem v-if="currentDetail.browser" :label="t('log.login.browser')">{{ currentDetail.browser || '-' }}</DetailItem>
+                            <el-tag v-if="currentDetail.is_revoked === 1" type="danger" effect="plain">{{ t('log.login.revokedState') }}</el-tag>
+                        </template>
+                    </DetailHero>
+                    <DetailMetrics
+                        :items="[
+                            { label: t('log.login.durationMs'), value: currentDetail.execution_time ?? '-' },
+                            { label: t('log.login.ipAddress'), value: formatIpAddress(currentDetail.ip, currentDetail.ip_location) },
+                        ]"
+                    />
+                    <el-alert
+                        v-if="currentDetail.login_status === 0 && currentDetail.login_fail_reason"
+                        class="drawer-state-note"
+                        type="error"
+                        :closable="false"
+                        show-icon
+                        :title="t('log.login.failReason')"
+                        :description="currentDetail.login_fail_reason"
+                    />
+                    <DetailGrid variant="plain" :columns="1" :title="t('log.login.environment')" class="drawer-section">
+                        <DetailItem :label="t('log.login.operationType')">{{
+                            currentDetail.type_name || (currentDetail.type === 1 ? t('log.login.loginAction') : currentDetail.type === 2 ? t('log.login.refresh') : '-')
+                        }}</DetailItem>
+                        <DetailItem v-if="currentDetail.os" :label="t('log.login.os')">{{ currentDetail.os }}</DetailItem>
+                        <DetailItem v-if="currentDetail.browser" :label="t('log.login.browser')">{{ currentDetail.browser }}</DetailItem>
                         <DetailItem :label="t('log.login.loginTime')">{{ currentDetail.created_at || '-' }}</DetailItem>
-                        <DetailItem v-if="currentDetail.login_status === 0 && currentDetail.login_fail_reason" :label="t('log.login.failReason')" :span="2">
-                            {{ currentDetail.login_fail_reason || '-' }}
-                        </DetailItem>
-                        <DetailItem v-if="currentDetail.is_revoked === 1" :label="t('log.login.revoked')">
-                            <el-tag type="danger">{{ t('common.yes') }}</el-tag>
-                        </DetailItem>
-                        <DetailItem v-if="currentDetail.is_revoked === 1 && currentDetail.revoked_reason" :label="t('log.login.revokedReason')" :span="2">
-                            {{ currentDetail.revoked_reason || '-' }}
-                        </DetailItem>
+                        <DetailItem v-if="currentDetail.is_revoked === 1 && revokedReason" :label="t('log.login.revokedReason')">{{ revokedReason }}</DetailItem>
                     </DetailGrid>
-
-                    <template v-if="currentDetail.token_hash || currentDetail.refresh_token_hash">
-                        <DetailGrid :title="t('log.login.sessionInfo')" :columns="1" class="session-info">
+                    <section v-if="currentDetail.token_hash || currentDetail.refresh_token_hash" class="drawer-section">
+                        <h3 class="drawer-section-title">{{ t('log.login.fingerprints') }}</h3>
+                        <p class="drawer-section-note">{{ t('log.login.fingerprintHint') }}</p>
+                        <DetailGrid variant="plain" :columns="1" class="fingerprint-grid">
                             <DetailItem v-if="currentDetail.token_hash" :label="t('log.login.accessToken')">
-                                <code class="hash-content">{{ currentDetail.token_hash }}</code>
+                                <CodeValue :value="currentDetail.token_hash" :label="t('log.login.accessToken')" collapsible />
                             </DetailItem>
                             <DetailItem v-if="currentDetail.refresh_token_hash" :label="t('log.login.refreshToken')">
-                                <code class="hash-content">{{ currentDetail.refresh_token_hash }}</code>
+                                <CodeValue :value="currentDetail.refresh_token_hash" :label="t('log.login.refreshToken')" collapsible />
                             </DetailItem>
                         </DetailGrid>
-                    </template>
+                    </section>
                 </template>
             </div>
+            <template #footer>
+                <div class="drawer-footer-actions">
+                    <el-button @click="showDetailDrawer = false">{{ t('common.actions.close') }}</el-button>
+                </div>
+            </template>
         </el-drawer>
     </div>
 </template>
 
 <script setup lang="ts">
 import PageHeading from '@/components/pageHeading/index.vue'
+import DetailHero from '@/components/detailDrawer/DetailHero.vue'
+import DetailMetrics from '@/components/detailDrawer/DetailMetrics.vue'
+import CodeValue from '@/components/detailDrawer/CodeValue.vue'
 import DetailGrid from '@/components/detailGrid/index.vue'
 import DetailItem from '@/components/detailGrid/DetailItem.vue'
 import xlProTable from '@/components/proTable/index.vue'
@@ -103,6 +124,11 @@ const { t } = useI18n()
 
 const { loading, logList, pagination, queryWhere, dateRange, showDetailDrawer, currentDetail, detailLoading, formatIpAddress, handleSearch, handleSortChange, handleReset, getList, openDetailDrawer } =
     useAdminLoginLogPage()
+
+const revokedReason = computed(() => {
+    const detail = currentDetail.value
+    return detail?.revoked_reason || (detail?.revoked_code === 6 ? t('log.login.ownCredentialsChanged') : '')
+})
 
 const searchModel = reactive({
     username: '',
@@ -219,13 +245,16 @@ const tableTitle = computed(
 }
 .detail-content {
     min-width: 0;
-    .hash-content {
-        font-family: monospace;
-        font-size: var(--xl-font-sm);
-        word-break: break-all;
-    }
 }
-.session-info {
-    margin-top: var(--xl-space-6);
+.fingerprint-grid :deep(.detail-item) {
+    grid-template-columns: 136px minmax(0, 1fr);
+}
+@media (max-width: 480px) {
+    .fingerprint-grid :deep(.detail-item) {
+        display: block;
+    }
+    .fingerprint-grid :deep(.detail-item__label) {
+        margin-bottom: 8px;
+    }
 }
 </style>

@@ -2,14 +2,18 @@
 
 .right-container > .xl-main {
     background-color: var(--xl-main-bg-color);
-    padding: $xl-main-padding;
-    overflow: visible;
+    padding: 0;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-color: var(--el-scrollbar-bg-color) var(--el-fill-color-light);
 
     .xl-main-inner {
+        box-sizing: border-box;
         width: 100%;
+        min-height: 100%;
         background-color: var(--xl-main-bg-color);
-        padding: 0;
-        min-height: calc(100vh - $xl-header-height - $xl-main-padding * 2);
+        // 正文间距由内层提供，吸顶元素以正文滚动区上沿定位。
+        padding: $xl-main-padding;
     }
 
     .xl-main-height {

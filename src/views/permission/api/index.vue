@@ -17,9 +17,9 @@
                 <el-icon v-if="item.icon" :color="item.icon[val as string | number]?.color">
                     <xl-icon :icon="item.icon[val as string | number]?.text" />
                 </el-icon>
-                <span v-else-if="item.copy" trigger="click" effect="customized" :content="t('common.actions.copySuccess')" placement="left">
+                <el-tooltip v-else-if="item.copy" trigger="click" effect="customized" :content="t('common.actions.copySuccess')" placement="left">
                     <span @click="copyText(String(val))" class="xl-cursor-pointer"> {{ val }}</span>
-                </span>
+                </el-tooltip>
                 <span v-else>{{ val }}</span>
             </template>
             <template #operation>
@@ -36,7 +36,7 @@
                 <el-form-item label="CODE" for="api-edit-code">
                     <el-input id="api-edit-code" v-model.trim="currentRow.code" disabled></el-input>
                 </el-form-item>
-                <el-form-item :label="t('permission.api.name')" prop="name" for="api-edit-name">
+                <el-form-item :label="t('permission.api.form.nameZhCN')" prop="name" for="api-edit-name">
                     <el-input id="api-edit-name" v-model.trim="currentRow.name" :placeholder="t('permission.api.namePlaceholder')"></el-input>
                 </el-form-item>
                 <el-row :gutter="20">
@@ -97,7 +97,7 @@
                         </el-form-item>
                     </el-col>
                 </el-row>
-                <el-form-item :label="t('common.labels.description')" prop="description" for="api-edit-description">
+                <el-form-item :label="t('permission.api.form.descriptionZhCN')" prop="description" for="api-edit-description">
                     <el-input id="api-edit-description" v-model.trim="currentRow.description" maxlength="255" :placeholder="t('permission.api.descriptionPlaceholder')" show-word-limit type="textarea" />
                 </el-form-item>
                 <el-form-item :label="t('permission.api.route')" for="api-edit-route">
@@ -250,7 +250,7 @@ const columns = computed<ProTableColumns<ApiPermission>>(
                 prop: 'is_auth',
                 h_label: t('permission.api.authMode'),
                 align: 'center',
-                width: 160,
+                minWidth: 245,
                 type: 'tag',
                 tag: {
                     [API_PERMISSION_AUTH_MODE.AUTHZ]: { type: 'success', text: t('permission.api.authAuthz') },

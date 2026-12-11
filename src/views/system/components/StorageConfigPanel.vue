@@ -1,5 +1,5 @@
 <template>
-    <div class="storage-panel" :class="{ 'is-embedded': embedded }">
+    <div class="storage-panel">
         <div v-if="!embedded" class="panel-header">
             <div class="panel-title-wrapper">
                 <span class="panel-title-bar"></span>
@@ -51,7 +51,11 @@
                 </el-col>
             </el-row>
             <el-form-item :label="t('system.storage.allowedExtensions')" prop="allowedExtensionsText">
-                <el-input v-model="allowedExtensionsText" type="textarea" :rows="4" :placeholder="t('system.storage.allowedExtensionsPlaceholder')" />
+                <el-input v-model="allowedExtensionsText" data-test="storage-allowed-extensions" type="textarea" :rows="4" :placeholder="t('system.storage.allowedExtensionsPlaceholder')" />
+            </el-form-item>
+            <el-form-item :label="t('system.storage.allowedMimeTypes')" prop="allowedMimeTypesText">
+                <el-input v-model="allowedMimeTypesText" data-test="storage-allowed-mime-types" type="textarea" :rows="4" :placeholder="t('system.storage.allowedMimeTypesPlaceholder')" />
+                <p class="upload-limits-hint">{{ t('system.storage.uploadTypeLimitsHint') }}</p>
             </el-form-item>
 
             <el-divider>
@@ -113,7 +117,14 @@ const loadError = ref(false)
 const saving = ref(false)
 const testing = ref(false)
 const allowedExtensionsText = ref('')
+const allowedMimeTypesText = ref('')
 const formData = reactive(createDefaultForm())
+const parseAllowlist = (value: string): string[] =>
+    value
+        .split(/\r?\n|,/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+
 type StorageSecretFieldPath = string
 
 type StorageSecretFieldState = {
@@ -254,6 +265,7 @@ const applyConfig = (config: StorageConfig) => {
     }
     Object.assign(formData, merged)
     allowedExtensionsText.value = Array.isArray(merged.config.allowed_extensions) ? merged.config.allowed_extensions.join('\n') : String(merged.config.allowed_extensions || '')
+    allowedMimeTypesText.value = Array.isArray(merged.config.allowed_mime_types) ? merged.config.allowed_mime_types.join('\n') : String(merged.config.allowed_mime_types || '')
     resetSecretFieldState()
 }
 
@@ -265,11 +277,8 @@ const buildPayload = (): StorageConfigPayload => ({
         aliyun_oss: { ...formData.config.aliyun_oss },
         signed_url_ttl_seconds: Number(formData.config.signed_url_ttl_seconds || 0),
         max_file_size_mb: Number(formData.config.max_file_size_mb || 0),
-        allowed_mime_types: formData.config.allowed_mime_types || [],
-        allowed_extensions: allowedExtensionsText.value
-            .split(/\r?\n|,/)
-            .map((item) => item.trim())
-            .filter(Boolean),
+        allowed_mime_types: parseAllowlist(allowedMimeTypesText.value),
+        allowed_extensions: parseAllowlist(allowedExtensionsText.value),
         export_temp_file_ttl_days: Number(formData.config.export_temp_file_ttl_days || 0),
     },
 })
@@ -338,14 +347,6 @@ onMounted(() => {
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
 }
 
-.storage-panel.is-embedded {
-    padding: 0;
-    border-radius: 0;
-    background-color: transparent;
-    border: none;
-    box-shadow: none;
-}
-
 .panel-header {
     margin-bottom: 20px;
     padding-bottom: 16px;
@@ -392,6 +393,12 @@ onMounted(() => {
 
 .storage-form {
     max-width: 980px;
+}
+
+.upload-limits-hint {
+    margin: 8px 0 0;
+    line-height: 1.5;
+    color: var(--el-text-color-secondary);
 }
 
 .divider-title {

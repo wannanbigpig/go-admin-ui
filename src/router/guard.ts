@@ -67,11 +67,6 @@ export async function beforeEach(to: RouteLocationNormalized) {
         if (refreshedUserInfo) {
             await authStore.refreshUserInfo()
         }
-        if (isEmpty(authStore.routerData) && to.path !== ROUTE_PATH.HOME) {
-            Logger.warn('用户菜单为空，阻止进入受保护路由')
-            return redirectToLogin(to)
-        }
-
         // 动态添加路由（如果需要）
         if (checkDynamicRouteExists()) {
             const matchedNotFound = to.name === ROUTE_NAME.NOT_FOUND || to.matched.some((route) => route.name === ROUTE_NAME.NOT_FOUND)
@@ -79,12 +74,11 @@ export async function beforeEach(to: RouteLocationNormalized) {
             if (refreshedUserInfo && (matchedNotFound || rootOnlyMatchedLayout)) {
                 return { path: to.path, query: to.query, hash: to.hash, replace: true }
             }
-        } else if (isEmpty(authStore.routerData)) {
-            Logger.warn('路由数据为空，无法添加动态路由')
-        } else {
+        } else if (!isEmpty(authStore.routerData)) {
             try {
                 addDynamicRoutes(authStore.routerData)
-                return { path: to.path, query: to.query, hash: to.hash, replace: true }
+                // 只有成功注册站内路由时才重新匹配，纯外链菜单无需跳转。
+                if (checkDynamicRouteExists()) return { path: to.path, query: to.query, hash: to.hash, replace: true }
             } catch (error) {
                 Logger.error('添加动态路由失败:', error)
                 return { path: ROUTE_PATH.HOME }

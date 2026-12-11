@@ -30,6 +30,26 @@ describe('role edit sessions', () => {
     beforeEach(() => { vi.clearAllMocks(); api.menus.mockResolvedValue([]); api.update.mockResolvedValue(undefined) })
     afterEach(() => vi.restoreAllMocks())
 
+    it('reloads the tree on each edit and retains permissions assigned from another tab', async () => {
+        const form = setup()
+        let keys: number[] = []
+        form.menuTreeRef.value = {
+            setCheckedKeys: (value: number[]) => {
+                keys = value
+            },
+            getCheckedKeys: () => keys,
+            getHalfCheckedKeys: () => [],
+        }
+        api.detail.mockResolvedValueOnce({ id: 2, menu_list: [] })
+        await form.openEditDrawer({ id: 2 })
+        form.showDrawer.value = false
+        api.detail.mockResolvedValueOnce({ id: 2, menu_list: [99] })
+        api.menus.mockResolvedValueOnce([{ id: 99, type: 3, is_auth: 1, status: 1 }])
+        await form.openEditDrawer({ id: 2 })
+        await form.editConfirmSubmit()
+        expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ id: 2, menu_list: [99] }))
+    })
+
     it('ignores a late previous role before mutating the current identity', async () => {
         const a = deferred<object>(), b = deferred<object>()
         api.detail.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise)

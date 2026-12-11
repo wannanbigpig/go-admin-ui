@@ -1,4 +1,8 @@
 export default {
+    detail: {
+        copyValue: 'Copy {label}',
+        copyFailed: 'Copy failed. Please try again.',
+    },
     appName: 'X-L-Admin',
     to: 'to',
     yes: 'Yes',
@@ -82,7 +86,7 @@ export default {
     confirm: {
         title: 'Confirmation',
         logout: 'Are you sure you want to log out?',
-        deleteAdminUser: 'Are you sure you want to delete this admin user?',
+        deleteAdminUser: 'Delete this admin user? If the account still owns or handles open work orders, transfer ownership or reassign the current step first.',
         deleteDepartment: 'Are you sure you want to delete this department?',
         deleteRole: 'Are you sure you want to delete this role?',
         deleteMenu: 'Are you sure you want to delete this menu?',

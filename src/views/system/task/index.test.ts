@@ -4,7 +4,11 @@ import { describe, expect, it, vi } from 'vitest'
 import ElementPlus from 'element-plus'
 
 vi.mock('vue-i18n', async (importOriginal) => ({ ...await importOriginal<typeof import('vue-i18n')>(), useI18n: () => ({ t: (key: string) => key }) }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace: vi.fn() }) }))
+vi.mock('vue-router', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('vue-router')>()),
+    useRoute: () => ({ query: {} }),
+    useRouter: () => ({ replace: vi.fn() }),
+}))
 vi.mock('../components/TaskDefinitionPanel.vue', () => ({ default: { name: 'TaskDefinitionPanel', render: () => null } }))
 vi.mock('../components/TaskRunPanel.vue', () => ({ default: { name: 'TaskRunPanel', render: () => null } }))
 vi.mock('../components/CronStatePanel.vue', () => ({ default: { name: 'CronStatePanel', render: () => null } }))

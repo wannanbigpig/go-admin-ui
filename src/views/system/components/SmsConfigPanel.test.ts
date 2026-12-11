@@ -1,3 +1,4 @@
+import { SmsScene } from '@/constants/businessEnums'
 import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -68,8 +69,8 @@ const config = {
         },
     },
     routes: {
-        login_otp: { provider: 'aliyun', template: 'login_otp' },
-        todo_due: { provider: 'aliyun', template: 'todo_due' },
+        [SmsScene.login_otp]: { provider: 'aliyun', template: 'login_otp' },
+        [SmsScene.todo_due]: { provider: 'aliyun', template: 'todo_due' },
     },
     otp: { ttl_seconds: 300, resend_interval_seconds: 60, max_attempts: 5, ip_limit_per_10_minutes: 10, phone_daily_limit: 8, global_daily_limit: 1000 },
 }
@@ -195,15 +196,15 @@ describe('sms config panel', () => {
                 loginTemplateCode: string
                 todoTemplateSignName: string
                 todoTemplateCode: string
-                handleSceneProviderChange: (scene: 'login_otp' | 'todo_due') => void
+                handleSceneProviderChange: (scene: (typeof SmsScene)[keyof typeof SmsScene]) => void
                 handleSave: () => Promise<void>
             }
 
             expect(wrapper.find('[data-testid="example-provider"]').exists()).toBe(true)
-            vm.formData.routes.login_otp.provider = 'example'
-            vm.handleSceneProviderChange('login_otp')
+            vm.formData.routes[SmsScene.login_otp].provider = 'example'
+            vm.handleSceneProviderChange(SmsScene.login_otp)
             vm.todoDueRoute.provider = 'example'
-            vm.handleSceneProviderChange('todo_due')
+            vm.handleSceneProviderChange(SmsScene.todo_due)
             vm.loginTemplateSignName = '新登录签名'
             vm.loginTemplateCode = 'EXAMPLE_LOGIN_V2'
             vm.todoTemplateSignName = '新待办签名'
@@ -213,8 +214,8 @@ describe('sms config panel', () => {
             expect(mocks.updateConfig).toHaveBeenCalledWith(
                 expect.objectContaining({
                     routes: expect.objectContaining({
-                        login_otp: { provider: 'example', template: 'login_otp' },
-                        todo_due: { provider: 'example', template: 'todo_due' },
+                        [SmsScene.login_otp]: { provider: 'example', template: 'login_otp' },
+                        [SmsScene.todo_due]: { provider: 'example', template: 'todo_due' },
                     }),
                     templates: expect.objectContaining({
                         example: {
@@ -231,7 +232,7 @@ describe('sms config panel', () => {
 
     it('keeps the optional todo route disabled until the administrator enables the scene', async () => {
         const configWithoutTodoRoute = structuredClone(config)
-        delete (configWithoutTodoRoute.routes as Partial<typeof config.routes>).todo_due
+        delete (configWithoutTodoRoute.routes as Partial<typeof config.routes>)[SmsScene.todo_due]
         mocks.fetchConfig.mockResolvedValue(configWithoutTodoRoute)
         const wrapper = mountPanel()
         await flushPromises()
@@ -241,14 +242,14 @@ describe('sms config panel', () => {
         expect(mocks.updateConfig).toHaveBeenCalledWith(
             expect.objectContaining({
                 templates: expect.objectContaining({ aliyun: expect.objectContaining({ todo_due: expect.objectContaining({ variables: ['title', 'due_at'] }) }) }),
-                routes: { login_otp: { provider: 'aliyun', template: 'login_otp' } },
+                routes: { [SmsScene.login_otp]: { provider: 'aliyun', template: 'login_otp' } },
             })
         )
     })
 
     it('submits the fixed todo_due route after enabling the optional scene', async () => {
         const configWithoutTodoRoute = structuredClone(config)
-        delete (configWithoutTodoRoute.routes as Partial<typeof config.routes>).todo_due
+        delete (configWithoutTodoRoute.routes as Partial<typeof config.routes>)[SmsScene.todo_due]
         mocks.fetchConfig.mockResolvedValue(configWithoutTodoRoute)
         const wrapper = mountPanel()
         await flushPromises()
@@ -256,7 +257,7 @@ describe('sms config panel', () => {
         ;(wrapper.vm as unknown as { todoDueEnabled: boolean }).todoDueEnabled = true
         await (wrapper.vm as unknown as { handleSave: () => Promise<void> }).handleSave()
 
-        expect(mocks.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ routes: expect.objectContaining({ todo_due: { provider: 'aliyun', template: 'todo_due' } }) }))
+        expect(mocks.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ routes: expect.objectContaining({ [SmsScene.todo_due]: { provider: 'aliyun', template: 'todo_due' } }) }))
     })
 
     it('tests the current draft without saving or clearing its dirty state', async () => {

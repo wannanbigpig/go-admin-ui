@@ -1,4 +1,4 @@
-import { ref, shallowRef, reactive } from 'vue'
+import { computed, ref, shallowRef, reactive } from 'vue'
 import { Logger } from '@/utils/logger'
 import { fetchDepartmentList } from '@/modules/department/service'
 import { flattenDepartmentTree } from '@/modules/department/model'
@@ -15,11 +15,11 @@ export function useDepartmentTreeList(_tableListRef: unknown) {
         name: '',
     })
 
-    const getList = async () => {
+    const getList = async (refresh = false) => {
         const version = ++requestVersion
         loading.value = true
         try {
-            const deptData = await fetchDepartmentList({ ...queryWhere })
+            const deptData = await fetchDepartmentList({ ...queryWhere }, refresh)
             if (version !== requestVersion) return
             if (Array.isArray(deptData)) {
                 departmentList.value = deptData
@@ -35,9 +35,7 @@ export function useDepartmentTreeList(_tableListRef: unknown) {
         }
     }
 
-    const handleSearch = () => {
-        getList()
-    }
+    const handleSearch = () => getList(true)
 
     const handleReset = () => {
         if (queryFormRef.value) {
@@ -46,17 +44,34 @@ export function useDepartmentTreeList(_tableListRef: unknown) {
         getList()
     }
 
+    const childIdsByParent = computed(() => {
+        const index = new Map<string, Department['id'][]>()
+        for (const { id, pid } of departmentOptions.value) {
+            const key = String(pid)
+            const childIds = index.get(key)
+            if (childIds) {
+                childIds.push(id)
+            } else {
+                index.set(key, [id])
+            }
+        }
+        return index
+    })
+
     const getChildrenIds = (deptId: number | string): (number | string)[] => {
         const result: (number | string)[] = [deptId]
         const visited = new Set([String(deptId)])
+        const index = childIdsByParent.value
         const findChildren = (pid: number | string) => {
-            departmentOptions.value.forEach((dept) => {
-                if (String(dept.pid) === String(pid) && !visited.has(String(dept.id))) {
-                    visited.add(String(dept.id))
-                    result.push(dept.id)
-                    findChildren(dept.id)
-                }
-            })
+            const childIds = index.get(String(pid))
+            if (!childIds) return
+            for (const id of childIds) {
+                const key = String(id)
+                if (visited.has(key)) continue
+                visited.add(key)
+                result.push(id)
+                findChildren(id)
+            }
         }
         findChildren(deptId)
         return result

@@ -28,13 +28,12 @@ defineEmits<{ 'toggle-navigation': [] }>()
 
 const handleRefresh = () => {
     if (!refreshStore.isRefreshing) {
-        refreshStore.setKey()
+        return refreshStore.setKey()
     }
 }
 </script>
 
 <style lang="scss" scoped>
-@use '@/assets/styles/layout/header.scss' as *;
 
 .xl-left-content {
     min-width: 0;

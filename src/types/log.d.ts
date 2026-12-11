@@ -1,9 +1,9 @@
 import type { WithId } from './common'
 
-export type RequestKind = 'http' | 'websocket'
-export type ExecutionTimeScope = 'request' | 'connection' | 'none'
-export type RequestLogSelfScope = 'regular' | 'all' | 'important' | 'changes' | 'failed' | 'high_risk' | 'self_reads'
-export type RequestLogChangeType = 'created' | 'updated' | 'removed' | 'changed' | 'action'
+export type RequestKind = 1 | 2
+export type ExecutionTimeScope = 1 | 2 | 3
+export type RequestLogSelfScope = 1 | 2 | 3 | 4 | 5 | 6 | 7
+export type RequestLogChangeType = 1 | 2 | 3 | 4 | 5
 
 export interface RequestLogChangeSummaryItem {
     label: string
@@ -82,6 +82,7 @@ export interface LoginLog extends WithId {
     refresh_expires?: string
     is_revoked: number
     is_revoked_name?: string
+    revoked_code?: number
     revoked_reason?: string
     revoked_at?: string
     created_at: string

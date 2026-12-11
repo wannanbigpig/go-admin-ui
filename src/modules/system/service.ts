@@ -1,7 +1,9 @@
+import { TimeBasis } from '@/constants/businessEnums'
 import HashWorker from '@/utils/sha256.worker?worker'
 import { Logger } from '@/utils/logger'
 import axios from 'axios'
 import { request } from '@/utils/request'
+import { withStorageUploadTimeout } from '@/utils/storageUpload'
 import { i18n } from '@/locales'
 import * as systemApi from '@/api/system'
 import { ErrorCode } from '@/constants/errorCodes'
@@ -17,6 +19,7 @@ import type {
     TaskDefinition,
     TaskRun,
     CronTaskState,
+    CronRecordIncidentResult,
     SystemFile,
     StorageConfig,
     StorageConfigPayload,
@@ -301,7 +304,7 @@ export async function fetchTaskRunList(params?: Record<string, unknown>) {
 export async function fetchTaskRunStats(params?: TaskRunStatsQuery) {
     const response = await systemApi.getTaskRunStats(params)
     return normalizeDetailData(response, {
-        detail_time_basis: 'finished_at',
+        detail_time_basis: TimeBasis.finished_at,
         detail_start_time: '',
         detail_end_time: '',
         total_count: 0,
@@ -336,6 +339,11 @@ export async function fetchTaskRunDetail(id: number | string) {
 export async function fetchCronTaskStateList(params?: Record<string, unknown>) {
     const response = await systemApi.getCronTaskStateList(params)
     return normalizeListData<CronTaskState>(response)
+}
+
+export async function fetchCronRecordIncidents(params: Record<string, unknown>) {
+    const response = await systemApi.getCronRecordIncidents(params)
+    return normalizeDetailData<CronRecordIncidentResult>(response, { available: false })
 }
 
 export async function fetchSystemFileList(params?: Record<string, unknown>) {
@@ -398,8 +406,8 @@ export async function modifySystemFile(data: SystemFilePayload) {
     return normalizeDetailData(response, {} as SystemFile)
 }
 
-export async function fetchSystemFileFolderTree() {
-    const response = await systemApi.getSystemFileFolderTree()
+export async function fetchSystemFileFolderTree(includeHidden?: boolean) {
+    const response = await systemApi.getSystemFileFolderTree(includeHidden)
     return normalizeArrayData<SystemFileFolder>(response)
 }
 
@@ -521,8 +529,8 @@ export function invalidateSystemFileUploadDriverCache() {
     cachedSystemFileUploadOptions = undefined
 }
 
-export async function fetchSystemFileUploadOptions() {
-    if (cachedSystemFileUploadOptions) return cachedSystemFileUploadOptions
+export async function fetchSystemFileUploadOptions(refresh = false) {
+    if (!refresh && cachedSystemFileUploadOptions) return cachedSystemFileUploadOptions
     const response = await systemApi.getSystemFileUploadOptions()
     const options = normalizeDetailData<SystemFileUploadCapabilities>(response, {
         active_driver: 'local',
@@ -535,6 +543,7 @@ export async function fetchSystemFileUploadOptions() {
     cachedSystemFileUploadOptions = {
         active_driver: options.active_driver || 'local',
         max_file_size_mb: Number(options.max_file_size_mb || 0),
+        max_upload_body_mb: options.max_upload_body_mb,
         allowed_extensions: Array.isArray(options.allowed_extensions) ? options.allowed_extensions : [],
         allowed_mime_types: Array.isArray(options.allowed_mime_types) ? options.allowed_mime_types : [],
         supports_direct_upload: Boolean(options.supports_direct_upload),
@@ -591,24 +600,31 @@ async function uploadSystemFileDirect(file: File, options: SystemFileUploadOptio
     }
 
     const method = String(credential.method || 'PUT').toUpperCase()
+    const uploadURL = credential.upload_url
     if (credential.form_data && method === 'POST') {
         const formData = new FormData()
         Object.entries(credential.form_data).forEach(([key, value]) => formData.append(key, value))
         formData.append('file', file)
-        await axios.post(credential.upload_url, formData, {
+        await withStorageUploadTimeout(options.signal, (signal, keepAlive) => axios.post(uploadURL, formData, {
             headers: credential.headers,
-            signal: options.signal,
-            onUploadProgress: (event) => options.onProgress?.(event.total ? Math.round((event.loaded * 100) / event.total) : 0),
-        })
+            signal,
+            onUploadProgress: (event) => {
+                keepAlive()
+                options.onProgress?.(event.total ? Math.round((event.loaded * 100) / event.total) : 0)
+            },
+        }))
     } else {
-        await axios.request({
-            url: credential.upload_url,
+        await withStorageUploadTimeout(options.signal, (signal, keepAlive) => axios.request({
+            url: uploadURL,
             method,
             data: file,
             headers: credential.headers,
-            signal: options.signal,
-            onUploadProgress: (event) => options.onProgress?.(event.total ? Math.round((event.loaded * 100) / event.total) : 0),
-        })
+            signal,
+            onUploadProgress: (event) => {
+                keepAlive()
+                options.onProgress?.(event.total ? Math.round((event.loaded * 100) / event.total) : 0)
+            },
+        }))
     }
 
     return completeSystemFileUpload(buildDirectCompletePayload(credential, uploadMeta, options.driver, false))
@@ -774,6 +790,7 @@ export async function updateRequestLogMaskConfig(data: RequestLogMaskConfig) {
 export async function fetchSystemFileBlob(uuid: string, variant?: 'thumb', signal?: AbortSignal) {
     return request<Blob>(`/v1/file/${encodeURIComponent(uuid)}${variant ? `?variant=${variant}` : ''}`, 'GET', {
         responseType: 'blob',
+        rawBlob: true,
         signal,
         silent: variant === 'thumb',
     })

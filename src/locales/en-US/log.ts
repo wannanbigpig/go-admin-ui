@@ -1,6 +1,11 @@
 export default {
     title: 'Log Management',
     request: {
+        requestInfo: 'Request information',
+        terminalSession: 'Client and session',
+        requestData: 'Request data',
+        auditChanges: 'Audit changes',
+
         myPageDescription: 'Review your operation results and data changes to track recent activity.',
         pageDescription: 'Review operation results, execution times, and audit changes to investigate failed requests.',
         title: 'Request Log',
@@ -79,10 +84,9 @@ export default {
         operationSummary: 'Operation Summary',
         changeCount: '{count} change(s)',
         changeSummaryAt: '{time}: {changes}',
-        changeUpdated: '{label} changed from {before} to {after}',
-        changeCreated: '{label} was set to {after}',
-        changeRemoved: '{label} was removed (previously {before})',
-        changeProtected: '{label} was updated',
+        changeUpdated: 'Changed from {before} to {after}',
+        changeRemoved: 'Removed (previously {before})',
+        changeProtected: 'Updated',
         changeOmitted: '{count} additional change(s) are not shown in personal logs',
         changeUnknown: 'This operation updated protected data',
         changeUnknownField: 'Protected field',
@@ -95,6 +99,12 @@ export default {
         jwtId: 'JWT ID',
     },
     login: {
+        revokedState: 'Revoked',
+
+        environment: 'Access environment',
+        fingerprints: 'Session fingerprints',
+        fingerprintHint: 'Token fingerprints identify the session record.',
+
         pageDescription: 'Review account logins, token refreshes, and session revocations to investigate sign-in issues.',
         title: 'Login Log',
         username: 'Username',
@@ -113,6 +123,7 @@ export default {
         user_agent: 'User Agent',
         failReason: 'Failure Reason',
         revoked: 'Revoked',
+        ownCredentialsChanged: 'User changed their login credentials (password or phone number)',
         revokedReason: 'Revocation Reason',
         type: 'Type',
         time: 'Time',
@@ -120,8 +131,8 @@ export default {
         refresh: 'Refresh',
         loginAction: 'Login Operation',
         sessionInfo: 'Session information',
-        accessToken: 'Access Token',
-        refreshToken: 'Refresh Token',
+        accessToken: 'Access Token fingerprint',
+        refreshToken: 'Refresh Token fingerprint',
         format: 'Format',
         restore: 'Restore',
     },

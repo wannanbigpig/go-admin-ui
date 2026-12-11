@@ -15,9 +15,18 @@
                 @folder-drag-enter="handleDropTargetEnter"
                 @folder-drag-leave="handleDropTargetLeave"
                 @folder-drop="handleTreeFolderDrop"
-                @open-folder-dialog="(mode, folder) => openFolderDialog(mode, folder)"
+                @open-folder-dialog="openCreateFolderDialog"
                 @open-trash-dialog="openTrashDialog"
-            />
+            >
+                <template v-if="canShowHiddenFolders" #folder-options>
+                    <el-switch
+                        v-model="showHiddenFolders"
+                        size="small"
+                        :active-text="t('system.file.showHiddenFolders')"
+                        :aria-label="t('system.file.showHiddenFolders')"
+                    />
+                </template>
+            </FileSidebar>
         </template>
 
         <template #content>
@@ -211,16 +220,6 @@
 
             <FileDetailDrawer v-model="showDetailDrawer" :file="currentDetail" :references="detailReferences" :loading="detailLoading" />
 
-            <!-- 文件夹删除确认弹窗 -->
-            <ConfirmDeleteByNameDialog
-                v-model="showFolderDeleteDialog"
-                :title="t('common.actions.delete')"
-                :warning-message="folderDeleteWarning"
-                :confirm-name="folderDeleteName"
-                :loading="folderDeleteLoading"
-                @confirm="confirmDeleteFolder"
-            />
-
             <!-- 引用文件删除确认弹窗 -->
             <ConfirmDeleteByNameDialog
                 v-model="showDeleteConfirmDialog"
@@ -307,12 +306,14 @@
 </template>
 
 <script setup lang="ts">
+import { FileKind, FileState } from '@/constants/businessEnums'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Document, FolderOpened, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, type FormInstance } from 'element-plus'
 import xlProTable from '@/components/proTable/index.vue'
 import xlActionButtons, { type ActionButtonConfig, type TableScope } from '@/components/actionButtons/index.vue'
 import { useI18n } from 'vue-i18n'
+import { hasPermission } from '@/utils/auth'
 import { useListPage } from '@/composables/useListPage'
 import { createSystemFileQuery } from '@/modules/system/model'
 import { fetchSystemFileList } from '@/modules/system/service'
@@ -324,7 +325,6 @@ import type { SystemFile, SystemFileFolder } from '@/types/system'
 import { RESOURCE_DRAG_MIME, isResourceDragEvent } from '../composables/fileDragDrop'
 import { useFileFolder, ROOT_FOLDER_KEY } from '../composables/useFileFolder'
 import { useFileOperations, type FileOperationItem } from '../composables/useFileOperations'
-import { useFileCategory } from '../composables/useFileCategory'
 import { useFileExport } from '../composables/useFileExport'
 import { useFileUploadFlow } from '../composables/useFileUploadFlow'
 
@@ -342,6 +342,13 @@ const { t } = useI18n()
 const queryFormRef = ref()
 const queryWhere = reactive(createSystemFileQuery())
 queryWhere.per_page = 40
+const canShowHiddenFolders = computed(() => hasPermission('file:showHidden', true))
+const showHiddenFolders = computed({
+    get: () => canShowHiddenFolders.value && queryWhere.include_hidden === 1,
+    set: (show: boolean) => {
+        queryWhere.include_hidden = show && canShowHiddenFolders.value ? 1 : undefined
+    },
+})
 const dateRange = ref<[string, string] | []>([])
 const viewMode = ref<'grid' | 'list'>('grid')
 
@@ -354,12 +361,12 @@ type FileListRow =
           item_type: 'folder'
           list_key: string
           origin_name: string
-          file_type: 'folder'
+          file_type?: undefined
           size?: number
           mime_type?: string
           is_public?: number
           storage_driver?: string
-          storage_status?: string
+          storage_status?: number
           reference_count?: number
           uploader_name?: string
           uploader_username?: string
@@ -372,7 +379,7 @@ type FileListRow =
 type FolderRowSource = Omit<Partial<SystemFileFolder>, 'item_type'> & {
     id?: number | string
     item_type?: string
-    file_type?: string
+    file_type?: number
     origin_name?: string
     display_name?: string
     size?: number
@@ -391,26 +398,15 @@ const {
     folderPath,
     loadFolderTree,
     handleFolderSelect,
-    openFolderDialog,
+    openCreateFolderDialog,
     submitFolderDialog,
-    handleFolderCommand,
-    showFolderDeleteDialog,
-    folderDeleteLoading,
-    folderDeleteName,
-    folderDeleteWarning,
-    confirmDeleteFolder,
 } = useFileFolder({
+    includeHidden: () => showHiddenFolders.value,
     onSelectFolder: () => {
         selectedFiles.value = []
         queryWhere.folder_id = selectedFolderId.value
         pagination.page = 1
         getList()
-    },
-    onFolderDeleted: () => {
-        getList()
-    },
-    onFolderMove: (folder) => {
-        openFolderMoveDialog(folder)
     },
 })
 
@@ -445,15 +441,15 @@ const getList = async () => {
     }
 }
 
-const { selectedCategory, selectCategory } = useFileCategory({
-    onSelect: (category, fileType) => {
-        selectedFolderId.value = null
-        queryWhere.folder_id = null
-        selectedFiles.value = []
-        queryWhere.file_type = fileType
-        handleSearch()
-    },
-})
+const selectedCategory = ref('all')
+const selectCategory = (category: string) => {
+    selectedCategory.value = category
+    selectedFolderId.value = null
+    queryWhere.folder_id = null
+    selectedFiles.value = []
+    queryWhere.file_type = category === 'all' ? null : category === 'document' ? [FileKind.pdf, FileKind.word, FileKind.excel, FileKind.ppt, FileKind.text] : FileKind[category as keyof typeof FileKind]
+    handleSearch()
+}
 
 const { exporting, handleExportList } = useFileExport({
     queryWhere,
@@ -520,7 +516,6 @@ const {
     handleTrashSelectionChange,
     moveItemsToFolder,
     openBatchMoveDialog,
-    openFolderMoveDialog,
     submitMoveDialog,
     openDetailDrawer,
     openRenameDialog,
@@ -720,7 +715,7 @@ const handleListFolderDrop = async (event: DragEvent, folder: Extract<FileListRo
     await moveDraggedItemsToFolder(folder)
 }
 
-const isFolderLikeRow = (row?: { item_type?: string; file_type?: string } | null) => row?.item_type === 'folder' || row?.file_type === 'folder'
+const isFolderLikeRow = (row?: { item_type?: string } | null) => row?.item_type === 'folder'
 const hasCellValue = (value: unknown) => value !== undefined && value !== null && value !== ''
 
 const getFolderUploaderName = (row: Extract<FileListRow, { item_type: 'folder' }>) => {
@@ -739,7 +734,6 @@ const toListFolderRow = (folder: FolderRowSource): Extract<FileListRow, { item_t
         list_key: `folder-${folder.id}`,
         origin_name: name,
         name,
-        file_type: 'folder',
         size: folder.total_size || folder.size || 0,
         reference_count: 0,
         uploader_name: uploaderName,
@@ -767,7 +761,9 @@ const handleFolderAction = (command: string, folder: SystemFileFolder | null) =>
         return
     }
 
-    handleFolderCommand(command, folder)
+    if (command === 'create') {
+        openCreateFolderDialog(folder)
+    }
 }
 
 const isFolderListRow = (row?: FileListRow | FileOperationItem): row is Extract<FileListRow, { item_type: 'folder' }> => isFolderLikeRow(row)
@@ -872,6 +868,24 @@ const handleScrollEnd = (direction: 'top' | 'bottom' | 'left' | 'right') => {
     }
 }
 
+watch(showHiddenFolders, async (show, _previous, onCleanup) => {
+    let current = true
+    onCleanup(() => {
+        current = false
+    })
+    if (!show) queryWhere.include_hidden = undefined
+    selectedFiles.value = []
+    allFilesList.value = []
+    fileList.value = []
+    pagination.page = 1
+
+    void rawGetList()
+    await loadFolderTree()
+    if (current && !show && selectedFolderId.value !== null && folderPath.value.length === 0) {
+        handleBreadcrumbClick(null)
+    }
+})
+
 // 监听视图模式切换，重置参数并重新加载
 watch(viewMode, (newMode) => {
     queryWhere.page = 1
@@ -887,17 +901,16 @@ watch(viewMode, (newMode) => {
 })
 
 const fileTypeOptions = computed(() => [
-    { label: t('system.file.fileTypes.image'), value: 'image' },
-    { label: t('system.file.fileTypes.document'), value: 'document' },
-    { label: t('system.file.fileTypes.pdf'), value: 'pdf' },
-    { label: t('system.file.fileTypes.word'), value: 'word' },
-    { label: t('system.file.fileTypes.excel'), value: 'excel' },
-    { label: t('system.file.fileTypes.ppt'), value: 'ppt' },
-    { label: t('system.file.fileTypes.archive'), value: 'archive' },
-    { label: t('system.file.fileTypes.text'), value: 'text' },
-    { label: t('system.file.fileTypes.audio'), value: 'audio' },
-    { label: t('system.file.fileTypes.video'), value: 'video' },
-    { label: t('system.file.fileTypes.other'), value: 'other' },
+    { label: t('system.file.fileTypes.image'), value: FileKind.image },
+    { label: t('system.file.fileTypes.pdf'), value: FileKind.pdf },
+    { label: t('system.file.fileTypes.word'), value: FileKind.word },
+    { label: t('system.file.fileTypes.excel'), value: FileKind.excel },
+    { label: t('system.file.fileTypes.ppt'), value: FileKind.ppt },
+    { label: t('system.file.fileTypes.archive'), value: FileKind.archive },
+    { label: t('system.file.fileTypes.text'), value: FileKind.text },
+    { label: t('system.file.fileTypes.audio'), value: FileKind.audio },
+    { label: t('system.file.fileTypes.video'), value: FileKind.video },
+    { label: t('system.file.fileTypes.other'), value: FileKind.other },
 ])
 
 const storageDriverOptions = computed(() => [
@@ -906,23 +919,22 @@ const storageDriverOptions = computed(() => [
 ])
 
 const storageStatusOptions = computed(() => [
-    { label: t('system.file.storageStatuses.stored'), value: 'stored' },
-    { label: t('system.file.storageStatuses.deleteFailed'), value: 'delete_failed' },
+    { label: t('system.file.storageStatuses.stored'), value: FileState.stored },
+    { label: t('system.file.storageStatuses.deleteFailed'), value: FileState.delete_failed },
 ])
 
 const storageStatusLabelOptions = computed(() => [
     ...storageStatusOptions.value,
-    { label: t('system.file.storageStatuses.normal'), value: 'normal' },
-    { label: t('system.file.storageStatuses.uploading'), value: 'uploading' },
-    { label: t('system.file.storageStatuses.missing'), value: 'missing' },
+    { label: t('system.file.storageStatuses.uploading'), value: FileState.uploading },
+    { label: t('system.file.storageStatuses.missing'), value: FileState.missing },
 ])
 
-const getFileTypeLabel = (value?: string) => fileTypeOptions.value.find((item) => item.value === value)?.label || value || '-'
+const getFileTypeLabel = (value?: number) => fileTypeOptions.value.find((item) => item.value === value)?.label || value || '-'
 
 const isImageFile = (row?: FileListRow | SystemFile) => {
     if (!row) return false
     if ('item_type' in row && row.item_type === 'folder') return false
-    return row.file_type === 'image' || String(row.mime_type || '').startsWith('image/')
+    return row.file_type === FileKind.image || String(row.mime_type || '').startsWith('image/')
 }
 
 const getFileThumbnailUrl = (row?: FileListRow | SystemFile) => {
@@ -938,15 +950,14 @@ const getStorageDriverTagType = (value?: string) => {
     return typeMap[value || ''] || 'info'
 }
 
-const getStorageStatusLabel = (value?: string) => storageStatusLabelOptions.value.find((item) => item.value === value)?.label || value || '-'
+const getStorageStatusLabel = (value?: number) => storageStatusLabelOptions.value.find((item) => item.value === value)?.label || value || '-'
 
-const getStorageStatusTagType = (value?: string) => {
+const getStorageStatusTagType = (value?: number) => {
     const typeMap: Record<string, string> = {
-        stored: 'success',
-        normal: 'success',
-        uploading: 'warning',
-        delete_failed: 'danger',
-        missing: 'danger',
+        [FileState.stored]: 'success',
+        [FileState.uploading]: 'warning',
+        [FileState.delete_failed]: 'danger',
+        [FileState.missing]: 'danger',
     }
     return typeMap[value || ''] || 'info'
 }

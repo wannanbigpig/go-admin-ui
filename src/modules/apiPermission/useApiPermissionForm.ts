@@ -42,19 +42,23 @@ export function useApiPermissionForm({ refreshList }: UseApiPermissionFormOption
         currentIndex.value = index ?? null
 
         if (type === 2 && row) {
+            if (typeof row.name_zh_cn !== 'string' || typeof row.description_zh_cn !== 'string') {
+                showDrawer.value = false
+                ElMessage.error(translate('permission.api.form.sourceMissing'))
+                return
+            }
             formTitle.value = translate('permission.api.editPermissionTitle')
-            // 使用对象合并方式填充表单数据
             Object.assign(formData, {
                 id: row.id,
                 code: row.code || '',
-                name: row.name || '',
+                name: row.name_zh_cn,
                 route: row.route || '',
                 method: row.method || 'GET',
                 is_auth: row.is_auth ?? API_PERMISSION_AUTH_MODE.AUTHZ,
                 is_effective: row.is_effective ?? 1,
                 sort: row.sort ?? 0,
                 func_path: row.func_path || '',
-                description: row.description || '',
+                description: row.description_zh_cn,
             })
             sortNumericValue.value = formData.sort
         } else {

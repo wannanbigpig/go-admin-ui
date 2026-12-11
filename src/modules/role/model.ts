@@ -36,9 +36,3 @@ export const DATA_SCOPE_OPTIONS = [
     { label: 'permission.role.dataScopeOptions.self', value: DATA_SCOPE.SELF },
     { label: 'permission.role.dataScopeOptions.custom', value: DATA_SCOPE.CUSTOM },
 ]
-
-export const SUPER_ADMIN_ROLE_CODE = 'super_admin'
-
-export function isSuperAdminRole(role: Partial<Role> | null) {
-    return role?.code === SUPER_ADMIN_ROLE_CODE && Number(role?.is_system) === 1
-}

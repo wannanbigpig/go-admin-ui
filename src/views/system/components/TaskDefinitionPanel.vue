@@ -45,10 +45,10 @@
                         <span v-if="row.cron_spec_description" class="cron-spec-description">{{ row.cron_spec_description }}</span>
                     </div>
                     <span v-else-if="item.prop === 'record_success_rate'">
-                        {{ row.record_success_mode === 'sample' ? val : '-' }}
+                        {{ row.record_success_mode === SuccessMode.sample ? val : '-' }}
                     </span>
                     <span v-else-if="item.prop === 'record_success_interval_seconds'">
-                        {{ row.record_success_mode === 'interval' ? val : '-' }}
+                        {{ row.record_success_mode === SuccessMode.interval ? val : '-' }}
                     </span>
                     <span v-else>{{ val }}</span>
                 </template>
@@ -62,7 +62,7 @@
                                 link
                                 :show-icon="false"
                                 :text="t('system.task.triggerNow')"
-                                :disabled="Number(scope.row.allow_manual) !== 1 || Number(scope.row.status) !== 1 || triggeringTaskCode === scope.row.code"
+                                :disabled="!canTrigger(scope.row) || triggeringTaskCode === scope.row.code"
                                 @click="handleTrigger(scope.row)"
                             />
                             <xl-action-button
@@ -91,13 +91,14 @@
                     <el-switch v-model="operationConfigForm.status" :active-value="1" :inactive-value="0" />
                 </el-form-item>
                 <el-form-item :label="t('system.task.allowManual')">
-                    <el-switch v-model="operationConfigForm.allow_manual" :active-value="1" :inactive-value="0" />
+                    <el-switch v-model="operationConfigForm.allow_manual" :disabled="isBusinessExport(currentOperationTask?.code)" :active-value="1" :inactive-value="0" />
+                    <div v-if="isBusinessExport(currentOperationTask?.code)" class="form-help-text">{{ t('system.task.businessExportTriggerHint') }}</div>
                 </el-form-item>
                 <el-form-item :label="t('system.task.allowRetry')">
                     <el-switch v-model="operationConfigForm.allow_retry" :active-value="1" :inactive-value="0" :disabled="isHighRiskCron" />
                     <div v-if="isHighRiskCron" class="form-help-text">{{ t('system.task.highRiskCronRetryHint') }}</div>
                 </el-form-item>
-                <template v-if="operationConfigTaskKind === 'cron'">
+                <template v-if="operationConfigTaskKind === TaskKind.cron">
                     <el-form-item :label="t('system.task.cronConfigMode')">
                         <el-select v-model="cronConfigForm.mode">
                             <el-option v-for="item in cronModeOptions" :key="item.value" :label="item.label" :value="item.value" />
@@ -188,6 +189,7 @@
 </template>
 
 <script setup lang="ts">
+import { TaskKind, SuccessMode } from '@/constants/businessEnums'
 import { computed, onMounted, onActivated, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -266,9 +268,12 @@ const emit = defineEmits<{
     (e: 'triggered'): void
 }>()
 
+const isBusinessExport = (code?: string) => code === 'export:request-log' || code === 'export:file-list'
+const canTrigger = (row: TaskDefinition) => Number(row.allow_manual) === 1 && Number(row.status) === 1 && !isBusinessExport(row.code)
+
 const handleTrigger = async (row: TaskDefinition) => {
     try {
-        if (Number(row.allow_manual) !== 1 || Number(row.status) !== 1) return
+        if (!canTrigger(row)) return
         const isHighRisk = Number(row.is_high_risk) === 1
         const payload: TaskTriggerPayload = { task_code: row.code }
         if (isHighRisk) {
@@ -302,26 +307,26 @@ const recordPolicyNotice = computed(() => {
     return t('system.task.recordPolicyNotice')
 })
 const normalizeRecordSuccessMode = (mode: unknown): TaskRecordPolicyPayload['record_success_mode'] => {
-    switch (String(mode || '').trim()) {
-        case 'sample':
-        case 'interval':
-        case 'none':
-            return String(mode).trim() as TaskRecordPolicyPayload['record_success_mode']
+    switch (mode) {
+        case SuccessMode.sample:
+        case SuccessMode.interval:
+        case SuccessMode.none:
+            return mode as TaskRecordPolicyPayload['record_success_mode']
         default:
-            return 'all'
+            return SuccessMode.all
     }
 }
 const recordSuccessModeSelectOptions = computed(() =>
-    taskRecordSuccessModeFallbackOptions.map((item) => ({
+    taskRecordSuccessModeFallbackOptions().map((item) => ({
         ...item,
         label: recordSuccessModeTagMap.value[String(item.value)]?.text || item.label,
     }))
 )
-const shouldShowRecordSuccessRate = computed(() => normalizeRecordSuccessMode(recordPolicyForm.record_success_mode) === 'sample')
-const shouldShowRecordSuccessInterval = computed(() => normalizeRecordSuccessMode(recordPolicyForm.record_success_mode) === 'interval')
+const shouldShowRecordSuccessRate = computed(() => normalizeRecordSuccessMode(recordPolicyForm.record_success_mode) === SuccessMode.sample)
+const shouldShowRecordSuccessInterval = computed(() => normalizeRecordSuccessMode(recordPolicyForm.record_success_mode) === SuccessMode.interval)
 
 const operationConfigTaskKind = computed(() => currentOperationTask.value?.kind || '')
-const isHighRiskCron = computed(() => operationConfigTaskKind.value === 'cron' && Number(currentOperationTask.value?.is_high_risk) === 1)
+const isHighRiskCron = computed(() => operationConfigTaskKind.value === TaskKind.cron && Number(currentOperationTask.value?.is_high_risk) === 1)
 const cronModeOptions = computed(() => [
     { label: t('system.task.cronModeEverySeconds'), value: 'every_seconds' },
     { label: t('system.task.cronModeEveryMinutes'), value: 'every_minutes' },
@@ -342,7 +347,7 @@ const cronWeekdayOptions = computed(() => [
 ])
 const generatedCronSpec = computed(() => buildCronSpec())
 const operationConfigCronDescription = computed(() => {
-    if (operationConfigTaskKind.value !== 'cron') return ''
+    if (operationConfigTaskKind.value !== TaskKind.cron) return ''
     if (generatedCronSpec.value === currentOperationTask.value?.cron_spec) return currentOperationTask.value?.cron_spec_description || ''
     return describeCronSpecLocally(generatedCronSpec.value)
 })
@@ -350,8 +355,11 @@ const operationConfigCronDescription = computed(() => {
 const handleOpenOperationConfig = (row: TaskDefinition) => {
     currentOperationTask.value = row
     Object.assign(operationConfigForm, createTaskOperationConfigPayload(row))
+    if (isBusinessExport(row.code)) {
+        operationConfigForm.allow_manual = 0
+    }
     if (isHighRiskCron.value) operationConfigForm.allow_retry = 0
-    if (row.kind === 'cron') {
+    if (row.kind === TaskKind.cron) {
         Object.assign(cronConfigForm, parseCronSpecToConfig(row.cron_spec || ''))
     }
     showOperationConfigDrawer.value = true
@@ -359,10 +367,10 @@ const handleOpenOperationConfig = (row: TaskDefinition) => {
 
 const handleSaveOperationConfig = async () => {
     try {
-        if (operationConfigTaskKind.value === 'cron') {
+        if (operationConfigTaskKind.value === TaskKind.cron) {
             operationConfigForm.cron_spec = generatedCronSpec.value
         }
-        if (operationConfigTaskKind.value === 'cron' && !String(operationConfigForm.cron_spec || '').trim()) {
+        if (operationConfigTaskKind.value === TaskKind.cron && !String(operationConfigForm.cron_spec || '').trim()) {
             ElMessage.warning(t('system.task.cronSpecRequired'))
             return
         }
@@ -534,15 +542,15 @@ const normalizeRecordPolicyPayload = (): TaskRecordPolicyPayload => {
         record_detail_on_failure: 1,
     }
     switch (payload.record_success_mode) {
-        case 'sample':
+        case SuccessMode.sample:
             payload.record_success_rate = normalizeRecordPolicyNumber(payload.record_success_rate, 0, 100, 100)
             payload.record_success_interval_seconds = 0
             break
-        case 'interval':
+        case SuccessMode.interval:
             payload.record_success_rate = 0
             payload.record_success_interval_seconds = normalizeRecordPolicyNumber(payload.record_success_interval_seconds, 0, Number.MAX_SAFE_INTEGER, 0)
             break
-        case 'none':
+        case SuccessMode.none:
             payload.record_success_rate = 0
             payload.record_success_interval_seconds = 0
             break
@@ -624,7 +632,12 @@ onMounted(async () => {
     await getTaskList()
 })
 
+let hasActivated = false
 onActivated(() => {
+    if (!hasActivated) {
+        hasActivated = true
+        return
+    }
     void getTaskList()
 })
 </script>

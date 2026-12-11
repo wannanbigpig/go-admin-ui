@@ -102,6 +102,7 @@ describe('useProductForm', () => {
         form.formDataRef.value = {
             validate: vi.fn().mockResolvedValue(true),
             clearValidate: vi.fn(),
+            setInitialValues: vi.fn(),
         } as never
         form.openCreateDrawer()
         form.formData.name = '测试产品'
@@ -134,7 +135,7 @@ describe('useProductForm', () => {
         mocks.updateProduct.mockResolvedValue(undefined)
         const refreshList = vi.fn().mockResolvedValue(undefined)
         const form = useProductForm({ getDefaultDepartmentId: () => 3, refreshList })
-        form.formDataRef.value = { validate: vi.fn().mockResolvedValue(true), clearValidate: vi.fn() } as never
+        form.formDataRef.value = { validate: vi.fn().mockResolvedValue(true), clearValidate: vi.fn(), setInitialValues: vi.fn() } as never
 
         await form.openEditDrawer({ ...detail, id: 99 })
         await form.handleSubmit()
@@ -148,4 +149,16 @@ describe('useProductForm', () => {
             dept_id: 8,
         })
     })
+})
+
+it('captures the current detail as the reset baseline on each edit', async () => {
+    mocks.getProductDetail.mockResolvedValue(detail)
+    const form = useProductForm({ getDefaultDepartmentId: () => 3, refreshList: vi.fn() })
+    const setInitialValues = vi.fn()
+    form.formDataRef.value = { setInitialValues, clearValidate: vi.fn() } as never
+    await form.openEditDrawer(detail)
+    expect(setInitialValues).toHaveBeenLastCalledWith(expect.objectContaining({ id: 12, name: detail.name, dept_id: 8 }))
+    mocks.getProductDetail.mockResolvedValue({ ...detail, id: 13, name: 'another product' })
+    await form.openEditDrawer({ ...detail, id: 13 })
+    expect(setInitialValues).toHaveBeenLastCalledWith(expect.objectContaining({ id: 13, name: 'another product' }))
 })

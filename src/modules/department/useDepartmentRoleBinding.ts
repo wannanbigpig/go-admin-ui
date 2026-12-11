@@ -1,9 +1,9 @@
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { Logger } from '@/utils/logger'
-import { ElMessage, type FormInstance } from 'element-plus'
+import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { useSubmitLock } from '@/composables/useSubmitLock'
 import { bindDepartmentRoles, fetchDepartmentDetail } from '@/modules/department/service'
-import { getRoleOptions, type RoleOption } from '@/api/permission'
+import { useRoleBindingOptions } from '@/modules/permission/useRoleBindingOptions'
 import type { Department } from '@/types/department'
 import { translate } from '@/locales'
 import { validateFormSafely } from '@/modules/shared/form'
@@ -17,9 +17,9 @@ export function useDepartmentRoleBinding({ refreshList }: UseDepartmentRoleBindi
     const bindRoleFormRef = ref<FormInstance>()
     const { isSubmitting: isBindingRole, runWithSubmitLock } = useSubmitLock()
     const currentDeptName = ref('')
-    const roleOptions = ref<RoleOption[]>([])
     const roleOptionsLoading = ref(false)
-    const roleOptionsLoaded = ref(false)
+    const roleSearch = ref('')
+    const hasDirectRoleList = ref(false)
     let detailLoaded = false
     let loadVersion = 0
     const bindRoleData = reactive({
@@ -27,7 +27,7 @@ export function useDepartmentRoleBinding({ refreshList }: UseDepartmentRoleBindi
         role_ids: [] as number[],
     })
 
-    const filterRole = (query: string, item: RoleOption) => item.name.toLowerCase().includes(query.toLowerCase())
+    const { roleOptions, searchingRoleOptions, resetRoleOptions, searchRoleOptions } = useRoleBindingOptions(() => bindRoleData.role_ids)
 
     const normalizeRoleId = (value: unknown): number | null => {
         if (value === null || value === undefined || value === '') return null
@@ -48,20 +48,6 @@ export function useDepartmentRoleBinding({ refreshList }: UseDepartmentRoleBindi
             .filter((item): item is number => item !== null)
     }
 
-    const fetchRoleOptions = async () => {
-        const list = await getRoleOptions()
-        roleOptions.value = list.reduce<RoleOption[]>((result, role) => {
-            const roleId = normalizeRoleId(role.id)
-            if (roleId === null) return result
-            result.push({
-                ...role,
-                id: roleId,
-            })
-            return result
-        }, [])
-        return roleOptions.value
-    }
-
     const handleBindRole = async (row: Department) => {
         if (!row || !row.id) {
             ElMessage.error(translate('validation.department.invalidRow'))
@@ -71,22 +57,21 @@ export function useDepartmentRoleBinding({ refreshList }: UseDepartmentRoleBindi
         currentDeptName.value = row.name || ''
         bindRoleData.id = row.id
         bindRoleData.role_ids = []
+        roleSearch.value = ''
+        resetRoleOptions()
         showBindRoleDrawer.value = true
 
         const requestVersion = ++loadVersion
         detailLoaded = false
+        hasDirectRoleList.value = false
         roleOptionsLoading.value = true
         try {
-            const [data] = await Promise.all([
-                fetchDepartmentDetail(row.id),
-                roleOptionsLoaded.value
-                    ? Promise.resolve()
-                    : fetchRoleOptions().then(() => {
-                          roleOptionsLoaded.value = true
-                      }),
-            ])
+            const [data] = await Promise.all([fetchDepartmentDetail(row.id), searchRoleOptions()])
             if (requestVersion !== loadVersion || !showBindRoleDrawer.value) return
-            bindRoleData.role_ids = normalizeRoleIds((data as Department & { role_list?: unknown; roles?: unknown }).role_list ?? data.role_ids ?? (data as Department & { role_list?: unknown; roles?: unknown }).roles)
+            const detailData = data as Department & { role_list?: unknown; roles?: unknown }
+            const directRoles = detailData.role_list ?? detailData.role_ids ?? detailData.roles
+            hasDirectRoleList.value = Array.isArray(directRoles)
+            bindRoleData.role_ids = normalizeRoleIds(directRoles)
             detailLoaded = true
         } catch (error) {
             if (requestVersion === loadVersion) showBindRoleDrawer.value = false
@@ -96,9 +81,9 @@ export function useDepartmentRoleBinding({ refreshList }: UseDepartmentRoleBindi
         }
     }
 
-    const bindRoleRules = {
-        role_ids: [{ type: 'array', required: true, message: translate('common.placeholders.selectRole'), trigger: 'change' }],
-    }
+    const bindRoleRules = computed<FormRules>(() => ({
+        role_ids: [{ type: 'array', required: !hasDirectRoleList.value, message: translate('common.placeholders.selectRole'), trigger: 'change' }],
+    }))
 
     const bindRoleConfirmSubmit = async () => {
         if (isBindingRole.value || roleOptionsLoading.value || !detailLoaded || !showBindRoleDrawer.value) return
@@ -122,9 +107,11 @@ export function useDepartmentRoleBinding({ refreshList }: UseDepartmentRoleBindi
         currentDeptName,
         roleOptions,
         roleOptionsLoading,
+        roleSearch,
+        searchingRoleOptions,
+        searchRoleOptions,
         bindRoleData,
         bindRoleRules,
-        filterRole,
         handleBindRole,
         bindRoleConfirmSubmit,
     }

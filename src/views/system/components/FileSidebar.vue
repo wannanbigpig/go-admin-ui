@@ -37,9 +37,12 @@
         <div class="sidebar-section">
             <div class="sidebar-section-title">
                 <span>{{ t('system.file.folders') }}</span>
-                <el-button v-permission="'file:create'" type="primary" link @click="emit('open-folder-dialog', 'create')">
+                <el-button v-permission="'file:create'" type="primary" link @click="emit('open-folder-dialog')">
                     <el-icon><Plus /></el-icon>
                 </el-button>
+            </div>
+            <div v-if="$slots['folder-options']" class="sidebar-folder-options">
+                <slot name="folder-options" />
             </div>
             <el-tree
                 class="folder-tree"
@@ -64,14 +67,18 @@
                     >
                         <el-icon><Folder /></el-icon>
                         <span class="folder-name-label">{{ node.label }}</span>
-                        <el-dropdown v-if="!data.isRoot" trigger="click" @command="(command: string) => emit('folder-command', { command, folder: data })">
+                        <el-dropdown
+                            v-if="!data.isRoot && (hasPermission('file:create') || hasPermission('file:update') || hasPermission('file:delete'))"
+                            trigger="click"
+                            @command="(command: string) => emit('folder-command', { command, folder: data })"
+                        >
                             <el-icon class="more-icon" @click.stop><MoreFilled /></el-icon>
                             <template #dropdown>
                                 <el-dropdown-menu>
-                                    <el-dropdown-item command="create">{{ t('system.file.createSubFolder') }}</el-dropdown-item>
-                                    <el-dropdown-item command="rename">{{ t('system.file.rename') }}</el-dropdown-item>
+                                    <el-dropdown-item v-if="hasPermission('file:create')" command="create">{{ t('system.file.createSubFolder') }}</el-dropdown-item>
+                                    <el-dropdown-item v-if="hasPermission('file:update')" command="rename">{{ t('system.file.rename') }}</el-dropdown-item>
                                     <el-dropdown-item v-if="hasPermission('file:update')" command="move">{{ t('system.file.moveFolder') }}</el-dropdown-item>
-                                    <el-dropdown-item command="delete" divided>{{ t('common.actions.delete') }}</el-dropdown-item>
+                                    <el-dropdown-item v-if="hasPermission('file:delete')" command="delete" divided>{{ t('common.actions.delete') }}</el-dropdown-item>
                                 </el-dropdown-menu>
                             </template>
                         </el-dropdown>
@@ -120,7 +127,7 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
     (e: 'select-category', category: string): void
     (e: 'select-folder', folder: FolderTreeNode): void
-    (e: 'open-folder-dialog', mode: 'create' | 'rename', folder?: SystemFileFolder): void
+    (e: 'open-folder-dialog'): void
     (e: 'open-trash-dialog'): void
     (e: 'folder-command', payload: { command: string; folder: SystemFileFolder }): void
     (e: 'drag-start', items: FileOperationItem[]): void
@@ -255,6 +262,11 @@ const handleDragEnd = () => {
             font-size: 16px;
         }
     }
+}
+
+.sidebar-folder-options {
+    padding: 0 var(--xl-space-3);
+    margin-bottom: var(--xl-space-2);
 }
 
 .folder-tree {

@@ -49,14 +49,16 @@ const installLogFixture = (page: Page, kind: 'login' | 'request', detail: Record
     )
 
 const expectNoDetailOverflow = async (page: Page) => {
-    const grids = page.getByRole('dialog').locator('dl')
+    const drawer = page.getByRole('dialog')
+    await expect(drawer).toBeInViewport({ ratio: 0.99 })
+    const grids = drawer.locator('dl')
     await expect(grids.first()).toBeVisible()
     expect(await grids.evaluateAll((elements) => elements.every((element) => element.scrollWidth <= element.clientWidth + 1))).toBe(true)
 }
 
 for (const width of [1440, 390]) {
     for (const scheme of ['light', 'dark'] as const) {
-        test(`${width}px ${scheme} 登录详情长哈希完整显示且保留失败和撤销信息`, async ({ page }, testInfo) => {
+        test(`${width}px ${scheme} 登录详情支持展开完整指纹且保留失败和撤销信息`, async ({ page }, testInfo) => {
             await page.setViewportSize({ width, height: 1000 })
             await page.emulateMedia({ colorScheme: scheme })
             await login(page)
@@ -64,19 +66,22 @@ for (const width of [1440, 390]) {
             await navigate(page, '/log/admin-login-log')
             await page.getByRole('button', { name: '详情', exact: true }).first().click()
             const drawer = page.getByRole('dialog', { name: '登录日志详细信息' })
+            await expect(drawer.getByText(tokenHash, { exact: true })).toHaveCount(0)
+            await expect(drawer.getByRole('button', { name: '复制Access Token 指纹', exact: true })).toBeVisible()
+            await expect(drawer.getByRole('button', { name: '复制Refresh Token 指纹', exact: true })).toBeVisible()
+            await drawer.getByRole('button', { name: '展开', exact: true }).first().click()
+            await drawer.getByRole('button', { name: '展开', exact: true }).first().click()
             await expect(drawer.getByText(tokenHash, { exact: true })).toBeVisible()
             await expect(drawer.getByText(refreshHash, { exact: true })).toBeVisible()
+            await drawer.getByRole('button', { name: '收起', exact: true }).first().click()
+            await drawer.getByRole('button', { name: '收起', exact: true }).first().click()
             await expect(drawer.getByText('失败原因', { exact: true })).toHaveCount(0)
             await expect(drawer.getByText('撤销说明', { exact: true })).toHaveCount(0)
             await expectNoDetailOverflow(page)
-            const columns = await drawer
-                .locator('dl')
-                .first()
-                .evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
-            expect(columns).toBe(width === 390 ? 1 : 2)
+            await expect(drawer.getByRole('button', { name: '关闭', exact: true })).toBeInViewport()
             if (scheme === 'dark') await expect(page.locator('html')).toHaveClass(/dark/)
             await expect(page.getByText('登录成功', { exact: true })).toBeHidden()
-            await drawer.screenshot({ path: testInfo.outputPath('login-detail.png') })
+            await drawer.screenshot({ animations: 'disabled', path: testInfo.outputPath('login-detail.png') })
 
             await page.keyboard.press('Escape')
             await expect(drawer).toBeHidden()
@@ -89,8 +94,16 @@ for (const width of [1440, 390]) {
     }
 }
 
-test('操作日志长路径和 User Agent 在窄屏不撑破详情，响应内容仍可展开', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 })
+test('登录日志未提供撤销说明时按原因 6 显示凭据变更', async ({ page }) => {
+    await login(page)
+    await installLogFixture(page, 'login', { ...loginDetail, is_revoked: 1, revoked_code: 6 })
+    await navigate(page, '/log/admin-login-log')
+    await page.getByRole('button', { name: '详情', exact: true }).first().click()
+    await expect(page.getByRole('dialog').getByText('本人变更登录凭据（密码或手机号）')).toBeVisible()
+})
+
+test('操作日志长路径和 User Agent 在窄屏不撑破详情，响应内容仍可展开', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
     await login(page)
     const detail = {
         id: 1,
@@ -98,11 +111,11 @@ test('操作日志长路径和 User Agent 在窄屏不撑破详情，响应内�
         request_id: 'request-id-with-long-context'.repeat(4),
         method: 'GET',
         base_url: `/admin/v1/system/file/${'long-path/'.repeat(12)}`,
-        request_kind: 'business',
+        request_kind: 1,
         operation_status: 0,
-        execution_time: 12,
-        execution_time_scope: 'handler',
-        response_code: 0,
+        execution_time_us: 12000,
+        execution_time_scope: 1,
+        response_status: 200,
         ip: '127.0.0.1',
         operator_account: 'super_admin',
         operator_name: '管理员',
@@ -117,10 +130,13 @@ test('操作日志长路径和 User Agent 在窄屏不撑破详情，响应内�
     await navigate(page, '/log/request-log')
     await page.getByRole('button', { name: '详情', exact: true }).first().click()
     const drawer = page.getByRole('dialog')
+    await drawer.screenshot({ animations: 'disabled', path: testInfo.outputPath('request-detail.png') })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await drawer.getByRole('button', { name: '终端与会话' }).click()
     await expect(drawer.getByText(detail.user_agent, { exact: true })).toBeVisible()
     await expectNoDetailOverflow(page)
-    await drawer.getByRole('button', { name: '响应体' }).click()
-    await expect(drawer.locator('pre')).toContainText('detail-response-preview')
+    await drawer.getByRole('tab', { name: '响应体' }).click()
+    await expect(drawer.getByRole('tabpanel', { name: '响应体' }).locator('pre')).toContainText('detail-response-preview')
 })
 
 for (const width of [1440, 390]) {
@@ -141,7 +157,13 @@ for (const width of [1440, 390]) {
             const original = fileRoute.handler
             fileRoute.handler = (params: unknown) => ({ ...original(params), references, reference_count: references.length })
             const runRoute = find('/v1/task/run/list')
-            const row = { ...runRoute.handler().data[0], source_id: source }
+            const row = {
+                ...runRoute.handler().data[0],
+                source_id: source,
+                status: 4,
+                can_retry: true,
+                error_message: '导出服务暂不可用，请稍后重试',
+            }
             runRoute.pattern = /^\/v1\/task\/run\/(?:list|detail|events)$/
             runRoute.handler = (params: { id?: number; run_id?: number } = {}) => (params.id ? row : params.run_id ? [] : { total: 1, data: [row] })
         }, longSource)
@@ -154,7 +176,7 @@ for (const width of [1440, 390]) {
         await expect(fileDrawer.getByText('品牌配置', { exact: true })).toBeVisible()
         await expect(fileDrawer.getByText(longSource, { exact: true })).toBeVisible()
         await expectNoDetailOverflow(page)
-        await fileDrawer.screenshot({ path: testInfo.outputPath('file-detail.png') })
+        await fileDrawer.screenshot({ animations: 'disabled', path: testInfo.outputPath('file-detail.png') })
         await page.keyboard.press('Escape')
         await expect(fileDrawer).toBeHidden()
 
@@ -162,8 +184,19 @@ for (const width of [1440, 390]) {
         await page.getByRole('tabpanel', { name: '执行记录', exact: true }).getByRole('button', { name: '详情', exact: true }).first().click()
         const runDrawer = page.getByRole('dialog', { name: '执行记录详情' })
         await expect(runDrawer.getByText(longSource, { exact: true })).toBeVisible()
+        const retry = runDrawer.getByRole('button', { name: '重试', exact: true })
+        const close = runDrawer.getByRole('button', { name: '关闭', exact: true })
+        await expect(retry).toBeVisible()
+        await expect(runDrawer.getByRole('button', { name: '取消', exact: true })).toHaveCount(0)
+        const retryBox = await retry.boundingBox()
+        const closeBox = await close.boundingBox()
+        expect(Math.abs(retryBox!.y - closeBox!.y)).toBeLessThan(2)
+        await retry.click()
+        await expect(page.locator('.el-message-box')).toBeVisible()
+        await page.locator('.el-message-box').getByRole('button', { name: '取消', exact: true }).click()
+        await expect(page.locator('.el-message-box')).toBeHidden()
         await expectNoDetailOverflow(page)
-        await runDrawer.screenshot({ path: testInfo.outputPath('task-detail.png') })
+        await runDrawer.screenshot({ animations: 'disabled', path: testInfo.outputPath('task-detail.png') })
         await page.keyboard.press('Escape')
         await expect(runDrawer).toBeHidden()
 
@@ -174,7 +207,7 @@ for (const width of [1440, 390]) {
         await expect(exportDrawer.getByText('导出编号', { exact: true })).toBeVisible()
         await expect(exportDrawer.locator('code')).toContainText('cf70a3fa')
         await expectNoDetailOverflow(page)
-        await exportDrawer.screenshot({ path: testInfo.outputPath('export-detail.png') })
+        await exportDrawer.screenshot({ animations: 'disabled', path: testInfo.outputPath('export-detail.png') })
     })
 }
 

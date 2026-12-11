@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Logger } from '@/utils/logger'
 import { CONFIRM_DIALOG_TITLE } from '@/constants/messages'
 import type { PageData } from '@/types/common'
-import type { SystemFile, SystemFileFolder, SystemFileReference, SystemFileBatchDeleteResult, SystemFileBatchDestroyResult } from '@/types/system'
+import type { SystemFile, SystemFileFolder, SystemFileReference, SystemFileBatchDestroyResult } from '@/types/system'
 import {
     fetchSystemFileDetail,
     fetchSystemFileFolderStats,
@@ -132,24 +132,39 @@ export function useFileOperations(options: { selectedFolderId: Ref<number | stri
         }
 
         moveSubmitting.value = true
+        let moved = 0
+        let skipped = 0
         try {
             const normalizedTargetFolderId = normalizeFolderId(targetFolderId)
             if (files.length > 0) {
-                await moveSystemFiles({ ids: files.map((item) => item.id), folder_id: normalizedTargetFolderId })
+                const result = await moveSystemFiles({ ids: files.map((item) => item.id), folder_id: normalizedTargetFolderId })
+                moved += result.moved
+                skipped += result.skipped
             }
             for (const folder of folders) {
                 await moveSystemFileFolder(folder.id, normalizedTargetFolderId)
+                moved++
             }
-            ElMessage.success(t('system.file.moveSuccess'))
-            selectedFiles.value = []
-            await loadFolderTree()
-            await getList()
-            return true
+            if (skipped > 0 || moved === 0) {
+                ElMessage.warning(t('system.file.moveSummary', { moved, skipped }))
+            } else {
+                ElMessage.success(t('system.file.moveSuccess'))
+            }
+            return moved > 0
         } catch (error) {
+            if (moved > 0) ElMessage.warning(t('system.file.moveInterrupted', { moved }))
             Logger.error('移动文件资源失败:', error)
             return false
         } finally {
-            moveSubmitting.value = false
+            try {
+                if (moved > 0) {
+                    selectedFiles.value = []
+                    await loadFolderTree()
+                    await getList()
+                }
+            } finally {
+                moveSubmitting.value = false
+            }
         }
     }
 
@@ -174,13 +189,17 @@ export function useFileOperations(options: { selectedFolderId: Ref<number | stri
         }
     }
 
+    let detailRequest = 0
     const openDetailDrawer = async (row: FileOperationItem) => {
+        const request = ++detailRequest
+        currentDetail.value = null
         showDetailDrawer.value = true
         detailLoading.value = true
         detailReferences.value = []
         try {
             if (isFolderItem(row)) {
                 const stats = await fetchSystemFileFolderStats(row.id)
+                if (request !== detailRequest || !showDetailDrawer.value) return
                 currentDetail.value = {
                     id: row.id,
                     item_type: 'folder',
@@ -194,7 +213,7 @@ export function useFileOperations(options: { selectedFolderId: Ref<number | stri
                     size: stats.total_size || row.total_size || 0,
                     uuid: '',
                     mime_type: '',
-                    file_type: 'folder',
+
                     is_public: 0,
                     file_count: stats.file_count,
                     child_folder_count: stats.child_folder_count,
@@ -205,12 +224,17 @@ export function useFileOperations(options: { selectedFolderId: Ref<number | stri
                 return
             }
             const detail = await fetchSystemFileDetail(row.id)
+            if (request !== detailRequest || !showDetailDrawer.value) return
+            const references = Array.isArray(detail.references) ? detail.references : await fetchSystemFileReferences({ id: row.id })
+            if (request !== detailRequest || !showDetailDrawer.value) return
             currentDetail.value = detail
-            detailReferences.value = Array.isArray(detail.references) ? detail.references : await fetchSystemFileReferences({ id: row.id })
+            detailReferences.value = references
         } catch (error) {
             Logger.error('获取文件资源详情失败:', error)
         } finally {
-            detailLoading.value = false
+            if (request === detailRequest) {
+                detailLoading.value = false
+            }
         }
     }
 
@@ -261,21 +285,30 @@ export function useFileOperations(options: { selectedFolderId: Ref<number | stri
         return []
     }
 
+    let referencesRequest = 0
     const openReferencesDialog = async (row: SystemFile) => {
+        const request = ++referencesRequest
         referencesDialogTitle.value = t('system.file.referencesTitle', { name: row.origin_name || row.uuid || row.id })
         activeReferences.value = []
         showReferencesDialog.value = true
         referencesLoading.value = true
         try {
-            activeReferences.value = Array.isArray(row.references) ? row.references : await fetchSystemFileReferences({ id: row.id })
+            const references = Array.isArray(row.references) ? row.references : await fetchSystemFileReferences({ id: row.id })
+            if (request === referencesRequest && showReferencesDialog.value) {
+                activeReferences.value = references
+            }
         } catch (error) {
             Logger.error('获取文件引用列表失败:', error)
         } finally {
-            referencesLoading.value = false
+            if (request === referencesRequest) {
+                referencesLoading.value = false
+            }
         }
     }
 
+    let trashRequest = 0
     const loadTrashList = async () => {
+        const request = ++trashRequest
         trashLoading.value = true
         try {
             const result = (await fetchSystemFileTrashList({
@@ -283,17 +316,21 @@ export function useFileOperations(options: { selectedFolderId: Ref<number | stri
                 per_page: trashPagination.pageSize,
                 is_deleted: 1,
             })) as PageData<SystemFile> & { page?: number; pageSize?: number }
+            if (request !== trashRequest) return
             // 保持数组引用，让表格按 row-key 清理已删除项并保留失败项的勾选。
             trashList.value.splice(0, trashList.value.length, ...result.list)
             trashPagination.total = result.total
             trashPagination.page = result.page ?? trashPagination.page
             trashPagination.pageSize = result.pageSize ?? trashPagination.pageSize
         } catch (error) {
+            if (request !== trashRequest) return
             Logger.error('获取文件回收站列表失败:', error)
             trashList.value = []
             trashPagination.total = 0
         } finally {
-            trashLoading.value = false
+            if (request === trashRequest) {
+                trashLoading.value = false
+            }
         }
     }
 
@@ -342,10 +379,9 @@ export function useFileOperations(options: { selectedFolderId: Ref<number | stri
     const deleteFolderWithConfirm = async (folder: Extract<FileOperationItem, { item_type: 'folder' }>) => {
         const stats = await fetchSystemFileFolderStats(folder.id)
         await ElMessageBox.confirm(
-            t('system.file.deleteFolderCascadeConfirm', {
-                fileCount: stats.file_count,
-                folderCount: stats.child_folder_count,
-            }),
+            stats.file_count || stats.child_folder_count
+                ? t('system.file.deleteFolderCascadeConfirm', { fileCount: stats.file_count, folderCount: stats.child_folder_count })
+                : t('system.file.deleteFolderConfirm'),
             t(CONFIRM_DIALOG_TITLE),
             { type: 'warning' }
         )
@@ -476,6 +512,8 @@ export function useFileOperations(options: { selectedFolderId: Ref<number | stri
             return
         }
 
+        let deleted = 0
+        let failed = 0
         try {
             const { files, folders } = splitOperationItems(selectedFiles.value)
             if (folders.length > 0) {
@@ -497,12 +535,13 @@ export function useFileOperations(options: { selectedFolderId: Ref<number | stri
             }
             batchDeleting.value = true
 
-            let fileResult: SystemFileBatchDeleteResult | null = null
             if (files.length > 0) {
-                fileResult = await removeSystemFilesBatch({
+                const fileResult = await removeSystemFilesBatch({
                     ids: files.map((item) => item.id),
                 })
 
+                deleted += fileResult.deleted
+                failed += fileResult.failed
                 const firstFailureWithReferences = (fileResult.failures || []).find((item) => Array.isArray(item.references) && item.references.length > 0)
                 if (firstFailureWithReferences) {
                     showReferenceFailure(firstFailureWithReferences.references || [], firstFailureWithReferences.message)
@@ -512,42 +551,35 @@ export function useFileOperations(options: { selectedFolderId: Ref<number | stri
             for (const folder of folders) {
                 try {
                     await removeSystemFileFolder(folder.id)
+                    deleted++
                 } catch (error) {
+                    failed++
                     const references = findReferencesInError(error)
-                    if (references.length > 0) {
-                        showReferenceFailure(references)
-                        continue
-                    }
-                    throw error
+                    if (references.length > 0) showReferenceFailure(references)
+                    Logger.warn('批量删除目录失败:', error)
                 }
             }
-
-            selectedFiles.value = []
-            await loadFolderTree()
-            await getList()
-            if (fileResult) {
-                showBatchDeleteResult(fileResult)
+            if (deleted > 0 && failed === 0) {
+                ElMessage.success(t('system.file.batchDeleteSuccess', { count: deleted }))
+            } else if (deleted > 0) {
+                ElMessage.warning(t('system.file.batchDeletePartial', { success: deleted, failed }))
             } else {
-                ElMessage.success(t('common.result.deleteSuccess'))
+                ElMessage.error(t('system.file.batchDeleteFailed'))
             }
         } catch (error) {
             if (error === 'cancel' || error === 'close') return
             Logger.error('批量删除文件资源失败:', error)
         } finally {
-            batchDeleting.value = false
+            try {
+                if (deleted > 0) {
+                    selectedFiles.value = []
+                    await loadFolderTree()
+                    await getList()
+                }
+            } finally {
+                batchDeleting.value = false
+            }
         }
-    }
-
-    const showBatchDeleteResult = (result: SystemFileBatchDeleteResult) => {
-        if (result.deleted > 0 && result.failed === 0) {
-            ElMessage.success(t('system.file.batchDeleteSuccess', { count: result.deleted }))
-            return
-        }
-        if (result.deleted > 0) {
-            ElMessage.warning(t('system.file.batchDeletePartial', { success: result.deleted, failed: result.failed }))
-            return
-        }
-        ElMessage.error(t('system.file.batchDeleteFailed'))
     }
 
     return {

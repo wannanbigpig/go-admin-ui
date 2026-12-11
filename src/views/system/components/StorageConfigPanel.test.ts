@@ -31,6 +31,12 @@ import { registerStorageProviderForm } from './storageProviders/registry'
 
 const ActionButtonStub = defineComponent({ name: 'XlActionButton', template: '<button />' })
 const SlotStub = defineComponent({ template: '<div><slot /></div>' })
+const InputStub = defineComponent({
+    name: 'ElInput',
+    props: { modelValue: String },
+    emits: ['update:modelValue'],
+    template: '<textarea :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+})
 
 const baseConfig: StorageConfig = {
     active_driver: 'aliyun_oss',
@@ -66,7 +72,7 @@ const mountPanel = () =>
                 ElAlert: SlotStub,
                 ElRadioGroup: SlotStub,
                 ElRadioButton: SlotStub,
-                ElInput: true,
+                ElInput: InputStub,
                 ElInputNumber: true,
                 ElSwitch: true,
                 ElSkeleton: true,
@@ -164,5 +170,53 @@ describe('storage config panel', () => {
         await vm.handleSave()
 
         expect(mocks.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ config: expect.objectContaining({ aliyun_oss: expect.objectContaining({ access_key_secret: '' }) }) }))
+    })
+
+    it('loads the MIME whitelist and submits an empty array when cleared without changing extensions', async () => {
+        const config = structuredClone(baseConfig)
+        config.config.allowed_mime_types = ['image/png', 'text/csv']
+        config.config.allowed_extensions = ['.png', '.csv']
+        mocks.fetchConfig.mockResolvedValue(config)
+        const wrapper = mountPanel()
+        await flushPromises()
+
+        const mimeInput = wrapper.get<HTMLTextAreaElement>('[data-test="storage-allowed-mime-types"]')
+        expect(mimeInput.element.value).toBe('image/png\ntext/csv')
+        expect(wrapper.get<HTMLTextAreaElement>('[data-test="storage-allowed-extensions"]').element.value).toBe('.png\n.csv')
+        await mimeInput.setValue('')
+        await (wrapper.vm as unknown as { handleSave: () => Promise<void> }).handleSave()
+
+        expect(mocks.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ config: expect.objectContaining({ allowed_mime_types: [], allowed_extensions: ['.png', '.csv'] }) }))
+        wrapper.unmount()
+    })
+
+    it('parses edited MIME entries independently of the wildcard extension', async () => {
+        const config = structuredClone(baseConfig)
+        config.config.allowed_mime_types = 'image/png,text/csv'
+        config.config.allowed_extensions = '*'
+        mocks.fetchConfig.mockResolvedValue(config)
+        const wrapper = mountPanel()
+        await flushPromises()
+
+        expect(wrapper.get<HTMLTextAreaElement>('[data-test="storage-allowed-mime-types"]').element.value).toBe('image/png,text/csv')
+        await wrapper.get('[data-test="storage-allowed-mime-types"]').setValue(' image/png, text/csv\n application/zip\n ')
+        await (wrapper.vm as unknown as { handleSave: () => Promise<void> }).handleSave()
+
+        expect(mocks.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ config: expect.objectContaining({ allowed_mime_types: ['image/png', 'text/csv', 'application/zip'], allowed_extensions: ['*'] }) }))
+        wrapper.unmount()
+    })
+
+    it('clears extensions without clearing the MIME whitelist', async () => {
+        const config = structuredClone(baseConfig)
+        config.config.allowed_mime_types = ['image/png']
+        mocks.fetchConfig.mockResolvedValue(config)
+        const wrapper = mountPanel()
+        await flushPromises()
+
+        await wrapper.get('[data-test="storage-allowed-extensions"]').setValue('')
+        await (wrapper.vm as unknown as { handleSave: () => Promise<void> }).handleSave()
+
+        expect(mocks.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ config: expect.objectContaining({ allowed_mime_types: ['image/png'], allowed_extensions: [] }) }))
+        wrapper.unmount()
     })
 })

@@ -10,7 +10,11 @@
 
         <el-skeleton v-if="loading" animated :rows="8" />
 
-        <el-form v-else ref="formRef" :model="maskConfigText" label-position="top" class="request-mask-form">
+        <el-alert v-else-if="loadError" :title="t('system.requestMask.loadFailed')" type="error" :closable="false" show-icon>
+            <el-button link type="primary" @click="loadConfig">{{ t('common.actions.retry') }}</el-button>
+        </el-alert>
+
+        <el-form v-else-if="configLoaded" ref="formRef" :model="maskConfigText" label-position="top" class="request-mask-form">
             <div class="request-mask-layout">
                 <section class="request-mask-section is-full fade-in-up" style="animation-delay: 0.1s">
                     <div class="request-mask-section-header">
@@ -49,7 +53,16 @@
             </div>
 
             <div class="panel-actions-bottom">
-                <xl-action-button v-permission="'requestLog:maskConfig'" code="requestLog:maskConfig" type="primary" :show-icon="false" :text="t('system.requestMask.save')" :loading="saving" @click="handleSave" />
+                <xl-action-button
+                    v-permission="'requestLog:maskConfig'"
+                    code="requestLog:maskConfig"
+                    type="primary"
+                    :show-icon="false"
+                    :text="t('system.requestMask.save')"
+                    :loading="saving"
+                    :disabled="!configLoaded || loading"
+                    @click="handleSave"
+                />
             </div>
         </el-form>
 
@@ -78,6 +91,8 @@ const { t } = useI18n()
 const formRef = ref<FormInstance>()
 const loading = ref(false)
 const saving = ref(false)
+const configLoaded = ref(false)
+const loadError = ref(false)
 const maskConfigText = reactive<Record<keyof RequestLogMaskConfig, string>>({
     common: '',
     request_header: '',
@@ -128,12 +143,16 @@ function parseMaskConfigText(text: string) {
 
 const loadConfig = async () => {
     loading.value = true
+    configLoaded.value = false
+    loadError.value = false
     try {
         const config = await fetchRequestLogMaskConfig()
         MASK_CONFIG_FIELDS.forEach((field) => {
             maskConfigText[field] = (config[field] || []).join('\n')
         })
+        configLoaded.value = true
     } catch (error) {
+        loadError.value = true
         Logger.error('获取请求日志脱敏配置失败:', error)
     } finally {
         loading.value = false
@@ -141,7 +160,7 @@ const loadConfig = async () => {
 }
 
 const handleSave = async () => {
-    if (saving.value) return
+    if (!configLoaded.value || loading.value || saving.value) return
     await formRef.value?.validate().catch(() => {
         /* 校验不通过时静默中断 */
     })

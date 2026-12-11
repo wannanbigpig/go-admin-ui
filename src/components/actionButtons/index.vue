@@ -195,15 +195,8 @@ const handleClick = (button: ActionButtonConfig<T>, scope: TableScope<T> | T, _e
     gap: 8px;
     width: 100%;
 
-    :deep(.el-button) {
-        border-color: transparent !important;
-        box-shadow: none !important;
-    }
 }
 .more-trigger-button {
-    border-color: transparent !important;
-    box-shadow: none !important;
-
     :deep(span) {
         display: inline-flex;
         align-items: center;

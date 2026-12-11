@@ -18,7 +18,6 @@ defineEmits<{ 'toggle-navigation': [] }>()
 </script>
 
 <style scoped lang="scss">
-@use '@/assets/styles/layout/header.scss' as *;
 
 .xl-header-left {
     min-width: 0;

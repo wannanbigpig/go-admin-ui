@@ -1,8 +1,7 @@
 @use '../shared.scss' as *;
 
 .right-container > .xl-header {
-    position: sticky;
-    top: 0;
+    position: relative;
     z-index: var(--xl-head-z-index);
     height: calc($xl-header-height);
     color: var(--el-text-color-primary);

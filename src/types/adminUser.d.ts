@@ -22,6 +22,7 @@ export interface AdminUser extends WithId, WithTimestamp {
     is_super_admin?: number
     dept_ids?: number[]
     departments?: DepartmentInfo[]
+    positions?: { dept_id: number; dept_name: string; position_id: number; position_name: string; status: number }[]
     password?: string
     confirm_password?: string
     last_login?: string

@@ -8,7 +8,7 @@ import { useSettingStore, type ThemeMode } from '@/stores/setting'
 import router from './router'
 import { Icon } from '@iconify/vue'
 import permissionDirective from '@/directives/permission'
-import { Logger, setupGlobalErrorHandlers } from '@/utils/logger'
+import { Logger, sanitizeLogValue, setupGlobalErrorHandlers } from '@/utils/logger'
 import { i18n, ENABLE_I18N, DEFAULT_LOCALE } from '@/locales'
 import type { LocaleCode } from '@/types/i18n'
 
@@ -16,12 +16,13 @@ const app = createApp(App)
 
 // 注册全局错误处理
 app.config.errorHandler = (err: unknown, vm: ComponentPublicInstance | null, info: string) => {
+    const componentName = vm?.$options.name
     Logger.error('[全局错误拦截]:', err)
-    Logger.error('[错误组件]:', vm)
+    Logger.error('[错误组件]:', componentName)
     Logger.error('[错误信息]:', info)
-    // 仅在开发环境保留组件实例等调试上下文，避免生产环境向全局对象暴露内部状态。
+    // 开发环境的最近错误也只保留日志可输出的诊断字段。
     if (import.meta.env.DEV) {
-        ;(window as unknown as Record<string, unknown>).__LAST_APP_ERROR__ = { err, vm, info, timestamp: Date.now() }
+        ;(window as unknown as Record<string, unknown>).__LAST_APP_ERROR__ = { err: sanitizeLogValue(err), componentName, info, timestamp: Date.now() }
     }
 }
 

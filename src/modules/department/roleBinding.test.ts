@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
+import { unref } from 'vue'
+import { formValidator } from '@/test/formValidation'
 import type { FormInstance } from 'element-plus'
 import type { Department } from '@/types/department'
 import type { AdminUser } from '@/types/adminUser'
@@ -34,6 +36,64 @@ for (const [name, create] of [
             const open = (id: number) => binding.handleBindRole({ id, name: 'dept', username: 'admin' } as Department & AdminUser)
             return { binding, open }
         }
+        const useRoleValidation = (binding: ReturnType<typeof create>) => {
+            binding.bindRoleFormRef.value = formValidator(unref(binding.bindRoleRules), binding.bindRoleData)
+        }
+
+        it.each([{ selection: [] }, { selection: [3] }])('submits the explicit selection $selection after loading a directly bound role', async ({ selection }) => {
+            const { binding, open } = setup()
+            mocks.detail.mockResolvedValue({ role_list: [2] })
+            await open(10)
+            expect(binding.bindRoleData.role_ids).toEqual([2])
+            useRoleValidation(binding)
+            binding.bindRoleData.role_ids = selection
+            await binding.bindRoleConfirmSubmit()
+            expect(mocks.bind).toHaveBeenCalledWith(10, selection)
+        })
+
+        it('never treats a missing role list as a request to clear roles', async () => {
+            const { binding, open } = setup()
+            mocks.detail.mockResolvedValue({})
+            await open(10)
+            useRoleValidation(binding)
+            await binding.bindRoleConfirmSubmit()
+            expect(mocks.bind).not.toHaveBeenCalled()
+        })
+
+        it('远程检索角色时保留已绑定和已选角色，提交仍包含其 ID', async () => {
+            const { binding, open } = setup()
+            mocks.detail.mockResolvedValue({ role_ids: [2, 401] })
+            await open(10)
+            expect(binding.roleOptions.value).toEqual(expect.arrayContaining([expect.objectContaining({ id: 401 })]))
+            mocks.options.mockResolvedValueOnce([{ id: 402, name: 'new role' }])
+            await binding.searchRoleOptions('  OWNER  ')
+            expect(mocks.options).toHaveBeenLastCalledWith({ keyword: 'OWNER' })
+            binding.bindRoleData.role_ids.push(402)
+
+            mocks.options.mockResolvedValueOnce([{ id: 403, name: 'other role' }])
+            await binding.searchRoleOptions('other')
+            expect(binding.roleOptions.value).toEqual(expect.arrayContaining([
+                expect.objectContaining({ id: 2, name: 'editor' }),
+                expect.objectContaining({ id: 401 }),
+                expect.objectContaining({ id: 402, name: 'new role' }),
+                expect.objectContaining({ id: 403, name: 'other role' }),
+            ]))
+            await binding.bindRoleConfirmSubmit()
+            expect(mocks.bind).toHaveBeenCalledWith(10, [2, 401, 402])
+        })
+
+        if (name === 'adminUser') {
+            it.each([1, '1'])('keeps the default administrator with id %s out of role binding', async (id) => {
+                const { binding } = setup()
+                await binding.handleBindRole({ id } as AdminUser & Department)
+                expect(binding.showBindRoleDrawer.value).toBe(false)
+                expect(mocks.detail).not.toHaveBeenCalled()
+                expect(mocks.options).not.toHaveBeenCalled()
+                await binding.bindRoleConfirmSubmit()
+                expect(mocks.bind).not.toHaveBeenCalled()
+            })
+        }
+
         it('blocks submission until detail has loaded, and after a failed detail fetch', async () => {
             const { binding, open } = setup()
             let reject!: (error: Error) => void

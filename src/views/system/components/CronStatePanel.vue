@@ -11,7 +11,7 @@
                     <el-col :span="4">
                         <el-form-item :label="t('common.labels.status')" prop="last_status">
                             <el-select v-model="cronQuery.last_status" clearable>
-                                <el-option v-for="item in taskRunStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
+                                <el-option v-for="item in cronRunStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
                             </el-select>
                         </el-form-item>
                     </el-col>
@@ -24,7 +24,8 @@
             <el-alert class="xl-m-bottom-10" :title="t('system.task.cronScheduleNotice')" type="info" show-icon />
             <xl-table-list :loading="cronLoading" :data="cronList" :tableTitle="cronTableTitle" :pagination="cronPagination" @sort-change="handleCronSortChange">
                 <template #td="{ item, val, row }">
-                    <template v-if="item.tag">
+                    <span v-if="item.prop === 'last_status' && val === 0">{{ t('system.task.neverExecuted') }}</span>
+                    <template v-else-if="item.tag">
                         <el-tag v-if="val !== undefined && val !== null && val !== '' && val !== '-' && item.tag[val as string | number]" :type="item.tag[val as string | number]?.type || 'info'">
                             {{ item.tag[val as string | number]?.text || val }}
                         </el-tag>
@@ -42,6 +43,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onActivated, reactive, ref } from 'vue'
+import { RunState } from '@/constants/businessEnums'
 import { type FormInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import xlCollapsibleSearchBtn from '@/components/collapsibleSearchBtn/index.vue'
@@ -57,6 +59,7 @@ import type { CronTaskState } from '@/types/system'
 
 const { t } = useI18n()
 const { options: taskRunStatusOptions, tagMap: taskRunStatusTagMap, load: loadTaskRunStatusOptions } = useDictOptions(SYSTEM_DICT_TYPES.taskRunStatus, taskRunStatusFallbackOptions)
+const cronRunStatusOptions = computed(() => taskRunStatusOptions.value.filter((item) => Number(item.value) !== RunState.canceling))
 
 const cronQueryFormRef = ref<FormInstance>()
 const cronQuery = reactive(createCronTaskStateQuery())
@@ -102,6 +105,17 @@ const cronTableTitle = computed(
                 customRow: true,
                 tag: taskRunStatusTagMap.value,
             },
+            {
+                prop: 'last_sync_status',
+                h_label: t('system.task.lastSyncStatus'),
+                width: 130,
+                align: 'center',
+                tag: {
+                    0: { text: t('system.task.neverSynced'), type: 'info' },
+                    [RunState.success]: { text: t('system.task.options.status.succeeded'), type: 'success' },
+                    [RunState.failed]: { text: t('system.task.options.status.failed'), type: 'danger' },
+                },
+            },
             { prop: 'next_run_at', sortable: 'custom', h_label: t('system.task.nextRunAt'), width: 160, align: 'center' },
             { prop: 'last_started_at', h_label: t('system.task.startedAt'), width: 160, align: 'center' },
             { prop: 'last_finished_at', h_label: t('system.task.finishedAt'), width: 160, align: 'center' },
@@ -118,7 +132,12 @@ onMounted(async () => {
     await getCronList()
 })
 
+let hasActivated = false
 onActivated(() => {
+    if (!hasActivated) {
+        hasActivated = true
+        return
+    }
     void getCronList()
 })
 </script>

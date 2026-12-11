@@ -1,0 +1,97 @@
+.el-drawer.xl-detail-drawer {
+    .el-drawer__header {
+        margin: 0;
+        padding: 20px 24px;
+        border-bottom: 1px solid var(--el-border-color-lighter);
+    }
+
+    .el-drawer__title {
+        font-size: 18px;
+        line-height: 1.5;
+        font-weight: 600;
+        color: var(--el-text-color-primary);
+    }
+
+    .el-drawer__body {
+        padding: 24px;
+    }
+
+    .el-drawer__footer {
+        padding: 16px 24px;
+        border-top: 1px solid var(--el-border-color-lighter);
+    }
+
+    .drawer-section {
+        margin-top: 24px;
+        padding-top: 24px;
+        border-top: 1px solid var(--el-border-color-lighter);
+    }
+
+    .drawer-section-title {
+        margin: 0 0 16px;
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.5;
+        color: var(--el-text-color-primary);
+    }
+
+    .drawer-section-note {
+        margin: -8px 0 14px;
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--el-text-color-secondary);
+    }
+
+    .drawer-footer-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 8px;
+
+        .el-button + .el-button {
+            margin-left: 0;
+        }
+    }
+
+    .drawer-code {
+        padding: 14px;
+        margin: 0;
+        border: 1px solid var(--el-border-color-lighter);
+        border-radius: 6px;
+        background: var(--el-fill-color-extra-light);
+        font:
+            12px/1.8 ui-monospace,
+            SFMono-Regular,
+            Consolas,
+            monospace;
+        color: var(--el-text-color-regular);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        max-height: 360px;
+        overflow: auto;
+    }
+
+    .drawer-disclosures {
+        margin-top: 24px;
+        border-color: var(--el-border-color-lighter);
+        --el-collapse-header-height: 54px;
+        --el-collapse-header-font-size: 14px;
+    }
+
+    .drawer-state-note {
+        margin-top: 20px;
+        overflow-wrap: anywhere;
+    }
+}
+
+@media (max-width: 600px) {
+    .el-drawer.xl-detail-drawer {
+        .el-drawer__header,
+        .el-drawer__body,
+        .el-drawer__footer {
+            padding-left: 20px;
+            padding-right: 20px;
+        }
+    }
+}

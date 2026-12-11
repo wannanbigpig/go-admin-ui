@@ -51,7 +51,7 @@ test('在线会话选择今天后搜索完整本地日范围', async ({ page }) 
 
 test('任务记录下钻后重置清除URL与查询条件', async ({ page }) => {
     await login(page)
-    await page.goto('/task/center?tab=run&task_code=cron%3Ademo&status=failed&time_basis=finished_at')
+    await page.goto('/task/center?tab=run&task_code=cron%3Ademo&status=4&time_basis=2')
     await expect(page.getByPlaceholder('请输入任务编码')).toHaveValue('cron:demo')
     await expect(page.getByRole('button', { name: '重置', exact: true })).toBeEnabled()
     await captureMockRequests(page, 'system', '/v1/task/run/list')
@@ -134,13 +134,71 @@ test('回收站删除失败显示明细保留勾选，恢复后出现父目录',
     await expect(page.getByText('Restored ancestor', { exact: true }).first()).toBeVisible()
 })
 
+test('文件资源按独立权限显示隐藏目录开关与头像', async ({ page }) => {
+    await login(page)
+    await page.evaluate(async () => {
+        const moduleURL = '/src/mock/modules/system.ts'
+        const { systemMock } = await import(moduleURL)
+        const folder = { id: 900, name: 'system_avatars', parent_id: 0, children: [] }
+        const thumbnail = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jzkoAAAAASUVORK5CYII='
+        const file = { id: 901, folder_id: 900, origin_name: 'avatar-test.png', file_type: 1, mime_type: 'image/png', is_public: 1, size: 128, thumbnail_url: thumbnail }
+        const findRoute = (path: string) => systemMock.find((item: { pattern: RegExp }) => item.pattern.test(path))
+        findRoute('/v1/system/file/folder/tree').handler = (params: { include_hidden?: number } = {}) => Number(params.include_hidden) === 1 ? [folder] : []
+        findRoute('/v1/system/file/list').handler = (params: { include_hidden?: number; folder_id?: number } = {}) => {
+            const list = Number(params.include_hidden) === 1 && Number(params.folder_id) === folder.id ? [file] : []
+            return { list, total: list.length }
+        }
+        const routerURL = '/src/router/index.ts'
+        const { default: router } = await import(routerURL)
+        await router.push('/system/file')
+    })
+    const sidebar = page.locator('.file-sidebar')
+    const toggle = sidebar.getByRole('switch', { name: '显示隐藏目录' })
+    const toggleControl = sidebar.locator('.sidebar-folder-options .el-switch')
+    const avatarFolder = sidebar.getByText('system_avatars', { exact: true })
+    const avatar = page.getByText('avatar-test.png', { exact: true })
+    await expect(sidebar).toBeVisible()
+    await expect(toggle).toHaveCount(0)
+
+    const grantHiddenFolderPermission = (granted: boolean) => page.evaluate(async (granted) => {
+        const authURL = '/src/stores/auth.ts'
+        const { useAuthStore } = await import(authURL)
+        const fileMenu = useAuthStore().menu.flatMap((item: { children?: { full_path?: string }[] }) => item.children ?? []).find((item: { full_path?: string }) => item.full_path === '/system/file')
+        const listButton = fileMenu.children.find((item: { code: string }) => item.code === 'file:list')
+        const remaining = fileMenu.children.filter((item: { code: string }) => item.code !== 'file:showHidden')
+        fileMenu.children = granted ? [...remaining, { ...listButton, id: 152, code: 'file:showHidden', title: '显示隐藏目录' }] : remaining
+    }, granted)
+
+    await grantHiddenFolderPermission(true)
+    await expect(toggle).not.toBeChecked()
+    await expect(avatarFolder).toHaveCount(0)
+    await toggleControl.click()
+    await expect(avatarFolder).toBeVisible()
+    await avatarFolder.click()
+    await expect(avatar).toBeVisible()
+    await expect(page.getByRole('img', { name: 'avatar-test.png' })).toBeVisible()
+    await toggleControl.click()
+    await expect(avatarFolder).toHaveCount(0)
+    await expect(avatar).toHaveCount(0)
+
+    await page.setViewportSize({ width: 760, height: 820 })
+    await page.getByRole('button', { name: '展开/收起侧栏' }).click()
+    await expect(toggleControl).toBeInViewport()
+    await toggle.focus()
+    await toggle.press('Space')
+    await expect(avatarFolder).toBeVisible()
+    await grantHiddenFolderPermission(false)
+    await expect(toggle).toHaveCount(0)
+    await expect(avatarFolder).toHaveCount(0)
+})
+
 test('高危Cron旧配置打开后关闭且禁用重试', async ({ page }) => {
     await login(page)
     await page.evaluate(async () => {
         const moduleURL = '/src/mock/modules/system.ts'
         const { systemMock } = await import(moduleURL)
         const route = systemMock.find((item: { pattern: RegExp }) => item.pattern.test('/v1/task/list'))
-        route.handler = () => ({ list: [{ id: 801, code: 'cron:risky', name: 'High-risk cron', kind: 'cron', status: 1, allow_manual: 1, allow_retry: 1, is_high_risk: 1, cron_spec: '0 * * * * *' }], total: 1 })
+        route.handler = () => ({ list: [{ id: 801, code: 'cron:risky', name: 'High-risk cron', kind: 2, status: 1, allow_manual: 1, allow_retry: 1, is_high_risk: 1, cron_spec: '0 * * * * *' }], total: 1 })
         const routerURL = '/src/router/index.ts'
         const { default: router } = await import(routerURL)
         await router.push('/task/center?tab=definition')

@@ -1,3 +1,4 @@
+import { ProtocolKind, TimeScope } from '@/constants/businessEnums'
 export const LOG_METHOD_OPTIONS = [
     { value: 'POST', label: 'POST' },
     { value: 'GET', label: 'GET' },
@@ -11,8 +12,8 @@ export const LOG_METHOD_OPTIONS = [
 export const REQUEST_KIND_ALL_VALUE = ''
 
 export const REQUEST_KIND_OPTIONS = [
-    { label: 'log.request.requestKindHttp', value: 'http' as const, type: 'primary' as const },
-    { label: 'log.request.requestKindWebsocket', value: 'websocket' as const, type: 'warning' as const },
+    { label: 'log.request.requestKindHttp', value: ProtocolKind.http, type: 'primary' as const },
+    { label: 'log.request.requestKindWebsocket', value: ProtocolKind.websocket, type: 'warning' as const },
 ]
 
 export const REQUEST_KIND_FILTER_OPTIONS = [{ label: 'log.request.requestKindAll', value: REQUEST_KIND_ALL_VALUE }, ...REQUEST_KIND_OPTIONS]
@@ -20,9 +21,9 @@ export const REQUEST_KIND_FILTER_OPTIONS = [{ label: 'log.request.requestKindAll
 export const EXECUTION_TIME_SCOPE_ALL_VALUE = ''
 
 export const EXECUTION_TIME_SCOPE_OPTIONS = [
-    { label: 'log.request.executionTimeScopeRequest', value: 'request' as const, type: 'primary' as const },
-    { label: 'log.request.executionTimeScopeConnection', value: 'connection' as const, type: 'warning' as const },
-    { label: 'log.request.executionTimeScopeNone', value: 'none' as const, type: 'info' as const },
+    { label: 'log.request.executionTimeScopeRequest', value: TimeScope.request, type: 'primary' as const },
+    { label: 'log.request.executionTimeScopeConnection', value: TimeScope.connection, type: 'warning' as const },
+    { label: 'log.request.executionTimeScopeNone', value: TimeScope.none, type: 'info' as const },
 ]
 
 export const EXECUTION_TIME_SCOPE_FILTER_OPTIONS = [{ label: 'log.request.executionTimeScopeAll', value: EXECUTION_TIME_SCOPE_ALL_VALUE }, ...EXECUTION_TIME_SCOPE_OPTIONS]

@@ -31,7 +31,7 @@ for (const mime of ['text/html', 'image/svg+xml', 'application/octet-stream']) {
             document.body.appendChild(host)
             createApp(Drawer, {
                 modelValue: true, references: [], loading: false,
-                file: { uuid: 'security-fixture', origin_name: 'untrusted-document.' + (mime === 'text/html' ? 'html' : mime === 'image/svg+xml' ? 'svg' : 'bin'), url: '/admin/v1/file/security-fixture', is_public: 0, file_type: 'document', mime_type: 'application/pdf' },
+                file: { uuid: 'security-fixture', origin_name: 'untrusted-document.' + (mime === 'text/html' ? 'html' : mime === 'image/svg+xml' ? 'svg' : 'bin'), url: '/admin/v1/file/security-fixture', is_public: 0, file_type: 2, mime_type: 'application/pdf' },
             }).use(i18n).mount(host)
         }, mime)
         const downloadPromise = page.waitForEvent('download')

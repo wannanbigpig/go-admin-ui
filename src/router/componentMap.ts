@@ -20,6 +20,7 @@ const explicitMap: Record<string, () => Promise<Component>> = {
     'permission:api': () => import('@/views/permission/api/index.vue'),
     'permission:department': () => import('@/views/permission/department/index.vue'),
     'permission:menuList': () => import('@/views/permission/menuList/index.vue'),
+    'permission:position': () => import('@/views/permission/position/index.vue'),
     'permission:role': () => import('@/views/permission/role/index.vue'),
     'log:adminLogin': () => import('@/views/log/adminLogin/index.vue'),
     'log:request': () => import('@/views/log/request/index.vue'),
@@ -44,7 +45,10 @@ for (const [path, loader] of Object.entries(globModules)) {
     // 兼容 Vite 可能返回的 ../views、/src/views 或 @/views 路径形式。
     const match = path.match(/(?:\.\.\/views\/|\/src\/views\/|@\/views\/)(.+)\/index\.vue$/)
     if (!match) continue
-    autoMap[match[1].replace(/\//g, ':')] = loader
+    const key = match[1].replace(/\//g, ':')
+    autoMap[key] = loader
+    // 兼容旧版生成器为一级模块写入的菜单键。
+    if (!match[1].includes('/')) autoMap[key + ':index'] ??= loader
 }
 
 // 合并映射：显式映射优先级高于自动推导

@@ -36,11 +36,11 @@
                         <el-tag v-if="item.tag" :type="item.tag[val as string | number]?.type || 'info'">
                             {{ item.tag[val as string | number]?.text || val }}
                         </el-tag>
-                        <span v-else-if="item.copy" trigger="click" effect="customized" :content="t('common.actions.copySuccess')" placement="left">
+                        <el-tooltip v-else-if="item.copy" trigger="click" effect="customized" :content="t('common.actions.copySuccess')" placement="left">
                             <span @click="copyText(String(val))" class="xl-cursor-pointer">
                                 {{ val }}
                             </span>
-                        </span>
+                        </el-tooltip>
                         <span v-else-if="item.prop == 'title'" class="xl-label-with-icon-right">
                             <el-icon v-if="(row as Menu).icon"> <xl-icon :icon="(row as Menu).icon || ''" /> </el-icon> <span>{{ val }}</span>
                         </span>
@@ -112,7 +112,7 @@ const handleSearch = () => {
     resetExpanded()
     const params: Record<string, unknown> = {}
     if (queryWhere.status !== '') params.status = queryWhere.status
-    getList(params)
+    getList(params, true)
 }
 
 const handleReset = () => {

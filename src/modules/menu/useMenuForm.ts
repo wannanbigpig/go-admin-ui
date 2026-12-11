@@ -1,4 +1,4 @@
-import { computed, reactive, ref, onBeforeUnmount, getCurrentInstance } from 'vue'
+import { computed, reactive, ref, onBeforeUnmount, getCurrentInstance, nextTick, watch } from 'vue'
 import { Logger } from '@/utils/logger'
 import { ElLoading, ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { useSubmitLock } from '@/composables/useSubmitLock'
@@ -9,6 +9,7 @@ import { normalizeDetailData, normalizeListData } from '@/modules/shared/respons
 import { checkNumber, normalizeExternalUrl, pick } from '@/utils/helper'
 import type { Menu } from '@/types/menu'
 import { translate } from '@/locales'
+import { useSettingStore } from '@/stores/setting'
 
 interface UseMenuFormOptions {
     getList: () => Promise<void>
@@ -26,10 +27,15 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
     const formData = reactive(createMenuForm()) as Menu & { title_i18n: Record<string, string> }
     const formDataKeys = Object.keys(initialFormData) as Array<keyof typeof initialFormData>
 
+    let originalFormSnapshot = JSON.stringify(formData)
+    const hasUnsavedChanges = () => JSON.stringify(formData) !== originalFormSnapshot
+
     // 权限列表相关
     const permissionListLoading = ref(false)
     const permissionList = ref<Array<{ id: number | string; name: string; route: string; method: string; display_name: string }>>([])
-    const permissionListLoaded = ref(false)
+    const settingStore = useSettingStore()
+    let loadedPermissionLocale = ''
+    let permissionRequest = 0
 
     const normalizePermissionId = (value: unknown): number | string | null => {
         if (value === null || value === undefined || value === '') return null
@@ -70,11 +76,21 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
     }
 
     const fetchPermissionList = async () => {
-        if (permissionListLoaded.value) return
+        const locale = settingStore.locale
+        if (loadedPermissionLocale === locale) return
+        const request = ++permissionRequest
         permissionListLoading.value = true
         try {
-            const list = await getApiOptions({ is_auth: 2 })
-            permissionList.value = list
+            const allOptions = new Map<number, ApiOption>()
+            for (let page = 1; ; page++) {
+                const rows = await getApiOptions({ is_auth: 2, page })
+                if (request !== permissionRequest || locale !== settingStore.locale) return
+                const previousSize = allOptions.size
+                for (const option of rows) allOptions.set(option.id, option)
+                // 旧版后端会忽略 page，第二次返回相同的一页。
+                if (rows.length < 200 || allOptions.size === previousSize) break
+            }
+            permissionList.value = [...allOptions.values()]
                 .map((item) => {
                     const normalizedId = normalizePermissionId(item.id)
                     if (normalizedId === null) return null
@@ -88,20 +104,28 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
                     }
                 })
                 .filter((item): item is { id: number | string; name: string; route: string; method: string; display_name: string } => item !== null)
-            permissionListLoaded.value = true
+            loadedPermissionLocale = locale
+            appendMissingSelectedPermissions(formData.api_list ?? [])
         } catch (error) {
+            if (request !== permissionRequest) return
             Logger.error('获取权限列表失败:', error)
             permissionList.value = []
         } finally {
-            permissionListLoading.value = false
+            if (request === permissionRequest) permissionListLoading.value = false
         }
     }
 
     const clearPermissionListCache = () => {
-        permissionListLoaded.value = false
+        permissionRequest++
+        loadedPermissionLocale = ''
+        permissionListLoading.value = false
         permissionList.value = []
     }
 
+    watch(() => settingStore.locale, () => {
+        clearPermissionListCache()
+        if (showDrawer.value) void fetchPermissionList()
+    })
     if (getCurrentInstance()) {
         onBeforeUnmount(() => {
             clearPermissionListCache()
@@ -158,14 +182,14 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
     const menuCascaderOptions = computed(() => {
         // 返回菜单列表用于级联选择器，需要排除当前菜单本身
         const currentId = formData.id
-        const processMenuItem = (item: Menu): Menu => {
+        const processMenuItem = (item: Menu, parentDisabled = false): Menu => {
             const menuItem = { ...item }
             // 禁用当前菜单本身和按钮类型
-            if (item.id === currentId || item.type === MENU_TYPE.BUTTON) {
+            if (parentDisabled || item.id === currentId || item.type === MENU_TYPE.BUTTON) {
                 menuItem.disabled = true
             }
             if (Array.isArray(item.children) && item.children.length > 0) {
-                menuItem.children = item.children.map((child: Menu) => processMenuItem(child))
+                menuItem.children = item.children.map((child: Menu) => processMenuItem(child, Boolean(menuItem.disabled)))
             }
             return menuItem
         }
@@ -181,6 +205,13 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
             title: translate('permission.common.topMenu'),
         }
         return [topMenuOption, ...filterMenu(menuList.value)]
+    })
+
+    const editedMenuHasChildren = computed(() => {
+        const hasChildren = (nodes: Menu[]): boolean => nodes.some(node =>
+            node.id === formData.id ? Boolean(node.children?.length) : hasChildren(node.children ?? [])
+        )
+        return Boolean(formData.id) && hasChildren(menuList.value)
     })
 
     const loadMenuList = async () => {
@@ -319,9 +350,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
             try {
                 await formDataRef.value?.validate()
                 step.value = targetStep
-                if (!permissionListLoaded.value || permissionList.value.length === 0) {
-                    await fetchPermissionList()
-                }
+                await fetchPermissionList()
             } catch (fields) {
                 if (fields && typeof fields === 'object') {
                     const firstErrorField = Object.keys(fields)[0]
@@ -383,7 +412,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
     }
 
     const handleCancel = () => {
-        if (Number(formData.id) > 0) {
+        if (hasUnsavedChanges()) {
             ElMessageBox.confirm(translate(DRAWER_EXIT_CONFIRM_MESSAGE_KEY, { formTitle: formTitle.value }), translate(CONFIRM_DIALOG_TITLE))
                 .then(() => closeDrawer())
                 .catch(() => {
@@ -395,7 +424,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
     }
 
     const handleDrawerClose = (done: () => void) => {
-        if (Number(formData.id) > 0) {
+        if (hasUnsavedChanges()) {
             ElMessageBox.confirm(translate(DRAWER_EXIT_CONFIRM_MESSAGE_KEY, { formTitle: formTitle.value }), translate(CONFIRM_DIALOG_TITLE))
                 .then(() => {
                     isParentFixed.value = false
@@ -479,10 +508,10 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
             showDrawer.value = true
         }
 
-        // 确保在抽屉和表单完全渲染后，清除可能因状态突变引起的验证警告
-        setTimeout(() => {
-            formDataRef.value?.clearValidate()
-        }, 50)
+        originalFormSnapshot = JSON.stringify(formData)
+        await nextTick()
+        formDataRef.value?.setInitialValues(formData)
+        formDataRef.value?.clearValidate()
     }
 
     const handleAddChild = (parentRow: Menu) => {
@@ -541,6 +570,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
         formData,
         editFormRules,
         menuCascaderOptions,
+        editedMenuHasChildren,
         permissionListLoading,
         permissionList,
         handleAnimateDurationChange,

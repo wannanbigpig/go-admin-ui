@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import type { LocaleCode } from '@/types/i18n'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
+export type WelcomeClockMode = 'digital' | 'analog'
 
 export const useSettingStore = defineStore(
     'setting',
@@ -13,6 +14,7 @@ export const useSettingStore = defineStore(
         const watermarkContent = ref('X-L-Admin')
         const theme = ref<ThemeMode>('system')
         const locale = ref<LocaleCode>('zh-CN')
+        const welcomeClockMode = ref<WelcomeClockMode>('digital')
 
         // ==================== Actions ====================
         const toggleCollapse = () => {
@@ -41,6 +43,7 @@ export const useSettingStore = defineStore(
             watermarkContent,
             theme,
             locale,
+            welcomeClockMode,
             toggleCollapse,
             updateWatermark,
             toggleWatermark,
@@ -52,7 +55,7 @@ export const useSettingStore = defineStore(
         persist: {
             key: 'setting',
             storage: localStorage,
-            pick: ['isCollapse', 'watermarkEnabled', 'watermarkContent', 'theme', 'locale'],
+            pick: ['isCollapse', 'watermarkEnabled', 'watermarkContent', 'theme', 'locale', 'welcomeClockMode'],
         },
     }
 )

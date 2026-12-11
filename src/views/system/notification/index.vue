@@ -32,7 +32,7 @@
                     <p class="page-subtitle">{{ t('system.notification.listHint') }}</p>
                 </div>
                 <div class="header-actions">
-                    <el-button type="primary" link size="default" :disabled="!hasUnread" @click="handleMarkAllRead">
+                    <el-button type="primary" link size="default" :disabled="!canMarkAllRead" @click="handleMarkAllRead">
                         <template #icon><i-ep-check /></template>
                         {{ t('layout.notification.markAllRead') }}
                     </el-button>
@@ -227,7 +227,6 @@ const queryParams = reactive({
     per_page: 15,
 })
 
-const hasUnread = computed(() => list.value.some((item) => !item.read))
 const canManageNotifications = computed(() => checkPermission('notification:send'))
 
 const categoryOptions = useNotificationCategoryOptions()
@@ -347,6 +346,7 @@ const {
     },
 })
 const total = computed(() => pagination.total)
+const canMarkAllRead = computed(() => notificationStore.hasUnread || list.value.some((item) => !item.read))
 
 const handleSearch = async () => {
     pagination.page = 1
@@ -418,10 +418,10 @@ const handleMarkAllRead = async () => {
 
     try {
         if (!(await notificationStore.markAllRead())) return
-        list.value = list.value.map((item) => ({ ...item, read: true }))
-        if (selectedNotification.value) {
-            selectedNotification.value.read = true
+        if (queryParams.is_read === 0) {
+            pagination.page = 1
         }
+        await fetchList()
         ElMessage.success(translate('common.result.operationSuccess'))
     } catch (error) {
         Logger.error('标记全部已读失败:', error)
@@ -495,7 +495,7 @@ onMounted(() => {
     display: flex;
     flex-direction: column;
     border-right: 1px solid var(--el-border-color-lighter);
-    background: var(--el-fill-color-lightish, rgba(245, 247, 250, 0.4));
+    background: var(--el-fill-color-lighter);
     min-height: 0;
 
     .sidebar-loading,

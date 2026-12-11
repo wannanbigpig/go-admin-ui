@@ -1,3 +1,4 @@
+import { SuccessMode } from '@/constants/businessEnums'
 import type {
     SystemConfigQuery,
     DictTypeQuery,
@@ -28,8 +29,8 @@ export function createSystemConfigQuery(): SystemConfigQuery {
         config_name: null,
         group_code: null,
         value_type: null,
-        is_visible: 1,
-        include_hidden: null,
+        is_visible: null,
+        include_hidden: 1,
         status: null,
     }
 }
@@ -98,7 +99,7 @@ export function createTaskRunStatsQuery(): TaskRunStatsQuery {
 export function createTaskRecordPolicyPayload(row?: Partial<TaskDefinition>): TaskRecordPolicyPayload {
     return {
         task_code: row?.code || '',
-        record_success_mode: row?.record_success_mode || 'all',
+        record_success_mode: row?.record_success_mode || SuccessMode.all,
         record_success_rate: Number(row?.record_success_rate ?? 100),
         record_success_interval_seconds: Number(row?.record_success_interval_seconds ?? 0),
         record_detail_on_manual: Number(row?.record_detail_on_manual ?? 1),

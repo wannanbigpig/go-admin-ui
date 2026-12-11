@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { defineComponent, nextTick, ref } from 'vue'
 import ElementPlus from 'element-plus'
 
 const mocks = vi.hoisted(() => ({ fetchList: vi.fn(), save: vi.fn() }))
@@ -16,9 +16,79 @@ import TaskDefinitionPanel from './TaskDefinitionPanel.vue'
 describe('TaskDefinitionPanel high-risk cron retry policy', () => {
     afterEach(() => vi.unstubAllGlobals())
 
+    it('fetches once on initial KeepAlive mount and again on reactivation', async () => {
+        vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+            callback(0)
+            return 0
+        })
+        mocks.fetchList.mockClear().mockResolvedValue({ list: [], total: 0 })
+        const active = ref(true)
+        const host = defineComponent({
+            components: { TaskDefinitionPanel },
+            setup: () => ({ active }),
+            template: '<KeepAlive><TaskDefinitionPanel v-if="active" /></KeepAlive>',
+        })
+        const wrapper = mount(host, {
+            global: {
+                plugins: [ElementPlus],
+                directives: { permission: () => undefined },
+                stubs: { teleport: true, ElSelect: true, ElOption: true, IEpArrowDown: true, IEpArrowUp: true },
+            },
+        })
+        try {
+            await flushPromises()
+            expect(mocks.fetchList).toHaveBeenCalledTimes(1)
+            active.value = false
+            await nextTick()
+            active.value = true
+            await flushPromises()
+            expect(mocks.fetchList).toHaveBeenCalledTimes(2)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it.each(['export:request-log', 'export:file-list'])('blocks legacy manual export %s in both controls', async (code) => {
+        vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+            callback(0)
+            return 0
+        })
+        mocks.fetchList.mockResolvedValue({ list: [{ id: 1, code, kind: 1, status: 1, allow_retry: 1, allow_manual: 1 }], total: 1 })
+        const wrapper = mount(TaskDefinitionPanel, {
+            props: { active: false },
+            global: {
+                plugins: [ElementPlus],
+                directives: { permission: () => undefined },
+                stubs: { teleport: true, ElSelect: true, ElOption: true, IEpArrowDown: true, IEpArrowUp: true },
+            },
+        })
+        try {
+            await flushPromises()
+            expect(wrapper.findAll('button').find((button) => button.text() === 'system.task.triggerNow')!.element.disabled).toBe(true)
+            await wrapper
+                .findAll('button')
+                .find((button) => button.text() === 'system.task.operationConfig')!
+                .trigger('click')
+            await flushPromises()
+            const item = wrapper.findAll('.el-form-item').find((item) => item.text().includes('system.task.allowManual'))!
+            const input = item.get<HTMLInputElement>('input').element
+            expect(input.disabled).toBe(true)
+            expect(input.checked).toBe(false)
+            expect(item.text()).toContain('system.task.businessExportTriggerHint')
+            await wrapper
+                .findAll('button')
+                .find((button) => button.text() === 'system.task.saveOperationConfig')!
+                .trigger('click')
+            await flushPromises()
+            expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ task_code: code, allow_manual: 0 }))
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
     it.each([1, 0])('normalizes legacy retry configuration only for high-risk cron=%i', async (highRisk) => {
         vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 0 })
-        mocks.fetchList.mockResolvedValue({ list: [{ id: 1, code: 'cron:demo', kind: 'cron', is_high_risk: highRisk, status: 1, allow_retry: 1, allow_manual: 1, cron_spec: '0 * * * * *' }], total: 1 })
+        mocks.fetchList.mockResolvedValue({ list: [{ id: 1, code: 'cron:demo', kind: 2, is_high_risk: highRisk, status: 1, allow_retry: 1, allow_manual: 1, cron_spec: '0 * * * * *' }], total: 1 })
         mocks.save.mockResolvedValue({})
         const wrapper = mount(TaskDefinitionPanel, {
             props: { active: false },

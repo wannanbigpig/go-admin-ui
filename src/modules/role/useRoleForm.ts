@@ -4,7 +4,7 @@ import { ElMessage, type FormInstance } from 'element-plus'
 import { useSubmitLock } from '@/composables/useSubmitLock'
 import { createRole, getRoleDetail, updateRole } from '@/api/permission'
 import { fetchMenuTree } from '@/modules/permission/service'
-import { createRoleForm, isSuperAdminRole, ROLE_STATUS, DATA_SCOPE } from '@/modules/role/model'
+import { createRoleForm, ROLE_STATUS, DATA_SCOPE } from '@/modules/role/model'
 import { validateFormSafely } from '@/modules/shared/form'
 import { normalizeDetailData } from '@/modules/shared/response'
 import type { Menu } from '@/types/menu'
@@ -47,7 +47,6 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
     const formData = reactive({ ...initialFormData })
 
     const isEditMode = ref(false)
-    const isSuperAdminEditing = ref(false)
     const getMenuId = (menu: Pick<Menu, 'id'>) => {
         return typeof menu.id === 'number' ? menu.id : Number(menu.id)
     }
@@ -75,23 +74,6 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
         if (menuType === MENU_TYPE_BUTTON) return true
         if (menuType === MENU_TYPE_PAGE) return !hasPermissionDescendant(menu)
         return false
-    }
-
-    const collectMenuIds = (menus: Menu[], predicate: (menu: Menu) => boolean) => {
-        const ids: number[] = []
-        const walk = (items: Menu[]) => {
-            items.forEach((item) => {
-                const itemId = getMenuId(item)
-                if (!Number.isNaN(itemId) && predicate(item)) {
-                    ids.push(itemId)
-                }
-                if (Array.isArray(item.children) && item.children.length > 0) {
-                    walk(item.children)
-                }
-            })
-        }
-        walk(menus)
-        return ids
     }
 
     const findMenuPath = (menus: Menu[], targetId: number, path: Menu[] = []): Menu[] | null => {
@@ -136,10 +118,6 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
         })
     }
 
-    const collectDefaultSuperAdminCheckedKeys = () => {
-        return collectMenuIds(menuTreeData.value, (menu) => isRealPermissionMenu(menu))
-    }
-
     const syncFormMenuListFromTree = () => {
         if (!menuTreeRef.value) return
         const checkedKeys = menuTreeRef.value.getCheckedKeys()
@@ -168,38 +146,6 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
     const resetFormData = () => {
         Object.assign(formData, createRoleForm())
         isEditMode.value = false
-        isSuperAdminEditing.value = false
-    }
-
-    const cloneMenuTree = (menus: Menu[]): Menu[] => {
-        return menus.map((menu) => ({
-            ...menu,
-            children: Array.isArray(menu.children) ? cloneMenuTree(menu.children) : menu.children,
-        }))
-    }
-
-    const updateMenuTreeDisabled = (menuData: Menu[]) => {
-        if (!Array.isArray(menuData)) return
-
-        const walk = (items: Menu[]) => {
-            items.forEach((item) => {
-                item.disabled = isSuperAdminEditing.value
-                if (item.children && item.children.length > 0) {
-                    walk(item.children)
-                }
-            })
-        }
-        walk(menuData)
-    }
-
-    const handleMenuCheck = (_data: unknown, _checked: { checkedKeys: number[]; halfCheckedKeys: number[] }) => {
-        if (isSuperAdminEditing.value) {
-            nextTick(() => {
-                menuTreeRef.value?.setCheckedKeys(formData.menu_list, false)
-            })
-            return
-        }
-        syncFormMenuListFromTree()
     }
 
     const setMenuTreeChecked = async (requestVersion = detailRequestVersion) => {
@@ -218,13 +164,6 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
         if (requestVersion !== detailRequestVersion) return
         if (menuTreeRef.value && menuTreeData.value.length > 0) {
             const menuIds = normalizeMenuList(formData.menu_list)
-
-            if (isSuperAdminEditing.value) {
-                const allMenuIds = collectDefaultSuperAdminCheckedKeys()
-                formData.menu_list = normalizeSubmittedMenuList(allMenuIds)
-                menuTreeRef.value.setCheckedKeys(allMenuIds, false)
-                return
-            }
 
             menuTreeRef.value.setCheckedKeys([], false)
             menuTreeRef.value.setCheckedKeys(menuIds, false)
@@ -251,8 +190,6 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
             data_scope: roleData.data_scope ?? DATA_SCOPE.DEPT,
             dept_ids: roleData.dept_ids || [],
         })
-
-        isSuperAdminEditing.value = isSuperAdminRole(roleData)
     }
 
     const openCreateDrawer = async () => {
@@ -265,9 +202,7 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
         resetFormData()
         formTitle.value = translate('permission.role.addTitle')
 
-        if (menuTreeDataLoaded.value) {
-            await setMenuTreeChecked(requestVersion)
-        }
+        menuTreeDataLoaded.value = false
 
         await ensureMenuTreeLoaded(requestVersion)
 
@@ -305,9 +240,7 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
         try {
             await loadRoleIntoForm(row.id, requestVersion)
             if (requestVersion !== detailRequestVersion) return
-            if (menuTreeDataLoaded.value) {
-                await setMenuTreeChecked(requestVersion)
-            }
+            menuTreeDataLoaded.value = false
         } catch (error) {
             if (requestVersion !== detailRequestVersion) return
             Logger.error('获取角色详情失败:', error)
@@ -333,18 +266,16 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
 
     const ensureMenuTreeLoaded = async (requestVersion: number) => {
         if (requestVersion !== detailRequestVersion) return
-        if (menuTreeDataLoaded.value) {
-            updateMenuTreeDisabled(menuTreeData.value)
-            return
-        }
 
         menuTreeLoading.value = true
         try {
             const menuData = await fetchMenuTree({ status: ROLE_STATUS.NORMAL })
             if (requestVersion !== detailRequestVersion) return
-            const clonedData = cloneMenuTree(menuData)
-            updateMenuTreeDisabled(clonedData)
-            menuTreeData.value = clonedData
+            if (isEditMode.value && formData.menu_list?.some((id) => !findMenuPath(menuData, id))) {
+                ElMessage.warning(translate('validation.role.menuTreeIncomplete'))
+                return
+            }
+            menuTreeData.value = menuData
             menuTreeDataLoaded.value = true
             await setMenuTreeChecked(requestVersion)
         } catch (error) {
@@ -373,14 +304,7 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
         if (wasEditing && (roleId === null || formData.id !== roleId)) return
 
         await runWithSubmitLock(async () => {
-            if (isSuperAdminEditing.value) {
-                ElMessage.warning(translate('validation.role.readonlySuperAdmin'))
-                return
-            }
-
-            if (menuTreeRef.value && !isSuperAdminEditing.value) {
-                syncFormMenuListFromTree()
-            }
+            syncFormMenuListFromTree()
 
             const submitData = getSubmitData()
             if (wasEditing) {
@@ -408,10 +332,9 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
         menuTreeRef,
         formData,
         isEditMode,
-        isSuperAdminEditing,
         menuTreeData,
         menuTreeLoading,
-        handleMenuCheck,
+        handleMenuCheck: syncFormMenuListFromTree,
         openCreateDrawer,
         openEditDrawer,
         editConfirmSubmit,

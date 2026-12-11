@@ -8,8 +8,7 @@
     .right-container {
         min-width: 0;
         width: calc(100% - var(--xl-aside-width));
-        overflow: auto;
-        scrollbar-color: var(--el-scrollbar-bg-color) var(--el-fill-color-light);
+        overflow: clip;
         transition:
             0.3s width,
             0.3s margin-left ease-in-out;
@@ -20,25 +19,25 @@
     .common-layout .right-container {
         width: 100%;
     }
-    .right-container > .xl-main {
+    .right-container > .xl-main .xl-main-inner {
         padding: 12px;
     }
     .right-container > .xl-header {
         padding: 0 8px;
     }
-    :global(.mobile-navigation-drawer .el-drawer__header) {
+    .mobile-navigation-drawer .el-drawer__header {
         margin-bottom: 12px;
     }
-    :global(.mobile-navigation-drawer .el-drawer__body) {
+    .mobile-navigation-drawer .el-drawer__body {
         padding: 0;
     }
-    :global(.mobile-navigation-drawer #mobile-navigation) {
+    .mobile-navigation-drawer #mobile-navigation {
         height: 100%;
     }
-    :global(.mobile-navigation-drawer .xl-scrollbar) {
+    .mobile-navigation-drawer .xl-scrollbar {
         height: calc(100% - 50px);
     }
-    :global(.mobile-navigation-drawer .el-menu) {
+    .mobile-navigation-drawer .el-menu {
         border-right: 0;
     }
 }

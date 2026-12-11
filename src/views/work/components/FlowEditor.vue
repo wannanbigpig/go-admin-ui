@@ -1,0 +1,388 @@
+<template>
+    <xl-drawer :model-value="true" :title="row?.name || t('work.newFlow')" size="lg" @update:model-value="close">
+        <div v-loading="loading" class="work-body">
+            <el-tabs v-model="tab">
+                <el-tab-pane name="config" :label="t('work.config')">
+                    <el-form label-position="top" :disabled="!mayEdit || loading || busy">
+                        <div class="pair">
+                            <el-form-item :label="t('work.name')" required><el-input v-model.trim="name" maxlength="100" /></el-form-item>
+                            <el-form-item :label="t('work.code')" required><el-input v-model.trim="code" :disabled="!!row" :placeholder="t('work.fieldKeyHint')" maxlength="60" /></el-form-item>
+                        </div>
+                        <el-form-item :label="t('work.deptFilter')"
+                            ><el-select v-model="draft.department_ids" multiple filterable clearable :placeholder="t('work.allDepts')">
+                                <el-option v-for="d in options.departments" :key="d.id" :value="d.id" :label="d.name" /> </el-select
+                        ></el-form-item>
+                        <section class="group">
+                            <div class="section-head">
+                                <h3>{{ t('work.fields') }}</h3>
+                                <el-button v-if="mayEdit" link type="primary" @click="addField">{{ t('work.addField') }}</el-button>
+                            </div>
+                            <div v-for="(field, i) in draft.fields" :key="i" class="entry">
+                                <div class="entry-head">
+                                    <strong>{{ t('work.fieldIndex', { n: i + 1 }) }}</strong>
+                                    <div v-if="mayEdit">
+                                        <el-button link :disabled="i === 0" @click="move(draft.fields, i, -1)">{{ t('work.moveUp') }}</el-button
+                                        ><el-button link :disabled="i === draft.fields.length - 1" @click="move(draft.fields, i, 1)">{{ t('work.moveDown') }}</el-button
+                                        ><el-button link type="danger" @click="draft.fields.splice(i, 1)">{{ t('work.remove') }}</el-button>
+                                    </div>
+                                </div>
+                                <div class="pair">
+                                    <el-form-item :label="t('work.fieldLabel')" required><el-input v-model.trim="field.label" /></el-form-item>
+                                    <el-form-item :label="t('work.fieldKey')" required><el-input v-model.trim="field.key" /></el-form-item>
+                                    <el-form-item :label="t('work.fieldType')"
+                                        ><el-select v-model="field.type"><el-option v-for="type in fieldTypes" :key="type" :value="type" :label="t(`work.types.${type}`)" /></el-select
+                                    ></el-form-item>
+                                    <el-form-item :label="t('work.mandatory')"><el-switch v-model="field.required" :aria-label="t('work.mandatory')" /></el-form-item>
+                                </div>
+                                <el-form-item v-if="field.type === 'select'" :label="t('work.fieldOptions')"
+                                    ><el-input type="textarea" :model-value="(field.options || []).join('\n')" @update:model-value="(value: string) => (field.options = value.split('\n'))"
+                                /></el-form-item>
+                            </div>
+                        </section>
+                        <section class="group">
+                            <div class="section-head">
+                                <h3>{{ t('work.nodes') }}</h3>
+                                <el-button v-if="mayEdit" link type="primary" @click="addNode">{{ t('work.addNode') }}</el-button>
+                            </div>
+                            <div v-for="(node, i) in draft.nodes" :key="i" class="entry">
+                                <div class="entry-head">
+                                    <strong>{{ t('work.nodeIndex', { n: i + 1 }) }}</strong>
+                                    <div v-if="mayEdit">
+                                        <el-button link :disabled="i === 0" @click="move(draft.nodes, i, -1)">{{ t('work.moveUp') }}</el-button
+                                        ><el-button link :disabled="i === draft.nodes.length - 1" @click="move(draft.nodes, i, 1)">{{ t('work.moveDown') }}</el-button
+                                        ><el-button link type="danger" @click="draft.nodes.splice(i, 1)">{{ t('work.remove') }}</el-button>
+                                    </div>
+                                </div>
+                                <el-form-item :label="t('work.nodeName')" required><el-input v-model.trim="node.name" /></el-form-item>
+                                <div class="pair">
+                                    <el-form-item :label="t('work.deptMode')"
+                                        ><el-select v-model="node.dept_mode" @change="resetDepartment(node)"
+                                            ><el-option v-for="kind in ['applicant', 'fixed']" :key="kind" :value="kind" :label="t(`work.deptTypes.${kind}`)" /></el-select
+                                    ></el-form-item>
+                                    <el-form-item v-if="node.dept_mode === 'fixed'" :label="t('work.handlerDept')"
+                                        ><el-select
+                                            :model-value="node.dept_id || undefined"
+                                            filterable
+                                            clearable
+                                            @update:model-value="
+                                                (v: number) => {
+                                                    node.dept_id = v || 0
+                                                    node.user_id = 0
+                                                }
+                                            "
+                                            ><el-option v-for="d in options.departments" :key="d.id" :value="d.id" :label="d.name" /></el-select
+                                    ></el-form-item>
+                                    <el-form-item :label="t('work.mode')"
+                                        ><el-select v-model="node.assignee_mode" @change="resetAssignee(node)"
+                                            ><el-option v-for="mode in ['department', 'person', 'position']" :key="mode" :value="mode" :label="t(`work.modes.${mode}`)" /></el-select
+                                    ></el-form-item>
+                                    <el-form-item v-if="node.assignee_mode === 'position'" :label="t('work.position')"
+                                        ><el-select :model-value="node.position_id || undefined" filterable clearable @update:model-value="(v: number) => (node.position_id = v || 0)"
+                                            ><el-option v-for="p in options.positions" :key="p.id" :value="p.id" :label="p.name" /></el-select
+                                    ></el-form-item>
+                                    <el-form-item v-if="node.assignee_mode === 'person'" :label="t('work.person')"
+                                        ><el-select :model-value="node.user_id || undefined" filterable clearable @update:model-value="(v: number) => (node.user_id = v || 0)"
+                                            ><el-option v-for="u in eligibleUsers(node)" :key="u.id" :value="u.id" :label="u.name" /></el-select
+                                    ></el-form-item>
+                                    <el-form-item v-if="node.assignee_mode === 'person'" :label="t('work.backupPosition')">
+                                        <el-select :model-value="node.backup_position_id || undefined" clearable filterable @update:model-value="(v: number) => (node.backup_position_id = v || 0)">
+                                            <el-option v-for="p in options.positions" :key="p.id" :value="p.id" :label="p.name" />
+                                        </el-select>
+                                        <small>{{ t('work.backupHint') }}</small>
+                                    </el-form-item>
+                                </div>
+                            </div>
+                        </section>
+                    </el-form>
+                </el-tab-pane>
+                <el-tab-pane v-if="row" name="preview" :label="t('work.preview')"
+                    ><div class="tools">
+                        <el-select v-model="simDept" :aria-label="t('work.chooseOrigin')" :placeholder="t('work.chooseOrigin')" filterable @change="preview = undefined"
+                            ><el-option v-for="d in simulatedDepts" :key="d.id" :label="d.name" :value="d.id"
+                        /></el-select>
+                        <el-button :disabled="dirty || !simDept" :loading="previewBusy" @click="simulate">{{ t('work.preview') }}</el-button>
+                    </div>
+                    <p v-if="dirty">{{ t('work.unsaved') }}</p>
+                    <template v-if="preview"
+                        ><el-alert :title="t(preview.ready ? 'work.previewReady' : 'work.previewBlocked')" :type="preview.ready ? 'success' : 'warning'" :closable="false" />
+                        <ul v-if="preview.issues?.length">
+                            <li v-for="issue in preview.issues" :key="issue">{{ issue }}</li>
+                        </ul>
+                        <el-timeline class="time"
+                            ><el-timeline-item v-for="(node, i) in preview.nodes" :key="i"
+                                ><b>{{ node.name }}</b> · {{ node.department_name || t('work.deptInactive') }}
+                                <p>{{ node.candidates?.map((c) => c.name).join(', ') || t('work.noCandidates') }}</p>
+                                <p v-if="node.backup_candidates?.length">{{ t('work.backupCandidates', { names: node.backup_candidates.map((c) => c.name).join(', ') }) }}</p></el-timeline-item
+                            ></el-timeline
+                        ></template
+                    >
+                </el-tab-pane>
+                <el-tab-pane v-if="row" name="versions" :label="t('work.versions')"
+                    ><el-collapse v-if="versions.length"
+                        ><el-collapse-item v-for="v in versions" :key="v.id" :title="t('work.versionsLabel', { n: v.number }) + ' · ' + v.created_at" :name="v.id"
+                            ><b>{{ v.name }}</b>
+                            <ol>
+                                <li v-for="(n, i) in v.definition.nodes" :key="i">{{ n.name }} · {{ t(`work.modes.${n.assignee_mode}`) }}</li>
+                            </ol>
+                            <p>{{ v.definition.fields.map((f) => f.label).join('、') }}</p></el-collapse-item
+                        ></el-collapse
+                    ><el-empty v-else :description="t('work.emptyVersion')"
+                /></el-tab-pane>
+            </el-tabs>
+        </div>
+        <template #footer
+            ><div class="foot">
+                <el-button @click="close">{{ t('common.actions.close') }}</el-button
+                ><el-button v-if="row?.enabled && mayDisable" :disabled="busy || dirty" type="warning" plain @click="status('disable')">{{ t('work.action.disable') }}</el-button>
+                <el-button v-if="row && mayPublish" :disabled="dirty || busy" @click="status('publish')">{{ t('work.action.publish') }}</el-button
+                ><el-button v-if="mayEdit" type="primary" :disabled="loading || !dirty || busy" @click="save">{{ t('work.action.save') }}</el-button>
+            </div></template
+        >
+    </xl-drawer>
+</template>
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import xlDrawer from '@/components/drawer/index.vue'
+import {
+    fieldTypes,
+    flowOptions,
+    flowVersions,
+    getFlow,
+    previewFlow,
+    saveFlow,
+    setFlowStatus,
+    type FlowDefinition,
+    type FlowNode,
+    type FlowOptions,
+    type FlowPreview,
+    type FlowRow,
+    type FlowVersion,
+    type UserOption,
+} from '@/api/workflow'
+import { usePermission } from '@/composables/usePermission'
+import { useSubmitLock } from '@/composables/useSubmitLock'
+const props = defineProps<{ id: number }>()
+const emit = defineEmits<{ close: []; changed: [] }>()
+const { t } = useI18n()
+const { checkPermission } = usePermission()
+const mayEdit = computed(() => checkPermission('workFlow:save', true)),
+    mayPublish = computed(() => checkPermission('workFlow:publish', true)),
+    mayDisable = computed(() => checkPermission('workFlow:disable', true))
+const { runWithSubmitLock, isSubmitting: busy } = useSubmitLock()
+const loading = ref(true),
+    tab = ref('config'),
+    row = ref<FlowRow>(),
+    options = ref<FlowOptions>({ departments: [], positions: [], users: [] })
+const blank = (): FlowDefinition => ({ department_ids: [], fields: [], nodes: [] })
+const draft = ref<FlowDefinition>(blank()),
+    code = ref(''),
+    name = ref('')
+const snapshot = computed(() => JSON.stringify([code.value, name.value, draft.value]))
+const initial = ref(snapshot.value),
+    dirty = computed(() => snapshot.value !== initial.value)
+const simDept = ref<number>(),
+    preview = ref<FlowPreview>(),
+    previewBusy = ref(false),
+    versions = ref<FlowVersion[]>([])
+const simulatedDepts = computed(() => options.value.departments.filter((d) => !draft.value.department_ids.length || draft.value.department_ids.includes(d.id)))
+function populate(v: FlowRow) {
+    row.value = v
+    name.value = v.name
+    code.value = v.code
+    draft.value = JSON.parse(JSON.stringify(v.draft))
+    initial.value = snapshot.value
+    preview.value = undefined
+    if (!simulatedDepts.value.some((d) => d.id === simDept.value)) simDept.value = simulatedDepts.value[0]?.id
+}
+async function load() {
+    try {
+        const [org, flow] = await Promise.all([flowOptions(), props.id ? getFlow(props.id) : undefined])
+        options.value = org
+        if (flow) populate(flow)
+    } catch {
+        emit('close')
+    } finally {
+        loading.value = false
+    }
+}
+function resetDepartment(node: FlowNode) {
+    node.dept_id = 0
+    node.user_id = 0
+}
+function resetAssignee(node: FlowNode) {
+    node.backup_position_id = 0
+    node.position_id = 0
+    node.user_id = 0
+}
+function addField() {
+    draft.value.fields.push({ key: '', label: '', type: 'text', required: true })
+}
+function addNode() {
+    draft.value.nodes.push({ name: '', dept_mode: 'applicant', dept_id: 0, assignee_mode: 'department', user_id: 0, position_id: 0 })
+}
+function move<T>(items: T[], index: number, delta: number) {
+    items.splice(index + delta, 0, ...items.splice(index, 1))
+}
+
+const userOptions = computed(() => {
+    const allUsers = new Map<number, UserOption>()
+    const usersByDepartment = new Map<number, Map<number, UserOption>>()
+
+    for (const user of options.value.users) {
+        const { id, dept_id: departmentId } = user
+        // 同一 ID 保留首次出现的位置，显示信息取其最后一条记录。
+        allUsers.set(id, user)
+
+        let departmentUsers = usersByDepartment.get(departmentId)
+        if (!departmentUsers) {
+            departmentUsers = new Map()
+            usersByDepartment.set(departmentId, departmentUsers)
+        }
+        departmentUsers.set(id, user)
+    }
+
+    return {
+        all: Array.from(allUsers.values()),
+        byDepartment: new Map<number, UserOption[]>(Array.from(usersByDepartment, ([id, users]) => [id, Array.from(users.values())])),
+    }
+})
+
+function eligibleUsers(node: FlowNode) {
+    return node.dept_mode === 'fixed' ? userOptions.value.byDepartment.get(node.dept_id) ?? [] : userOptions.value.all
+}
+function invalid() {
+    const { fields, nodes } = draft.value
+    if (!code.value || !name.value || fields.some((f) => !f.key || !f.label) || nodes.some((n) => !n.name)) return 'fillNames'
+    if (!nodes.length) return 'needNodes'
+    const validKey = (key: string) => /^[a-z][a-z0-9_]{0,59}$/.test(key) && key !== 'constructor' && key !== 'prototype'
+    if (!validKey(code.value) || fields.some((f) => !validKey(f.key))) return 'invalidKey'
+    if (new Set(fields.map((f) => f.key)).size !== fields.length) return 'duplicate'
+    if (fields.some((f) => f.type === 'select' && (!f.options?.length || f.options.some((s) => !s.trim()) || new Set(f.options.map((s) => s.trim())).size !== f.options.length))) return 'emptyOptions'
+}
+async function save() {
+    const problem = invalid()
+    if (problem) {
+        ElMessage.warning(t(`work.${problem}`))
+        return
+    }
+    await runWithSubmitLock(async () => {
+        const definition = { ...draft.value, fields: draft.value.fields.map((f) => ({ ...f, options: f.type === 'select' ? f.options?.map((v) => v.trim()) : undefined })) }
+        const result = await saveFlow({ id: row.value?.id, version: row.value?.version, code: code.value, name: name.value, draft: definition })
+        populate(result)
+        emit('changed')
+        ElMessage.success(t('work.saved'))
+    })
+}
+async function status(action: 'publish' | 'disable') {
+    const current = row.value
+    if (!current || dirty.value) return
+    try {
+        await ElMessageBox.confirm(t(`work.${action}Confirm`, { name: current.name }), t(`work.action.${action}`), { type: 'warning' })
+    } catch {
+        return
+    }
+    await runWithSubmitLock(async () => {
+        try {
+            populate(await setFlowStatus(action, current))
+            if (tab.value === 'versions') await loadVersions()
+            ElMessage.success(t('work.completed'))
+        } catch {
+            populate(await getFlow(current.id))
+        } finally {
+            emit('changed')
+        }
+    })
+}
+let previewRequest = 0
+async function simulate() {
+    if (!row.value || !simDept.value || dirty.value) return
+    const dept = simDept.value,
+        ticket = ++previewRequest
+    preview.value = undefined
+    previewBusy.value = true
+    try {
+        const result = await previewFlow(row.value.id, dept)
+        if (ticket === previewRequest && dept === simDept.value) preview.value = result
+    } finally {
+        if (ticket === previewRequest) previewBusy.value = false
+    }
+}
+async function loadVersions() {
+    if (row.value) versions.value = (await flowVersions(row.value.id)).versions
+}
+watch(tab, (tab) => {
+    if (tab === 'versions') void loadVersions()
+})
+async function close() {
+    if (dirty.value) {
+        try {
+            await ElMessageBox.confirm(t('work.undo'), t('common.actions.close'), { type: 'warning' })
+        } catch {
+            return
+        }
+    }
+    emit('close')
+}
+onMounted(load)
+</script>
+<style scoped>
+.work-body {
+    min-height: 180px;
+}
+.pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 16px;
+}
+.section-head,
+.entry-head,
+.foot,
+.tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.group {
+    margin: 12px 0 25px;
+}
+.group h3 {
+    margin: 0;
+    font-size: var(--el-font-size-base);
+}
+.entry {
+    padding: 14px 16px 0;
+    margin: 10px 0;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: var(--el-border-radius-base);
+}
+.entry-head {
+    margin-bottom: 12px;
+    font-size: var(--el-font-size-small);
+    color: var(--el-text-color-secondary);
+}
+.tools {
+    justify-content: flex-start;
+    margin: 12px 0 20px;
+}
+.tools .el-select {
+    width: min(100%, 260px);
+}
+.time {
+    margin: 24px 0;
+}
+.foot {
+    justify-content: flex-end;
+}
+.foot .el-button {
+    margin: 0;
+}
+@media (max-width: 600px) {
+    .pair {
+        grid-template-columns: 1fr;
+    }
+}
+</style>

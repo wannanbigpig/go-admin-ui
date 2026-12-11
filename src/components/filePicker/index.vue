@@ -1,13 +1,15 @@
 <template>
     <div class="file-picker">
-        <button class="file-picker-trigger" type="button" @click="openDialog">
-            <template v-if="selectedItems.length">
-                <el-image v-if="isImage(selectedItems[0])" :src="getThumbnailUrl(selectedItems[0])" fit="cover" class="file-picker-avatar" :alt="selectedItems[0].origin_name || ''" />
-                <span v-else class="file-picker-file">{{ selectedItems[0].origin_name || selectedItems[0].uuid || selectedItems[0].id }}</span>
-            </template>
-            <el-icon v-else class="file-picker-empty"><i-ep-plus /></el-icon>
-        </button>
-        <el-button v-if="selectedItems.length" class="file-picker-clear" size="small" link type="danger" @click="clearSelection">{{ t('common.actions.reset') }}</el-button>
+        <slot name="trigger" :open="openDialog">
+            <button class="file-picker-trigger" type="button" @click="openDialog">
+                <template v-if="selectedItems.length">
+                    <AuthenticatedFileImage v-if="isImage(selectedItems[0])" :file="selectedItems[0]" fit="cover" class="file-picker-avatar" />
+                    <span v-else class="file-picker-file">{{ selectedItems[0].origin_name || selectedItems[0].uuid || selectedItems[0].id }}</span>
+                </template>
+                <el-icon v-else class="file-picker-empty"><i-ep-plus /></el-icon>
+            </button>
+            <el-button v-if="selectedItems.length" class="file-picker-clear" size="small" link type="danger" @click="clearSelection">{{ t('common.actions.reset') }}</el-button>
+        </slot>
         <input ref="uploadInputRef" class="file-picker-input" type="file" :multiple="multiple" :accept="accept" @change="handleUploadInputChange" />
 
         <el-dialog v-model="showDialog" :title="t('filePicker.title')" width="880px" append-to-body @open="handleDialogOpen">
@@ -75,7 +77,7 @@
                             @dblclick="handleGridItemDblClick(row)"
                         >
                             <div class="file-picker-grid-media">
-                                <el-image v-if="isImage(row)" :src="getThumbnailUrl(row)" fit="cover" class="file-picker-grid-thumb" lazy :alt="row.display_name || row.origin_name || ''" />
+                                <AuthenticatedFileImage v-if="isImage(row)" :file="row" fit="cover" class="file-picker-grid-thumb" lazy />
                                 <div v-else class="file-picker-grid-file">{{ getFileExt(row) }}</div>
                                 <div v-if="isFileSelected(row)" class="file-picker-grid-selected">
                                     <el-icon><Check /></el-icon>
@@ -106,7 +108,7 @@
                         <el-table-column :label="t('system.file.originName')" min-width="240" show-overflow-tooltip>
                             <template #default="{ row }">
                                 <div class="file-picker-name">
-                                    <el-image v-if="isImage(row)" :src="getThumbnailUrl(row)" fit="cover" class="file-picker-list-thumb" lazy :alt="row.display_name || row.origin_name || ''" />
+                                    <AuthenticatedFileImage v-if="isImage(row)" :file="row" fit="cover" class="file-picker-list-thumb" lazy />
                                     <div v-else class="file-picker-list-file">{{ getFileExt(row) }}</div>
                                     <span>{{ row.display_name || row.origin_name || row.uuid || '-' }}</span>
                                 </div>
@@ -136,13 +138,14 @@
 </template>
 
 <script setup lang="ts">
+import { FileKind } from '@/constants/businessEnums'
 import { computed, reactive, ref, watch, onUnmounted } from 'vue'
 import { Check, List, Menu } from '@element-plus/icons-vue'
 import { ElMessage, type TableInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { fetchSystemFileFolderTree, fetchSystemFileList } from '@/modules/system/service'
 import { useFileUpload, type UploadTaskStatus } from '@/composables/useFileUpload'
-import { getImageUrl } from '@/utils/helper'
+import AuthenticatedFileImage from '@/views/system/components/AuthenticatedFileImage.vue'
 import { Logger } from '@/utils/logger'
 import type { StorageDriver, SystemFile, SystemFileFolder } from '@/types/system'
 
@@ -152,6 +155,9 @@ export interface FilePickerValue {
     url?: string
     thumbnail_url?: string
     origin_name?: string
+    mime_type?: string
+    size?: number
+    is_public?: number
 }
 
 type FolderTreeNode = SystemFileFolder & { isRoot?: boolean; children?: FolderTreeNode[] }
@@ -170,6 +176,7 @@ const props = withDefaults(
         maxSize?: number
         folderId?: number | string | null
         driver?: StorageDriver
+        articleAttachable?: boolean
     }>(),
     {
         modelValue: null,
@@ -289,14 +296,15 @@ const toPickerValue = (file: SystemFile): FilePickerValue => ({
     uuid: file.uuid,
     url: file.url,
     thumbnail_url: file.thumbnail_url,
+    is_public: file.is_public,
+    mime_type: file.mime_type,
+    size: file.size,
     origin_name: file.display_name || file.origin_name,
 })
 
-const getThumbnailUrl = (file: SystemFile | FilePickerValue) => file.thumbnail_url || file.url || (file.uuid ? getImageUrl(file.uuid) : '')
-
 const isImage = (file: SystemFile | FilePickerValue) => {
     const value = file as SystemFile
-    return acceptsImage() || value.file_type === 'image' || String(value.mime_type || '').startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(String(file.url || file.thumbnail_url || file.uuid || ''))
+    return acceptsImage() || value.file_type === FileKind.image || String(value.mime_type || '').startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(String(file.url || file.thumbnail_url || file.uuid || ''))
 }
 
 const getFileExt = (file: SystemFile) =>
@@ -337,7 +345,9 @@ const loadFolders = async () => {
     }
 }
 
+let listRequest = 0
 const loadList = async () => {
+    const request = ++listRequest
     loading.value = true
     try {
         const result = await fetchSystemFileList({
@@ -345,18 +355,23 @@ const loadList = async () => {
             per_page: pagination.per_page,
             origin_name: query.origin_name,
             folder_id: selectedFolderId.value,
-            file_type: acceptsImage() ? 'image' : undefined,
+            file_type: acceptsImage() ? FileKind.image : undefined,
+            ...(props.articleAttachable && { article_attachable: 1 }),
         })
+        if (request !== listRequest) return
         fileList.value = result.list
         pagination.total = result.total
         syncSelectedRowsWithCurrentPage()
     } catch (error) {
+        if (request !== listRequest) return
         Logger.error('加载文件选择列表失败:', error)
         fileList.value = []
         pagination.total = 0
         selectedRows.value = []
     } finally {
-        loading.value = false
+        if (request === listRequest) {
+            loading.value = false
+        }
     }
 }
 
@@ -514,6 +529,7 @@ const uploadFilesInQueue = async (files: File[]) => {
 
     const currentTasks = finalFiles.map((file) => createUploadTask(file))
     uploadTasks.value = currentTasks
+    const batch = uploadTasks.value
     const uploaded: SystemFile[] = []
     await runUploadQueue(uploadTasks.value, {
         folderId: selectedFolderId.value,
@@ -522,6 +538,7 @@ const uploadFilesInQueue = async (files: File[]) => {
             if (result) uploaded.push(result as SystemFile)
         },
     })
+    if (uploadTasks.value !== batch) return
     if (uploaded.length > 0) {
         emitSelection(props.multiple ? uploaded.map(toPickerValue) : [toPickerValue(uploaded[0])])
         ElMessage.success(t('common.result.uploadSuccess'))
@@ -529,7 +546,9 @@ const uploadFilesInQueue = async (files: File[]) => {
     }
     if (uploadTasks.value.every((task) => task.status === 'success' || task.status === 'reuse')) {
         uploadTimer = window.setTimeout(() => {
-            if (uploadTasks.value === currentTasks) clearTasks()
+            if (uploadTasks.value === batch) {
+                clearTasks()
+            }
         }, 1200)
     }
 }
@@ -583,11 +602,15 @@ watch(viewMode, () => {
 
 watch(showDialog, (val) => {
     if (!val) {
+        listRequest++
+        loading.value = false
         clearTasks()
     }
 })
 
 onUnmounted(() => {
+    listRequest++
+    clearTasks()
     if (uploadTimer) {
         window.clearTimeout(uploadTimer)
     }

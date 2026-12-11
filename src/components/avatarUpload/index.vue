@@ -1,5 +1,5 @@
 <template>
-    <el-upload class="avatar-uploader" action="" :show-file-list="false" :http-request="handleUpload" accept="image/jpeg,image/png,image/webp" :before-upload="beforeUpload">
+    <el-upload class="avatar-uploader" action="" :disabled="loading" :show-file-list="false" :http-request="handleUpload" accept="image/jpeg,image/png,image/webp" :before-upload="beforeUpload">
         <el-image v-if="modelValue" :src="getImageUrl(String(modelValue))" class="avatar" fit="cover" :alt="alt" />
         <el-icon v-else class="avatar-uploader-icon"><Plus /></el-icon>
     </el-upload>
@@ -56,10 +56,7 @@ const handleUpload = async (options: UploadRequestOptions) => {
         const res = await uploadAvatar(formData)
         emit('update:modelValue', res.url)
         emit('change', res.url)
-        options.onSuccess?.(res)
-    } catch (error) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        options.onError?.(error as any)
+        return res
     } finally {
         loading.value = false
     }

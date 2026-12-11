@@ -14,6 +14,11 @@ export function useRoleList() {
         per_page: 10,
     })
 
+    const fetchRoles = async (params: typeof queryWhere, refresh = false) => {
+        const response = await getRoleList(params, refresh)
+        return normalizeListData<Role>(response)
+    }
+
     const {
         loading,
         items: roleList,
@@ -31,10 +36,8 @@ export function useRoleList() {
             name: query.name?.trim() || '',
             code: query.code?.trim() || '',
         }),
-        fetcher: async (params) => {
-            const response = await getRoleList(params)
-            return normalizeListData<Role>(response)
-        },
+        fetcher: fetchRoles,
+        searchFetcher: (params) => fetchRoles(params, true),
     })
 
     return {

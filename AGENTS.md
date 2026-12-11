@@ -160,6 +160,8 @@ views 页面 / 领域组件的加载或操作事件
 
 ## 测试与验证
 
+业务新增标签入口时，复用 `src/views/content/components/TaxonomyManager.vue`，绑定该业务的专属 API 和按钮权限。文章标签是已接入的示例。数据范围、历史快照及验收要求以配套后端的 `docs/BUSINESS_TAGS.md` 为准。
+
 - 纯文档修改检查 `git diff --check` 和文档中的路径、命令，不默认运行构建或业务测试。
 - 源码变更对相关文件运行 ESLint；公共组件、composable、请求、路由、权限或类型契约变化补 `type-check` 和相关 Vitest 测试，例如 `corepack pnpm exec vitest run src/components/actionButton/index.test.ts`。
 - 单元 / 组件测试使用 Vitest + Vue Test Utils + jsdom，通常放在源码旁的 `*.test.ts`；公共环境位于 `src/test/setup.ts`，覆盖率范围与阈值以 `vitest.config.ts` 为准。

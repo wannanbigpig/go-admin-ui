@@ -2,7 +2,7 @@ import { getDashboardOverview, getDashboardPersonal, getDashboardStatistics, typ
 import { normalizeDetailData } from '@/modules/shared/response'
 
 export interface DashboardMetric {
-    key: string
+    key: number
     value: number
     suffix?: string
     compare?: string
@@ -55,7 +55,7 @@ export interface ErrorCodeStat {
 }
 
 export interface StorageTypeStat {
-    file_type: string
+    file_type: number
     count: number
     size_bytes: number
 }
@@ -87,7 +87,7 @@ export interface DashboardStatisticsTrend {
 }
 
 export interface ErrorCategoryBucket {
-    key: string
+    key: number
     title: string
     count: number
 }

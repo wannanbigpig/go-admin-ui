@@ -1,4 +1,5 @@
-import { get, post } from '@/utils/request'
+import { get, post, request } from '@/utils/request'
+import { ErrorCode } from '@/constants/errorCodes'
 import type { PageData } from '@/types/common'
 import type { AdminUser, AdminUserPayload, AdminUserQuery } from '@/types/adminUser'
 
@@ -38,7 +39,7 @@ export function updateAdminUser(data: AdminUserPayload) {
 }
 
 export function deleteAdminUser(id: number | string) {
-    return post<unknown>('/v1/admin-user/delete', { id })
+    return request('/v1/admin-user/delete', 'POST', { data: { id }, silentCodes: [ErrorCode.UserHasOpenWorkOrders] })
 }
 
 export function bindAdminUserRole(data: { user_id: number | string; role_ids: number[] }) {

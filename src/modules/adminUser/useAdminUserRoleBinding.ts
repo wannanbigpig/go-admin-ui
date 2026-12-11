@@ -1,9 +1,10 @@
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { Logger } from '@/utils/logger'
-import { ElMessage, type FormInstance } from 'element-plus'
+import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { useSubmitLock } from '@/composables/useSubmitLock'
 import { updateAdminUserRoles, fetchAdminUserDetail } from '@/modules/adminUser/service'
-import { getRoleOptions, type RoleOption } from '@/api/permission'
+import { useRoleBindingOptions } from '@/modules/permission/useRoleBindingOptions'
+import { isRootAdminUser } from '@/modules/adminUser/model'
 import type { AdminUser } from '@/types/adminUser'
 import { translate } from '@/locales'
 import { validateFormSafely } from '@/modules/shared/form'
@@ -17,19 +18,17 @@ export function useAdminUserRoleBinding({ refreshList }: UseAdminUserRoleBinding
     const bindRoleFormRef = ref<FormInstance>()
     const { isSubmitting: isBindingRole, runWithSubmitLock } = useSubmitLock()
     const currentAdminUserName = ref('')
-    const roleOptions = ref<RoleOption[]>([])
     const roleOptionsLoading = ref(false)
-    const roleOptionsLoaded = ref(false)
+    const roleSearch = ref('')
+    const hasDirectRoleList = ref(false)
     let detailLoaded = false
     let loadVersion = 0
     const bindRoleData = reactive({
         id: 0 as string | number,
         role_ids: [] as number[],
     })
-    const currentUserIsRootAdmin = ref(false)
-    const superAdminRoleId = ref<number | null>(null)
 
-    const filterRole = (query: string, item: RoleOption) => item.name.toLowerCase().includes(query.toLowerCase())
+    const { roleOptions, searchingRoleOptions, resetRoleOptions, searchRoleOptions } = useRoleBindingOptions(() => bindRoleData.role_ids)
 
     const normalizeRoleId = (value: unknown): number | null => {
         if (value === null || value === undefined || value === '') return null
@@ -50,56 +49,39 @@ export function useAdminUserRoleBinding({ refreshList }: UseAdminUserRoleBinding
             .filter((item): item is number => item !== null)
     }
 
-    const fetchRoleOptions = async () => {
-        const list = await getRoleOptions()
-        roleOptions.value = list.reduce<RoleOption[]>((result, role) => {
-            const roleId = normalizeRoleId(role.id)
-            if (roleId === null) return result
-            result.push({
-                ...role,
-                id: roleId,
-            })
-            return result
-        }, [])
-        const superAdminRole = roleOptions.value.find((role) => role?.code === 'super_admin')
-        superAdminRoleId.value = normalizeRoleId(superAdminRole?.id)
-        return roleOptions.value
-    }
-
     const handleBindRole = async (row: AdminUser) => {
         if (!row || !row.id) {
             ElMessage.error(translate('validation.adminUser.invalidRow'))
             return
         }
 
+        if (isRootAdminUser(row)) {
+            ElMessage.warning(translate('permission.adminUser.rootRoleBindingForbidden'))
+            return
+        }
+
         currentAdminUserName.value = row.nickname || row.username || ''
-        currentUserIsRootAdmin.value = row.id === 1 // 假设 ID 1 是 Root Admin
         bindRoleData.id = row.id
         bindRoleData.role_ids = []
+        roleSearch.value = ''
+        resetRoleOptions()
         showBindRoleDrawer.value = true
 
         const requestVersion = ++loadVersion
         detailLoaded = false
+        hasDirectRoleList.value = false
         roleOptionsLoading.value = true
         try {
-            const [data] = await Promise.all([
-                fetchAdminUserDetail(row.id),
-                roleOptionsLoaded.value
-                    ? Promise.resolve()
-                    : fetchRoleOptions().then(() => {
-                          roleOptionsLoaded.value = true
-                      }),
-            ])
+            const [data] = await Promise.all([fetchAdminUserDetail(row.id), searchRoleOptions()])
             if (requestVersion !== loadVersion || !showBindRoleDrawer.value) return
             const detailData = data as AdminUser & {
                 role_list?: unknown
                 roles?: unknown
             }
-            bindRoleData.role_ids = normalizeRoleIds(detailData.role_list ?? detailData.role_ids ?? detailData.roles)
+            const directRoles = detailData.role_list ?? detailData.role_ids ?? detailData.roles
+            hasDirectRoleList.value = Array.isArray(directRoles)
+            bindRoleData.role_ids = normalizeRoleIds(directRoles)
 
-            if (currentUserIsRootAdmin.value && superAdminRoleId.value && !bindRoleData.role_ids.includes(superAdminRoleId.value)) {
-                bindRoleData.role_ids = [...bindRoleData.role_ids, superAdminRoleId.value]
-            }
             detailLoaded = true
         } catch (error) {
             if (requestVersion === loadVersion) showBindRoleDrawer.value = false
@@ -109,9 +91,9 @@ export function useAdminUserRoleBinding({ refreshList }: UseAdminUserRoleBinding
         }
     }
 
-    const bindRoleRules = {
-        role_ids: [{ type: 'array', required: true, message: translate('common.placeholders.selectRole'), trigger: 'change' }],
-    }
+    const bindRoleRules = computed<FormRules>(() => ({
+        role_ids: [{ type: 'array', required: !hasDirectRoleList.value, message: translate('common.placeholders.selectRole'), trigger: 'change' }],
+    }))
 
     const bindRoleConfirmSubmit = async () => {
         if (isBindingRole.value || roleOptionsLoading.value || !detailLoaded || !showBindRoleDrawer.value) return
@@ -119,12 +101,7 @@ export function useAdminUserRoleBinding({ refreshList }: UseAdminUserRoleBinding
         const valid = await validateFormSafely(bindRoleFormRef.value, translate('common.placeholders.selectRole'))
         if (!valid || requestVersion !== loadVersion || !showBindRoleDrawer.value) return
         await runWithSubmitLock(async () => {
-            const roleIds = normalizeRoleIds(bindRoleData.role_ids)
-            if (currentUserIsRootAdmin.value && superAdminRoleId.value && !roleIds.includes(superAdminRoleId.value)) {
-                roleIds.push(superAdminRoleId.value)
-            }
-
-            await updateAdminUserRoles(bindRoleData.id, roleIds)
+            await updateAdminUserRoles(bindRoleData.id, normalizeRoleIds(bindRoleData.role_ids))
             ElMessage.success(translate('common.result.bindRoleSuccess'))
             showBindRoleDrawer.value = false
             await refreshList()
@@ -138,13 +115,13 @@ export function useAdminUserRoleBinding({ refreshList }: UseAdminUserRoleBinding
         bindRoleFormRef,
         isBindingRole,
         currentAdminUserName,
-        currentUserIsRootAdmin,
-        superAdminRoleId,
         roleOptions,
         roleOptionsLoading,
+        roleSearch,
+        searchingRoleOptions,
+        searchRoleOptions,
         bindRoleData,
         bindRoleRules,
-        filterRole,
         handleBindRole,
         bindRoleConfirmSubmit,
     }

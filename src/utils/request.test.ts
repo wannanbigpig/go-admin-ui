@@ -4,6 +4,9 @@ import { MESSAGE_ERROR_DURATION } from '@/modules/shared/constants'
 const hoisted = vi.hoisted(() => {
     const mockAuthStore = {
         token: '',
+        get access_token() {
+            return this.token
+        },
         sessionVersion: 0,
         updateToken: vi.fn(),
         handleTokenExpired: vi.fn(),
@@ -68,8 +71,9 @@ const hoisted = vi.hoisted(() => {
     }
 })
 
-vi.mock('axios', () => ({
+vi.mock('axios', async (original) => ({
     default: {
+        ...(await original<typeof import('axios')>()).default,
         create: vi.fn(() => hoisted.mockService),
     },
 }))
@@ -90,7 +94,9 @@ vi.mock('@/utils/logger', () => ({
     Logger: hoisted.mockLogger,
 }))
 
+import axios, { type AxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
+import { getSystemFileList, getSystemFileTrashList, submitSystemFileExport } from '@/api/system'
 import service, { get, normalizeApiData, post, request, upload } from '@/utils/request'
 import * as mockModule from '@/mock'
 
@@ -116,6 +122,20 @@ describe('utils/request.ts', () => {
         hoisted.mockLogger.error.mockClear()
         hoisted.mockLogger.warn.mockClear()
         vi.mocked(ElMessage).mockClear()
+    })
+
+    it('文件列表和回收站 GET 共用 file_type 参数，导出 JSON 保留数字数组', async () => {
+        const filters = { file_type: [2, 3, 7], storage_status: 3 }
+        for (const list of [getSystemFileList, getSystemFileTrashList]) {
+            await list(filters)
+            const config = hoisted.mockService.request.mock.lastCall![0] as AxiosRequestConfig
+            const query = new URL(axios.getUri(config), 'https://example.test').searchParams
+            expect(query.get('file_type')).toBe('2,3,7')
+            expect(query.has('file_type[]')).toBe(false)
+            expect(query.get('storage_status')).toBe('3')
+        }
+        await submitSystemFileExport(filters)
+        expect(hoisted.mockService.request.mock.lastCall![0].data.file_type).toEqual([2, 3, 7])
     })
 
     it('应导出 axios.create 生成的 service 实例并注册拦截器', () => {
@@ -311,6 +331,14 @@ describe('utils/request.ts', () => {
         })
     })
 
+    it('rejects intentional cancellation without showing a network error', async () => {
+        const onRejected = getCallback(hoisted.callbacks.responseOnRejected, 'responseOnRejected')
+        const { CanceledError } = await vi.importActual<typeof import('axios')>('axios')
+        const canceled = new CanceledError()
+        await expect(onRejected(canceled)).rejects.toBe(canceled)
+        expect(ElMessage).not.toHaveBeenCalled()
+    })
+
     it('响应拦截器应解析 Blob 中的 JSON 业务 401 并刷新重放', async () => {
         hoisted.mockAuthStore.refreshAccessToken.mockResolvedValueOnce('new-access-token')
         hoisted.mockService.request.mockResolvedValueOnce({ ok: true })
@@ -328,14 +356,101 @@ describe('utils/request.ts', () => {
         expect(hoisted.mockAuthStore.refreshAccessToken).toHaveBeenCalledTimes(1)
     })
 
+    it('文件接口返回与业务信封形态相同的合法 JSON 时保留 Blob', async () => {
+        const onFulfilled = getCallback(hoisted.callbacks.responseOnFulfilled, 'responseOnFulfilled')
+        const blob = new Blob(['{"code":401,"msg":"file contents","data":{}}'], { type: 'application/json' })
+        await expect(onFulfilled({ status: 200, config: { responseType: 'blob', rawBlob: true }, headers: { 'content-type': 'application/json' }, data: blob })).resolves.toBe(blob)
+        expect(hoisted.mockAuthStore.refreshAccessToken).not.toHaveBeenCalled()
+    })
+
+    it('文件接口的非 2xx JSON Blob 应返回业务错误', async () => {
+        const onRejected = getCallback(hoisted.callbacks.responseOnRejected, 'responseOnRejected')
+        const payload = { code: 403, msg: 'file denied', data: {} }
+        const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' })
+        const config = { responseType: 'blob', rawBlob: true }
+        const response = { status: 403, config, headers: { 'content-type': 'application/json' }, data: blob }
+        await expect(onRejected({ config, response })).rejects.toEqual(payload)
+        expect(ElMessage).toHaveBeenCalledWith(expect.objectContaining({ message: payload.msg }))
+    })
+
     it.each([
         { message: 'Network Error' },
         { code: 'ECONNABORTED', message: 'timeout of 10000ms exceeded' },
         { message: 'Bad Gateway', response: { status: 502, data: '<html>Bad Gateway</html>' } },
+        { message: 'Too Many Requests', response: { status: 429, data: '<html>Rate limited</html>' } },
     ])('silent 应静默传输错误并保持拒绝: $message', async (failure) => {
         const error = { ...failure, config: { silent: true } }
         const onRejected = getCallback(hoisted.callbacks.responseOnRejected, 'responseOnRejected')
         await expect(onRejected(error)).rejects.toBe(error)
+        expect(ElMessage).not.toHaveBeenCalled()
+    })
+
+    it('HTTP 429 按 Retry-After 提示秒数，合并相同提示并保留业务错误', async () => {
+        const onRejected = getCallback(hoisted.callbacks.responseOnRejected, 'responseOnRejected')
+        const payload = { code: 429, msg: 'Too Many Requests', data: null }
+        hoisted.mockService.request.mockImplementation(async (config: AxiosRequestConfig) =>
+            onRejected({ config, response: { status: 429, headers: { 'retry-after': '12' }, data: payload } })
+        )
+
+        const results = await Promise.allSettled([post('/create', { name: 'demo' }), get('/list')])
+
+        expect(results).toEqual([
+            { status: 'rejected', reason: payload },
+            { status: 'rejected', reason: payload },
+        ])
+        expect(hoisted.mockService.request).toHaveBeenCalledTimes(2)
+        expect(hoisted.mockAuthStore.refreshAccessToken).not.toHaveBeenCalled()
+        expect(ElMessage).toHaveBeenCalledTimes(2)
+        expect(ElMessage).toHaveBeenNthCalledWith(1, {
+            message: '请求过于频繁，请在 12 秒后重试',
+            type: 'warning',
+            grouping: true,
+        })
+        expect(ElMessage).toHaveBeenNthCalledWith(2, vi.mocked(ElMessage).mock.calls[0]?.[0])
+    })
+
+    it('HTTP 429 支持 HTTP-date 并向上取整等待秒数', async () => {
+        const onRejected = getCallback(hoisted.callbacks.responseOnRejected, 'responseOnRejected')
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 3, 4, 0, 0, 250))
+        const error = {
+            message: 'Request failed with status code 429',
+            response: { status: 429, headers: { 'retry-after': 'Thu, 03 Dec 2026 04:00:12 GMT' }, data: '' },
+        }
+        try {
+            await expect(onRejected(error)).rejects.toBe(error)
+            expect(ElMessage).toHaveBeenCalledWith(expect.objectContaining({ message: '请求过于频繁，请在 12 秒后重试' }))
+        } finally {
+            clock.mockRestore()
+        }
+    })
+
+    it.each([
+        { name: '缺失', headers: {} },
+        { name: '无效', headers: { 'retry-after': 'invalid' } },
+        { name: '零秒', headers: { 'retry-after': '0' } },
+    ])('HTTP 429 在 Retry-After $name 时提示稍后重试并保留原错误', async ({ headers }) => {
+        const onRejected = getCallback(hoisted.callbacks.responseOnRejected, 'responseOnRejected')
+        const error = {
+            message: 'Request failed with status code 429',
+            response: { status: 429, headers, data: '<html>Rate limited</html>' },
+        }
+
+        await expect(onRejected(error)).rejects.toBe(error)
+        expect(ElMessage).toHaveBeenCalledWith({
+            message: '请求过于频繁，请稍后重试',
+            type: 'warning',
+            grouping: true,
+        })
+    })
+
+    it.each([
+        { name: 'silent', config: { silent: true } },
+        { name: 'silentCodes', config: { silentCodes: [429] } },
+    ])('HTTP 429 遵守 $name 并继续拒绝原业务错误', async ({ config }) => {
+        const onRejected = getCallback(hoisted.callbacks.responseOnRejected, 'responseOnRejected')
+        const payload = { code: 429, msg: 'Too Many Requests', data: null }
+
+        await expect(onRejected({ config, response: { status: 429, headers: { 'retry-after': '12' }, data: payload } })).rejects.toBe(payload)
         expect(ElMessage).not.toHaveBeenCalled()
     })
 
@@ -452,6 +567,104 @@ describe('utils/request.ts', () => {
         await expect(Promise.all([first, second])).resolves.toEqual([{ ok: true }, { ok: true }])
         expect(hoisted.mockAuthStore.refreshAccessToken).toHaveBeenCalledTimes(1)
         expect(hoisted.mockService.request).toHaveBeenCalledTimes(2)
+    })
+
+    it('刷新完成后迟到的 401 应使用已轮换的 token，让两个在途请求都能完成', async () => {
+        const { mockAuthStore, mockService } = hoisted
+        mockAuthStore.token = 'original-token'
+        const onRequest = getCallback(hoisted.callbacks.requestOnFulfilled, 'requestOnFulfilled')
+        const onRejected = getCallback(hoisted.callbacks.responseOnRejected, 'responseOnRejected')
+        const payload = { code: 401, msg: '登录已过期', data: null }
+        const response = { status: 401, data: payload }
+        const firstConfig = await onRequest({ url: '/v1/a', method: 'GET', headers: new axios.AxiosHeaders() })
+        const secondConfig = await onRequest({ url: '/v1/b', method: 'GET', headers: new axios.AxiosHeaders() })
+        mockAuthStore.refreshAccessToken
+            .mockImplementationOnce(async () => (mockAuthStore.token = 'first-rotation'))
+            .mockImplementationOnce(async () => (mockAuthStore.token = 'unnecessary-rotation'))
+        let startFirstReplay!: () => void
+        let finishFirstReplay!: () => void
+        const firstReplayStarted = new Promise<void>((resolve) => {
+            startFirstReplay = resolve
+        })
+        const waitForSecondRequest = new Promise<void>((resolve) => {
+            finishFirstReplay = resolve
+        })
+        mockService.request.mockImplementation(async (config: Record<string, unknown>) => {
+            const dispatched = await onRequest(config)
+            if (dispatched.url === '/v1/a') {
+                startFirstReplay()
+                await waitForSecondRequest
+            }
+            const authorization = (dispatched.headers as { Authorization?: string }).Authorization
+            return authorization === `Bearer ${mockAuthStore.token}` ? { ok: true } : onRejected({ config: dispatched, response })
+        })
+
+        const first = onRejected({ config: firstConfig, response })
+        await firstReplayStarted
+        const second = onRejected({ config: secondConfig, response }).finally(finishFirstReplay)
+
+        await expect(Promise.all([first, second])).resolves.toEqual([{ ok: true }, { ok: true }])
+        expect(mockAuthStore.refreshAccessToken).toHaveBeenCalledTimes(1)
+        expect(mockService.request).toHaveBeenCalledTimes(2)
+        expect(mockAuthStore.resetAuthStore).not.toHaveBeenCalled()
+    })
+
+    it.each([
+        { name: '已被轮换', token: 'later-token', expires: false },
+        { name: '仍在使用', token: 'replayed-token', expires: true },
+    ])('重放返回 401 时按令牌状态判断是否清理登录态：$name', async ({ token, expires }) => {
+        const { mockAuthStore } = hoisted
+        mockAuthStore.token = 'replayed-token'
+        const onRequest = getCallback(hoisted.callbacks.requestOnFulfilled, 'requestOnFulfilled')
+        const onRejected = getCallback(hoisted.callbacks.responseOnRejected, 'responseOnRejected')
+        const config = await onRequest({ _retry: true, _authSessionVersion: mockAuthStore.sessionVersion, headers: new axios.AxiosHeaders() })
+        mockAuthStore.token = token
+        const payload = { code: 401, msg: '登录已过期', data: null }
+
+        await expect(onRejected({ config, response: { status: 401, data: payload } })).rejects.toBe(payload)
+        expect(mockAuthStore.refreshAccessToken).not.toHaveBeenCalled()
+        expect(mockAuthStore.resetAuthStore).toHaveBeenCalledTimes(Number(expires))
+        expect(mockAuthStore.handleTokenExpired).toHaveBeenCalledTimes(Number(expires))
+    })
+
+    it('刷新接口的认证错误抵达前已收到有效的新 token 时应继续重放', async () => {
+        const { mockAuthStore, mockService } = hoisted
+        mockAuthStore.token = 'original-token'
+        const onRequest = getCallback(hoisted.callbacks.requestOnFulfilled, 'requestOnFulfilled')
+        const onRejected = getCallback(hoisted.callbacks.responseOnRejected, 'responseOnRejected')
+        const config = await onRequest({ headers: new axios.AxiosHeaders() })
+        mockAuthStore.refreshAccessToken.mockImplementationOnce(async () => {
+            mockAuthStore.token = 'rotation-from-another-tab'
+            throw { code: 20048, msg: '刷新令牌失效', data: null }
+        })
+        mockService.request.mockResolvedValueOnce({ ok: true })
+        const payload = { code: 401, msg: '登录已过期', data: null }
+
+        await expect(onRejected({ config, response: { status: 401, data: payload } })).resolves.toEqual({ ok: true })
+        expect(mockService.request).toHaveBeenCalledWith(
+            expect.objectContaining({
+                headers: expect.objectContaining({ Authorization: 'Bearer rotation-from-another-tab' }),
+            })
+        )
+        expect(mockAuthStore.resetAuthStore).not.toHaveBeenCalled()
+    })
+
+    it('重放进入请求拦截器前若已切换账号，应取消重放', async () => {
+        const { mockAuthStore, mockService } = hoisted
+        mockAuthStore.token = 'original-token'
+        const onRequest = getCallback(hoisted.callbacks.requestOnFulfilled, 'requestOnFulfilled')
+        const onRejected = getCallback(hoisted.callbacks.responseOnRejected, 'responseOnRejected')
+        const config = await onRequest({ headers: new axios.AxiosHeaders() })
+        mockAuthStore.refreshAccessToken.mockImplementationOnce(async () => (mockAuthStore.token = 'refreshed-token'))
+        mockService.request.mockImplementationOnce(async (retry: Record<string, unknown>) => {
+            mockAuthStore.sessionVersion++
+            mockAuthStore.token = 'another-account'
+            return onRequest(retry)
+        })
+        const payload = { code: 401, msg: '登录已过期', data: null }
+
+        await expect(onRejected({ config, response: { status: 401, data: payload } })).rejects.toThrow('认证会话已变化')
+        expect(mockAuthStore.resetAuthStore).not.toHaveBeenCalled()
     })
 
     it('账号会话变化后不应复用上一会话未完成的 refresh', async () => {

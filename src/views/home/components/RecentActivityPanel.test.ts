@@ -31,14 +31,11 @@ describe('RecentActivityPanel', () => {
             global: {
                 config: { warnHandler: vi.fn() },
                 stubs: {
-                    ElCard: { template: '<section><slot name="header" /><slot /></section>' },
                     ElButton: { template: '<button><slot /></button>' },
                     ElSkeleton: { template: '<div><slot name="template" /></div>' },
                     ElSkeletonItem: { template: '<span />' },
                     ElAlert: { props: ['title'], template: '<div>{{ title }}</div>' },
                     ElTag: { template: '<span><slot /></span>' },
-                    ElEmpty: { props: ['description'], template: '<div>{{ description }}<slot name="image" /></div>' },
-                    ElIcon: { template: '<span><slot /></span>' },
                 },
             },
         })
@@ -48,7 +45,7 @@ describe('RecentActivityPanel', () => {
         expect(wrapper.find('[aria-busy="true"]').exists()).toBe(true)
 
         await wrapper.setProps({ loading: false })
-        expect(wrapper.text()).toContain('home.dashboard.activity.empty')
+        expect(wrapper.get('.activity-empty').text()).toBe('home.dashboard.activity.empty')
     })
 
     it('renders a recoverable load error', async () => {

@@ -111,6 +111,7 @@ vi.mock('@/locales', () => ({
 }))
 
 import { useAuthStore } from '@/stores/auth'
+import { useNotificationStore } from '@/stores/notification'
 import type { UserPermission } from '@/types/auth'
 
 describe('stores/auth.ts', () => {
@@ -154,6 +155,30 @@ describe('stores/auth.ts', () => {
         expect(hoisted.mockConvertRoute).toHaveBeenCalledWith(menuList)
         expect(hoisted.mockAddDynamicRoutes).toHaveBeenCalledWith(convertedRoutes)
         expect(hoisted.mockRemoveDynamicRoute).not.toHaveBeenCalled()
+    })
+
+    it('快速切换语言时只应用最近一次菜单响应', async () => {
+        const store = useAuthStore()
+        const oldMenu = [{ id: 1, title: '用户管理' }] as UserPermission[]
+        const newMenu = [{ id: 1, title: 'User Management' }] as UserPermission[]
+        let resolveOld!: (menu: UserPermission[]) => void
+        hoisted.mockFetchCurrentUser.mockResolvedValue({ id: 1, username: 'admin' })
+        hoisted.mockFetchUserMenuTree
+            .mockReturnValueOnce(
+                new Promise<UserPermission[]>((resolve) => {
+                    resolveOld = resolve
+                })
+            )
+            .mockResolvedValueOnce(newMenu)
+        hoisted.mockConvertRoute.mockReturnValue([{ path: '/permission/adminUser', name: 'adminUser' }])
+
+        const first = store.refreshUserInfo({ force: true })
+        await store.refreshUserInfo({ force: true })
+        resolveOld(oldMenu)
+        await first
+
+        expect(store.menu).toEqual(newMenu)
+        expect(hoisted.mockConvertRoute).toHaveBeenCalledExactlyOnceWith(newMenu)
     })
 
     it('refreshUserInfo 在菜单为空时应清理旧动态路由', async () => {
@@ -293,7 +318,44 @@ describe('stores/auth.ts', () => {
         expect(hoisted.mockApiCacheClear).toHaveBeenCalledTimes(1)
     })
 
-    it('handleTokenExpired 应触发弹窗并在确认时调用登出接口并本地退出', async () => {
+    it('leaving a session synchronously clears the previous account notifications', () => {
+        const auth = useAuthStore()
+        const notifications = useNotificationStore()
+        notifications.unreadCount = 2
+        notifications.latestAnnouncement = 'previous account message'
+
+        auth.leaveSession('/system/user')
+
+        expect(notifications.unreadCount).toBe(0)
+        expect(notifications.latestAnnouncement).toBe('')
+    })
+
+    it('resetting auth before opening notifications does not initialize the notification store', () => {
+        const pinia = createPinia()
+        useAuthStore(pinia).resetAuthStore()
+
+        expect(pinia.state.value.notification).toBeUndefined()
+    })
+
+    it('expires a checked token when only wall-clock time changes', async () => {
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1000)
+        try {
+            const store = useAuthStore()
+            const { checkToken } = await import('@/api/auth')
+            vi.mocked(checkToken).mockResolvedValueOnce({})
+            store.updateToken('short-token', 2)
+            expect(await store.ensureTokenValid()).toBe(true)
+            expect(store.token).toBe('short-token')
+            now.mockReturnValue(2000)
+            expect(store.isTokenExpired).toBe(true)
+            expect(store.token).toBe('')
+            expect(await store.ensureTokenValid()).toBe(false)
+        } finally {
+            now.mockRestore()
+        }
+    })
+
+    it('handleTokenExpired 应本地退出并保留其他标签已轮换的 cookie', async () => {
         const store = useAuthStore()
         store.updateToken('test-access', Math.floor(Date.now() / 1000) + 3600)
 
@@ -310,16 +372,44 @@ describe('stores/auth.ts', () => {
         })
 
         store.handleTokenExpired()
-        // logout 为 async：先调 API 再 reset，需等微任务链完成
         await vi.waitFor(() => {
             expect(store.access_token).toBe('')
         })
-        expect(vi.mocked(logout)).toHaveBeenCalled()
+        expect(vi.mocked(logout)).not.toHaveBeenCalled()
         expect(hoisted.mockRouter.push).toHaveBeenCalledWith({
             name: 'Login',
             query: { redirect: '/system/user' },
         })
     })
+    it('accepts a rotation broadcast only from the current session', () => {
+        let receive!: (event: MessageEvent) => void
+        const original = window.BroadcastChannel
+        class TestChannel {
+            set onmessage(fn: (event: MessageEvent) => void) {
+                receive = fn
+            }
+            close = vi.fn()
+        }
+        Object.defineProperty(window, 'BroadcastChannel', { configurable: true, value: TestChannel })
+        const jwt = (jti: string, user_id: number) => 'eyJ.' + btoa(JSON.stringify({ jti, user_id })) + '.sig'
+        const exp = Math.floor(Date.now() / 1000) + 900
+        const store = useAuthStore()
+        try {
+            store.updateToken(jwt('old', 7), exp)
+            const send = (previous: string, current: string, uid: number) => receive(new MessageEvent('message', { data: { previous_session_id: previous, access_token: jwt(current, uid), expires_at: exp } }))
+            send('unrelated', 'new', 7)
+            send('old', 'new', 9)
+            expect(store.access_token).toBe(jwt('old', 7))
+            send('old', 'new', 7)
+            expect(store.access_token).toBe(jwt('new', 7))
+            send('old', 'late', 7)
+            expect(store.access_token).toBe(jwt('new', 7))
+        } finally {
+            store.$dispose()
+            Object.defineProperty(window, 'BroadcastChannel', { configurable: true, value: original })
+        }
+    })
+
     it('同秒刷新应保存新 token，并合并同会话的并发刷新', async () => {
         const store = useAuthStore()
         const exp = Math.floor(Date.now() / 1000) + 3600

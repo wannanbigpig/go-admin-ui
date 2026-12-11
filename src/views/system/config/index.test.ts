@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('vue-i18n', async (importOriginal) => ({
     ...(await importOriginal<typeof import('vue-i18n')>()),
-    useI18n: () => ({ t: (key: string) => key }),
+    useI18n: () => ({ locale: { value: 'zh-CN' }, t: (key: string) => key }),
 }))
 vi.mock('vue-router', async (importOriginal) => ({
     ...(await importOriginal<typeof import('vue-router')>()),
@@ -175,4 +175,15 @@ describe('system config permission tabs', () => {
         expect(deleteAction.visible({ is_system: 1, manage_tab: '' })).toBe(false)
         expect(deleteAction.visible({ is_system: 0, manage_tab: '' })).toBe(true)
     })
+})
+
+it('includes hidden configs and exposes a visibility filter for restoring them', async () => {
+    mocks.permissions.add('sysConfig:list')
+    const wrapper = mountPage()
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { queryWhere: { is_visible: number | null; include_hidden: number } }
+    expect(vm.queryWhere).toMatchObject({ is_visible: null, include_hidden: 1 })
+    const columns = wrapper.findComponent(ProTableStub).props('columns') as Array<{ prop: string; search?: { options?: { value: number }[] } }>
+    expect(columns.find((column) => column.prop === 'is_visible')?.search?.options?.map((option) => option.value)).toEqual([1, 0])
+    wrapper.unmount()
 })

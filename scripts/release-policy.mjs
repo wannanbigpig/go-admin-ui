@@ -116,6 +116,9 @@ export function validateRelease(root, tag = '') {
 
 /** @param {string} root @param {string} version */
 export function createBuildInfo(root, version) {
+    if (!fs.existsSync(path.join(root, '.git'))) {
+        return { version, commit: null, dirty: null, builtAt: new Date().toISOString(), channel: 'development' }
+    }
     const commit = git(root, 'rev-parse', 'HEAD')
     const dirty = Boolean(git(root, 'status', '--porcelain'))
     const tagged = git(root, 'tag', '--points-at', 'HEAD').split('\n').includes(`v${version}`)

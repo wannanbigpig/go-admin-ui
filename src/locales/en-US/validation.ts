@@ -46,7 +46,7 @@ export default {
         codeInputRequired: 'Please enter role code',
         formName: 'Role Form',
         invalidRow: 'Invalid row data',
-        readonlySuperAdmin: 'Super admin role is read-only and cannot be edited',
+        menuTreeIncomplete: 'The permission list has changed. Reopen the role to load all permissions.',
         customDeptRequired: 'Select at least one department for custom data scope',
     },
     menu: {

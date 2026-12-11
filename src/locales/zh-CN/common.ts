@@ -1,4 +1,8 @@
 export default {
+    detail: {
+        copyValue: '复制{label}',
+        copyFailed: '复制失败，请重试',
+    },
     appName: 'X-L-Admin',
     to: '至',
     yes: '是',
@@ -82,7 +86,7 @@ export default {
     confirm: {
         title: '温馨提示',
         logout: '确定退出系统当前登录账号吗?',
-        deleteAdminUser: '确认删除该管理员吗?',
+        deleteAdminUser: '确认删除该管理员吗？如该账号仍负责未办结工单，请先移交申请责任或转派当前经办节点。',
         deleteDepartment: '确认删除该部门吗?',
         deleteRole: '确认删除该角色吗?',
         deleteMenu: '确认删除该菜单吗？',

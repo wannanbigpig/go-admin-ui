@@ -22,10 +22,10 @@ export function useMenuList() {
         }
     }
 
-    const getList = async (params?: Record<string, unknown>) => {
+    const getList = async (params?: Record<string, unknown>, refresh = false) => {
         loading.value = true
         try {
-            const response = await getMenuList(params)
+            const response = await getMenuList(params, refresh)
             const result = normalizeListData<Menu>(response)
             await setListProgressively(result.list)
         } catch (error) {

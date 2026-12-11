@@ -168,7 +168,8 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, onMounted, onBeforeUnmount, ref } from 'vue'
+import { FileKind } from '@/constants/businessEnums'
+import { computed, reactive, onMounted, onBeforeUnmount, ref } from 'vue'
 import { FolderOpened, Document, Picture, MoreFilled, Edit, Rank, Delete, InfoFilled } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { formatFileSize } from '@/utils/helper'
@@ -204,16 +205,16 @@ const emit = defineEmits<{
 }>()
 
 const isImageFile = (file: SystemFile) => {
-    return file.file_type === 'image' || String(file.mime_type || '').startsWith('image/')
+    return file.file_type === FileKind.image || String(file.mime_type || '').startsWith('image/')
 }
 
 const getFileThumbnailUrl = (file: SystemFile) => file.thumbnail_url || file.url || ''
 
 const getItemType = (item: FileOperationItem) => (item.item_type === 'folder' ? 'folder' : 'file')
 
-const isSameItem = (left: FileOperationItem, right: FileOperationItem) => {
-    return getItemType(left) === getItemType(right) && String(left.id) === String(right.id)
-}
+const getItemKey = (type: 'folder' | 'file', id: number | string) => `${type}-${id}`
+const getOperationItemKey = (item: FileOperationItem) => getItemKey(getItemType(item), item.id)
+const selectedItemKeys = computed(() => new Set(props.selectedFiles.map(getOperationItemKey)))
 
 const toFolderSelectionItem = (folder: SystemFileFolder): FileOperationItem => ({
     ...folder,
@@ -222,7 +223,7 @@ const toFolderSelectionItem = (folder: SystemFileFolder): FileOperationItem => (
 })
 
 const isItemSelected = (item: FileOperationItem) => {
-    return props.selectedFiles.some((selected) => isSameItem(selected, item))
+    return selectedItemKeys.value.has(getOperationItemKey(item))
 }
 
 // 多选判断
@@ -231,15 +232,17 @@ const isFileSelected = (file: SystemFile) => {
 }
 
 const isFolderSelected = (folder: SystemFileFolder) => {
-    return isItemSelected(toFolderSelectionItem(folder))
+    return selectedItemKeys.value.has(getItemKey('folder', folder.id))
 }
 
 const draggingItems = ref<FileOperationItem[]>([])
+const draggingItemKeys = computed(() => new Set(draggingItems.value.map(getOperationItemKey)))
 const dragOverFolderId = ref<number | string | null>(null)
 
 // 切换选择
 const toggleItemSelection = (item: FileOperationItem) => {
-    const index = props.selectedFiles.findIndex((selected) => isSameItem(selected, item))
+    const key = getOperationItemKey(item)
+    const index = props.selectedFiles.findIndex((selected) => getOperationItemKey(selected) === key)
     const newSelection = [...props.selectedFiles]
     if (index > -1) {
         newSelection.splice(index, 1)
@@ -262,16 +265,16 @@ const getDraggedItems = (item: FileOperationItem) => {
 }
 
 const isDraggedFile = (file: SystemFile) => {
-    return draggingItems.value.some((item) => getItemType(item) === 'file' && String(item.id) === String(file.id))
+    return draggingItemKeys.value.has(getItemKey('file', file.id))
 }
 
 const isDraggedFolder = (folder: SystemFileFolder) => {
-    return draggingItems.value.some((item) => getItemType(item) === 'folder' && String(item.id) === String(folder.id))
+    return draggingItemKeys.value.has(getItemKey('folder', folder.id))
 }
 
 const canDropToFolder = (folder: SystemFileFolder) => {
     if (draggingItems.value.length === 0) return false
-    return !draggingItems.value.some((item) => getItemType(item) === 'folder' && String(item.id) === String(folder.id))
+    return !isDraggedFolder(folder)
 }
 
 const isDropTarget = (folder: SystemFileFolder) => {

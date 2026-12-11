@@ -11,7 +11,7 @@ const deferred = () => {
     const promise = new Promise<Department[]>((done, fail) => { resolve = done; reject = fail })
     return { promise, resolve, reject }
 }
-const dept = (id: number, pid: number, children?: Department[]) => ({ id, pid, name: `Department ${id}`, children } as Department)
+const dept = (id: Department['id'], pid: Department['pid'], children?: Department[]) => ({ id, pid, name: `Department ${id}`, children } as Department)
 describe('department list and descendants', () => {
     beforeEach(() => vi.clearAllMocks())
     it('collects all nested descendants from the real tree response', async () => {
@@ -25,6 +25,19 @@ describe('department list and descendants', () => {
         fetchList.mockResolvedValue([dept(2, 1), dept(3, 2)])
         const page = useDepartmentTreeList(null); await page.getList()
         expect(page.getChildrenIds(2)).toEqual([2, 3])
+    })
+    it('preserves depth-first order and mixed IDs across duplicate links, cycles, and list refreshes', async () => {
+        fetchList
+            .mockResolvedValueOnce([dept('10', 0), dept(20, '10'), dept('30', 20), dept(10, '30'), dept('40', '10'), dept('20', '40'), dept(50, 20), dept(60, 0)])
+            .mockResolvedValueOnce([dept(700, '10'), dept(20, 0)])
+        const page = useDepartmentTreeList(null)
+        await page.getList()
+
+        expect(page.getChildrenIds('10')).toEqual(['10', 20, '30', 50, '40'])
+        expect(page.getChildrenIds(60)).toEqual([60])
+
+        await page.handleSearch()
+        expect(page.getChildrenIds('10')).toEqual(['10', 700])
     })
     it('keeps the newest search data and loading state when requests finish out of order', async () => {
         const old = deferred(), current = deferred(); fetchList.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise)

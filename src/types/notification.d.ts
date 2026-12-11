@@ -4,7 +4,7 @@ export type NotificationSource = 'websocket' | 'export'
 
 export type NotificationConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disabled' | 'error'
 
-export type NotificationAudienceType = 'all' | 'user_ids'
+export type NotificationAudienceType = 1 | 2
 
 export interface AppNotification {
     id: string
@@ -15,7 +15,7 @@ export interface AppNotification {
     read: boolean
     created_at: string
     category?: string
-    topic?: string
+    topic?: number
     payload?: Record<string, unknown>
     read_at?: string | null
     updated_at?: string
@@ -65,13 +65,14 @@ export interface NotificationSocketMessage extends Partial<AppNotification> {
     type?: string
     event?: string
     category?: string
-    topic?: string
-    status?: string
+    topic?: number
+    status?: number
     subject?: string
     content?: string
     body?: string
     severity?: string
     message_id?: string | number
+    refresh_required?: boolean
     unread_count?: number
     is_read?: boolean
     action_url?: string
@@ -83,11 +84,11 @@ export interface NotificationSocketMessage extends Partial<AppNotification> {
 
 export interface ExportProgressRealtimeEvent {
     public_id: string
-    scene?: string
-    status?: string
+    scene?: number
+    status?: number
     progress?: number
     processed_count?: number
     total_count?: number
-    stage?: string
+    stage?: number
     received_at: number
 }

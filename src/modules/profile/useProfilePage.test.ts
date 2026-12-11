@@ -131,7 +131,7 @@ describe('profile session and password boundaries', () => {
         await page.sendPasswordCode()
         page.formData.sms_code = '123456'
         await page.editConfirmSubmit()
-        expect(mocks.code).toHaveBeenCalledWith({ purpose: 'password' })
+        expect(mocks.code).toHaveBeenCalledWith({ purpose: 2 })
         expect(mocks.modify).toHaveBeenCalledWith(expect.objectContaining({ sms_challenge_id: 'test-challenge', sms_code: '123456' }))
     })
 

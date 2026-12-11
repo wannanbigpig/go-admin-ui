@@ -38,10 +38,13 @@ export function editPermission(data: ApiPermissionUpdatePayload) {
 }
 
 // 获取菜单列表
-export function getMenuList(params?: Record<string, unknown>) {
+export function getMenuList(params?: Record<string, unknown>, refresh = false) {
     const settingStore = useSettingStore()
     const locale = settingStore.locale || DEFAULT_LOCALE
     const key = `${API_CACHE_PREFIX.MENU_LIST}${locale}:${JSON.stringify(params || {})}`
+    if (refresh && apiCache.get(key) !== null) {
+        apiCache.delete(key)
+    }
     return apiCache.getOrSet(key, () => get<Menu[]>('/v1/menu/list', params))
 }
 
@@ -82,8 +85,11 @@ export function refreshAllMenuPermissions() {
 }
 
 // 获取角色列表
-export function getRoleList(params?: Record<string, unknown>) {
+export function getRoleList(params?: Record<string, unknown>, refresh = false) {
     const key = buildApiCacheKey(API_CACHE_PREFIX.ROLE_LIST, params)
+    if (refresh && apiCache.get(key) !== null) {
+        apiCache.delete(key)
+    }
     return apiCache.getOrSet(key, () => get<PageData<Role>>('/v1/role/list', params))
 }
 
@@ -128,7 +134,8 @@ export function getRoleOptions(params?: { keyword?: string }) {
 }
 
 // 获取接口权限选项（供菜单编辑时下拉选择器使用）
-export function getApiOptions(params?: { keyword?: string; is_auth?: number }) {
-    const key = buildApiCacheKey(API_CACHE_PREFIX.API_OPTIONS, params)
+export function getApiOptions(params?: { keyword?: string; is_auth?: number; page?: number }) {
+    const locale = useSettingStore().locale || DEFAULT_LOCALE
+    const key = buildApiCacheKey(API_CACHE_PREFIX.API_OPTIONS, { ...params, locale })
     return apiCache.getOrSet(key, () => get<ApiOption[]>('/v1/permission/options', params))
 }

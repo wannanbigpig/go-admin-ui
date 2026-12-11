@@ -1,8 +1,9 @@
-import { RouterView, type RouteRecordRaw, type RouteLocationRaw } from 'vue-router'
+import { RouterView, type RouteRecordRaw, type RouteLocationRaw, type RouteRecordNormalized } from 'vue-router'
 import { h } from 'vue'
 import router from './index'
 import { isEmpty, isExternal } from '@/utils/helper'
 import { Logger } from '@/utils/logger'
+import { normalizeInternalActionUrl } from '@/utils/notificationAction'
 import type { UserPermission } from '@/types/auth'
 import componentMap from './componentMap'
 
@@ -13,6 +14,16 @@ const BUTTON_TYPE_TEXT = 'button'
 
 /** 降级组件 key */
 const NOT_FOUND_KEY = 'other:notFound'
+
+interface RouteKeys {
+    names: Set<RouteRecordRaw['name']>
+    paths: Set<string>
+}
+
+interface StaticRoutes {
+    names: Map<RouteRecordRaw['name'], RouteRecordNormalized>
+    paths: Set<string>
+}
 
 // ==================== 工具函数 ====================
 const isButtonRouteNode = (route: UserPermission) => {
@@ -36,35 +47,66 @@ const resolveComponent = (componentKey?: string) => {
     return componentMap[NOT_FOUND_KEY]
 }
 
-/**
- * 将后端返回的路由数据转换为 Vue Router 可用的路由配置
- */
-export function convertRoute(routesData: UserPermission[], seenNames = new Set<string>(), seenPaths = new Set<string>(), parentPath = ''): RouteRecordRaw[] {
+function normalizeRouteMatchPath(path: string) {
+    // Vue Router 默认忽略路径大小写及结尾斜杠。
+    return path.replace(/\/$/, '').toLowerCase()
+}
+
+function isReservedRoute(reserved: StaticRoutes, name: RouteRecordRaw['name'], path: string) {
+    return (name != null && reserved.names.has(name)) || reserved.paths.has(normalizeRouteMatchPath(path))
+}
+
+/** 将后端菜单转换为侧边菜单和动态注册共用的路由配置。 */
+export function convertRoute(routesData: UserPermission[]): RouteRecordRaw[] {
+    const fixedRoutes = router.getRoutes().filter(({ meta }) => !meta.isDynamic)
+    const reserved = {
+        names: new Map(fixedRoutes.map((record) => [record.name, record])),
+        // Layout 是容器，动态 Home 必须继续作为它的首页。
+        paths: new Set(fixedRoutes.filter(({ name, path }) => name !== 'Layout' || path !== '/').map(({ path }) => normalizeRouteMatchPath(path))),
+    }
+    return convertMenuRoutes(routesData, reserved, { names: new Set(), paths: new Set() })
+}
+
+function convertMenuRoutes(routesData: UserPermission[], reserved: StaticRoutes, seen: RouteKeys, parentPath?: string): RouteRecordRaw[] {
     return routesData
         .filter((route) => !isButtonRouteNode(route))
         .flatMap((route) => {
             const routeName = route.name || route.code
-            const routePath = route.path || ''
-            const resolvedPath = isExternal(routePath) ? routePath : resolveInternalPath(parentPath, routePath)
-            if (routeName && seenNames.has(routeName)) {
+            const path = route.path || ''
+            // 后端可能过滤父级并上提子菜单，完整路径仍保留原有导航地址。
+            const liftedPath = parentPath === undefined && route.pid > 0 && !isExternal(path) ? normalizeInternalActionUrl(route.full_path) : undefined
+            const routePath = liftedPath || path
+            const resolvedPath = isExternal(routePath) ? routePath : resolveInternalPath(parentPath ?? '', routePath)
+            const fixedRoute = reserved.names.get(routeName)
+            const shortcut = fixedRoute?.meta.allowMenuShortcut === true &&
+                Number(route.is_external_links) !== 1 && normalizeRouteMatchPath(fixedRoute.path) === normalizeRouteMatchPath(resolvedPath) ? fixedRoute : undefined
+            if (!shortcut && isReservedRoute(reserved, routeName, resolvedPath)) {
+                Logger.warn(`菜单路由与静态路由冲突，已跳过: ${routeName || resolvedPath}`)
+                return []
+            }
+            if (routeName && seen.names.has(routeName)) {
                 Logger.warn(`动态路由名称重复，已跳过: ${routeName}，当前菜单为: ${route.title || route.name}`)
                 return []
             }
-            if (routePath && seenPaths.has(resolvedPath)) {
+            if (routePath && seen.paths.has(resolvedPath)) {
                 Logger.warn(`动态路由路径重复，已跳过: ${resolvedPath}，当前菜单为: ${route.title || route.name}`)
                 return []
             }
-            if (routeName) seenNames.add(routeName)
-            if (routePath) seenPaths.add(resolvedPath)
+            if (routeName) seen.names.add(routeName)
+            if (routePath) seen.paths.add(resolvedPath)
 
             const converted = {
-                path: routePath,
+                path: shortcut?.path ?? routePath,
                 name: routeName,
                 redirect: route.redirect ? ((route.redirect.startsWith('/') ? { path: route.redirect } : { name: route.redirect }) as RouteLocationRaw) : undefined,
                 meta: {
                     title: route.title || '',
                     isDynamic: true,
+                    ...(shortcut ? { isStaticShortcut: true } : {}),
                     icon: route.icon || '',
+                    animate_enter: route.animate_enter,
+                    animate_leave: route.animate_leave,
+                    animate_duration: route.animate_duration,
                     show: Number(route.is_show) === 1,
                     isAuth: Number(route.is_auth ?? 1) === 1,
                     isNewWindow: Number(route.is_new_window ?? 0) === 1,
@@ -73,10 +115,10 @@ export function convertRoute(routesData: UserPermission[], seenNames = new Set<s
             } as RouteRecordRaw & { children?: RouteRecordRaw[]; component?: unknown }
 
             // 处理组件映射
-            const hasOwnComponent = !!route.component_key
+            const hasOwnComponent = !shortcut && !!route.component_key
             if (hasOwnComponent) {
                 converted.component = resolveComponent(route.component_key)
-            } else if (route.children && route.children.length > 0) {
+            } else if (!shortcut && route.children && route.children.length > 0) {
                 converted.component = { render: () => h(RouterView) }
             }
 
@@ -84,16 +126,31 @@ export function convertRoute(routesData: UserPermission[], seenNames = new Set<s
             if (route.children && route.children.length > 0) {
                 const validChildren = route.children.filter((child) => !isButtonRouteNode(child))
                 if (validChildren.length > 0) {
-                    converted.children = convertRoute(validChildren, seenNames, seenPaths, resolvedPath)
+                    converted.children = convertMenuRoutes(validChildren, reserved, seen, shortcut?.path ?? resolvedPath)
                 }
             }
 
             // 过滤无效路由：无自有组件且无有效子路由的目录（子项全是按钮类型）应跳过
             const isExternalLeaf = Number(route.is_external_links ?? 0) === 1 && isExternal(routePath)
-            if (!hasOwnComponent && !isExternalLeaf && (!converted.children || converted.children.length === 0)) {
+            if (!shortcut && !hasOwnComponent && !isExternalLeaf && (!converted.children || converted.children.length === 0)) {
                 return []
             }
 
+            // 写作页随文章管理菜单注册和移除，沿用管理员配置的菜单路径。
+            if (!shortcut && route.component_key === 'content:article' && !isExternalLeaf) {
+                const writer: RouteRecordRaw = {
+                    path: `${resolvedPath.replace(/\/$/, '')}/write/:id([1-9]\\d*)?`,
+                    name: `${routeName || resolvedPath}:writer`,
+                    component: () => import('@/views/content/components/ArticleEditor.vue'),
+                    props: (to) => ({ id: to.params.id ? Number(to.params.id) : undefined, listPath: resolvedPath }),
+                    meta: { ...converted.meta, titleKey: 'article.writer', activeMenu: resolvedPath, show: false },
+                }
+                if (isReservedRoute(reserved, writer.name, writer.path)) {
+                    Logger.warn(`文章写作路由与静态路由冲突，已跳过: ${writer.path}`)
+                    return [converted as RouteRecordRaw]
+                }
+                return [converted as RouteRecordRaw, writer]
+            }
             return [converted as RouteRecordRaw]
         })
 }
@@ -123,7 +180,7 @@ function findFirstValidRoutePath(routes: RouteRecordRaw[], parentPath = ''): str
             if (childPath !== null) return childPath
         }
         // 允许 path 为空但有 component 的路由（如首页）
-        if (!routePath.startsWith('http') && route.component) {
+        if (!routePath.startsWith('http') && (route.component || route.meta?.isStaticShortcut === true)) {
             return fullPath
         }
     }
@@ -142,24 +199,23 @@ export function addDynamicRoutes(routesData: RouteRecordRaw[]) {
         removeDynamicRoute()
     }
 
-    routesData.forEach((route) => {
-        const registrableRoute = toRegistrableRoute(route)
-        if (registrableRoute) {
-            router.addRoute('Layout', registrableRoute)
-        }
-    })
+    for (const route of routesData.flatMap((item) => toRegistrableRoutes(item))) {
+        router.addRoute('Layout', route)
+    }
 }
 
-function toRegistrableRoute(route: RouteRecordRaw): RouteRecordRaw | null {
-    if (route.meta?.isExternalLinks === true || isExternal(route.path)) return null
+function toRegistrableRoutes(route: RouteRecordRaw, shortcutPath?: string): RouteRecordRaw[] {
+    if (route.meta?.isExternalLinks === true || isExternal(route.path)) return []
 
-    const children = route.children?.map(toRegistrableRoute).filter((child): child is RouteRecordRaw => child !== null)
-    if (!route.component && (!children || children.length === 0)) return null
+    const path = shortcutPath ? resolveInternalPath(shortcutPath, route.path) : route.path
+    if (route.meta?.isStaticShortcut === true) {
+        // 快捷入口只用于菜单展示，子菜单保留原路径并跳过静态页面的组件层级。
+        return route.children?.flatMap((child) => toRegistrableRoutes(child, path)) ?? []
+    }
 
-    return {
-        ...route,
-        children,
-    } as RouteRecordRaw
+    const children = route.children?.flatMap((child) => toRegistrableRoutes(child))
+    if (!route.component && (!children || children.length === 0)) return []
+    return [{ ...route, path, children } as RouteRecordRaw]
 }
 
 export function removeDynamicRoute() {

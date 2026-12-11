@@ -35,6 +35,7 @@ const constantRoutes: RouteRecordRaw[] = [
                     title: 'Profile',
                     titleKey: 'layout.profile',
                     show: false,
+                    allowMenuShortcut: true,
                 },
             },
             {
@@ -45,6 +46,7 @@ const constantRoutes: RouteRecordRaw[] = [
                     title: 'Notification',
                     titleKey: 'system.notification.title',
                     show: false,
+                    allowMenuShortcut: true,
                 },
             },
             {
@@ -56,6 +58,7 @@ const constantRoutes: RouteRecordRaw[] = [
                     title: 'My Request Log',
                     titleKey: 'log.request.myTitle',
                     show: false,
+                    allowMenuShortcut: true,
                 },
             },
             {
@@ -66,6 +69,7 @@ const constantRoutes: RouteRecordRaw[] = [
                     title: 'My Exports',
                     titleKey: 'system.task.myExportsTitle',
                     show: false,
+                    allowMenuShortcut: true,
                 },
             },
             {
@@ -76,6 +80,7 @@ const constantRoutes: RouteRecordRaw[] = [
                     title: 'My Todos',
                     titleKey: 'todo.title',
                     show: false,
+                    allowMenuShortcut: true,
                 },
             },
         ],

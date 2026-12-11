@@ -1,4 +1,4 @@
-import { reactive, ref } from 'vue'
+import { nextTick, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance } from 'element-plus'
 import { createProduct, getProductDetail, updateProduct, type Product, type ProductPayload } from '@/api/product'
 import { useSubmitLock } from '@/composables/useSubmitLock'
@@ -32,12 +32,14 @@ export function useProductForm({ getDefaultDepartmentId, refreshList }: UseProdu
         formDataRef.value?.clearValidate()
     }
 
-    const openCreateDrawer = () => {
+    const openCreateDrawer = async () => {
         detailRequestVersion += 1
         isEditMode.value = false
         resetForm()
         formData.dept_id = getDefaultDepartmentId()
         showDrawer.value = true
+        await nextTick()
+        formDataRef.value?.setInitialValues(formData)
     }
 
     const openEditDrawer = async (row: Product) => {
@@ -60,6 +62,10 @@ export function useProductForm({ getDefaultDepartmentId, refreshList }: UseProdu
             })
             isEditMode.value = true
             showDrawer.value = true
+            await nextTick()
+            if (requestVersion === detailRequestVersion) {
+                formDataRef.value?.setInitialValues(formData)
+            }
         } catch (error) {
             Logger.error('获取产品详情失败:', error)
         }

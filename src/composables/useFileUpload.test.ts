@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import axios from 'axios'
 import { useFileUpload, type UploadTask } from '@/composables/useFileUpload'
 import type { SystemFile } from '@/types/system'
 
@@ -200,6 +201,73 @@ describe('composables/useFileUpload.ts', () => {
         await uploadPromise
 
         expect(hoisted.mockAbortMultipartUpload).toHaveBeenCalledWith({ complete_token: 'multipart-session-token' })
+    })
+
+    it('stops other multipart PUTs and waits for them before aborting the storage session', async () => {
+        hoisted.mockInitMultipartUpload.mockResolvedValue({
+            complete_token: 'part-session',
+            upload_id: 'upload-id',
+            parts: Array.from({ length: 5 }, (_, i) => ({ part_number: i + 1, upload_url: `https://upload.example/part-${i + 1}` })),
+        })
+        hoisted.mockAbortMultipartUpload.mockResolvedValue(undefined)
+        const inflight: Array<{ signal: AbortSignal; reject: (error: Error) => void }> = []
+        const put = vi.spyOn(axios, 'put').mockImplementation(
+            (_url, _blob, config) =>
+                new Promise((_, reject) => {
+                    inflight.push({ signal: config?.signal as AbortSignal, reject })
+                })
+        )
+        try {
+            const { createUploadTask, uploadOneTask } = useFileUpload()
+            const file = new File(['content'], 'large.bin')
+            Object.defineProperty(file, 'size', { value: 23 * 1024 * 1024 })
+            const task = createUploadTask(file)
+            const upload = uploadOneTask(task, {
+                enableMultipart: true,
+                capabilities: {
+                    active_driver: 'aliyun_oss',
+                    max_file_size_mb: 0,
+                    allowed_extensions: [],
+                    allowed_mime_types: [],
+                    supports_direct_upload: true,
+                    supports_multipart_upload: true,
+                },
+            })
+            await vi.waitFor(() => expect(inflight).toHaveLength(3))
+            inflight[0].reject(new Error('first PUT failed'))
+            await vi.waitFor(() => expect(inflight.slice(1).every(({ signal }) => signal.aborted)).toBe(true))
+            expect(hoisted.mockAbortMultipartUpload).not.toHaveBeenCalled()
+            inflight.slice(1).forEach(({ reject }) => reject(new axios.CanceledError()))
+            await upload
+            expect(put).toHaveBeenCalledTimes(3)
+            expect(hoisted.mockAbortMultipartUpload).toHaveBeenCalledExactlyOnceWith({ complete_token: 'part-session' })
+            expect(task.status).toBe('error')
+        } finally {
+            inflight.forEach(({ reject }) => reject(new axios.CanceledError()))
+            put.mockRestore()
+        }
+    })
+
+    it('groups local multipart-enabled uploads within the body limit and does not hash files unnecessarily', async () => {
+        hoisted.mockResolveDriver.mockResolvedValue('local')
+        hoisted.mockFetchUploadOptions.mockResolvedValue({ active_driver: 'local', max_upload_body_mb: 1, max_file_size_mb: 10 })
+        hoisted.mockUploadSystemFiles.mockResolvedValue([{ id: 1 }, { id: 2 }])
+        const { createUploadTask, runUploadQueue } = useFileUpload()
+        const tasks = Array.from({ length: 4 }, (_, i) => createUploadTask(new File([new Uint8Array(400_000)], i + '.txt')))
+        await runUploadQueue(tasks, { enableMultipart: true })
+        expect(hoisted.mockUploadSystemFiles).toHaveBeenCalledTimes(2)
+        expect(hoisted.mockCalculateHash).not.toHaveBeenCalled()
+        expect(tasks.map((task) => task.status)).toEqual(['success', 'success', 'success', 'success'])
+    })
+
+    it('keeps a single visibility value per local upload request', async () => {
+        hoisted.mockResolveDriver.mockResolvedValue('local')
+        hoisted.mockFetchUploadOptions.mockResolvedValue({ active_driver: 'local', max_upload_body_mb: 1 })
+        hoisted.mockUploadSystemFiles.mockResolvedValue([{ id: 1 }, { id: 2 }])
+        const { createUploadTask, runUploadQueue } = useFileUpload()
+        const tasks = [0, 0, 1, 1].map((is_public, index) => createUploadTask(new File(['a'], index + '.txt'), { uploadOptions: { is_public } }))
+        await runUploadQueue(tasks, { enableMultipart: true })
+        expect(hoisted.mockUploadSystemFiles.mock.calls.map(([, options]) => options.is_public)).toEqual([0, 1])
     })
 
     it('本地批量上传应把取消信号传给底层请求', async () => {

@@ -1,4 +1,4 @@
-import axios, { type AxiosRequestConfig, type AxiosResponse, type AxiosError } from 'axios'
+import axios, { type AxiosRequestConfig, type AxiosResponse, type AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useSettingStore } from '@/stores/setting'
@@ -24,6 +24,8 @@ declare module 'axios' {
         silent?: boolean
         /** 指定静默业务码 */
         silentCodes?: number[]
+        /** 文件下载的 2xx 响应直接返回 Blob，包括合法 JSON 文件。 */
+        rawBlob?: boolean
     }
 }
 
@@ -54,13 +56,14 @@ const isJsonContentType = (contentType: unknown) => {
     return typeof contentType === 'string' && contentType.toLowerCase().includes('application/json')
 }
 
-const parseBlobJson = async (response: AxiosResponse<ApiResponse<unknown>>) => {
+const parseBlobJson = async (response: AxiosResponse<unknown>) => {
     const contentType = response.headers?.['content-type']
     if (!(response.data instanceof Blob) || !isJsonContentType(contentType)) {
         return null
     }
     try {
-        return JSON.parse(await response.data.text()) as ApiResponse<unknown>
+        const parsed: unknown = JSON.parse(await response.data.text())
+        return isApiPayload(parsed) ? parsed : null
     } catch (error) {
         Logger.error('解析 Blob JSON 响应失败:', error)
         return null
@@ -99,8 +102,8 @@ export const isApiPayload = (value: unknown): value is ApiResponse => {
     return value !== null && typeof value === 'object' && 'code' in value && 'msg' in value && typeof (value as Record<string, unknown>).code === 'number' && typeof (value as Record<string, unknown>).msg === 'string'
 }
 
-const getAxiosRequestConfig = (error: AxiosError): (AxiosRequestConfig & { silent?: boolean; silentCodes?: number[] }) | undefined => {
-    return error.config as (AxiosRequestConfig & { silent?: boolean; silentCodes?: number[] }) | undefined
+const getAxiosRequestConfig = (error: AxiosError): InternalAxiosRequestConfig | undefined => {
+    return error.config
 }
 
 const shouldSuppressApiErrorMessage = (config: (AxiosRequestConfig & { silent?: boolean; silentCodes?: number[] }) | undefined, code: number) => {
@@ -113,6 +116,22 @@ const showApiErrorMessage = (payload: ApiResponse, config?: AxiosRequestConfig &
         message: payload.msg || translate('request.failed'),
         type: 'error',
     })
+}
+
+const parseRetryAfterSeconds = (value: unknown): number | undefined => {
+    if (typeof value !== 'string') return undefined
+
+    const header = value.trim()
+    if (/^\d+$/.test(header)) {
+        const seconds = Number(header)
+        return Number.isSafeInteger(seconds) ? seconds : undefined
+    }
+
+    // HTTP-date 以星期名称开头，避免 Date.parse 把非法秒数当成年份。
+    if (!/^[A-Za-z]{3}/.test(header)) return undefined
+    const retryAt = Date.parse(header)
+    if (!Number.isFinite(retryAt)) return undefined
+    return Math.max(0, Math.ceil((retryAt - Date.now()) / 1000))
 }
 
 const isMockEnabled = () => {
@@ -173,17 +192,21 @@ const markSessionExpired = () => {
  *
  * 关键约束：
  * - 多个业务请求同时 401 时共享同一个 refreshPromise，避免并发轮换 refresh token。
- * - 只有后端明确返回认证失效（HTTP 401 / code=401 / RefreshTokenInvalid）才清登录态。
+ * - 后端明确返回认证失效且当前会话没有更新的可用令牌时，才清登录态。
  * - 网络错误、超时、5xx 只让当前请求失败，保留本地状态，用户下次操作可重新尝试刷新。
  */
 const refreshAccessTokenOnce = async () => {
     const authStore = useAuthStore()
     const sessionVersion = authStore.sessionVersion
     if (!refreshTask || refreshTask.sessionVersion !== sessionVersion) {
+        const tokenBeforeRefresh = authStore.access_token
         const promise = authStore
             .refreshAccessToken()
             .catch((error) => {
-                if (isAuthExpiredError(error) && useAuthStore().sessionVersion === sessionVersion) {
+                if (isAuthExpiredError(error) && authStore.sessionVersion === sessionVersion) {
+                    // 其他标签页可能在刷新请求返回前完成了同一会话的续期。
+                    const currentToken = authStore.token
+                    if (currentToken && currentToken !== tokenBeforeRefresh) return currentToken
                     markSessionExpired()
                 }
                 throw error
@@ -198,7 +221,7 @@ const refreshAccessTokenOnce = async () => {
     return refreshTask.promise
 }
 
-const retryAfterRefresh = async (config: AxiosRequestConfig | undefined, rejectPayload: unknown) => {
+const retryAfterRefresh = async (config: InternalAxiosRequestConfig | undefined, rejectPayload: unknown) => {
     if (!config) {
         markSessionExpired()
         return Promise.reject(rejectPayload)
@@ -212,22 +235,24 @@ const retryAfterRefresh = async (config: AxiosRequestConfig | undefined, rejectP
     if (authStore.sessionVersion !== requestSessionVersion) {
         return Promise.reject(new Error('认证会话已变化，已取消旧会话请求重放'))
     }
+    const latestToken = authStore.access_token
+    const authorization = axios.AxiosHeaders.from(config.headers).get('Authorization')
+    const tokenWasReplaced = config._authSessionVersion !== undefined && Boolean(latestToken) && authorization !== `Bearer ${latestToken}`
     if (config._retry) {
-        markSessionExpired()
+        // 每个请求最多重放一次，令牌已更新时迟到的失败不影响当前登录态。
+        if (!tokenWasReplaced) markSessionExpired()
         return Promise.reject(rejectPayload)
     }
-    const nextToken = await refreshAccessTokenOnce()
+    // 首次请求使用的令牌已被轮换时，直接用当前可用令牌重放。
+    const nextToken = (tokenWasReplaced && authStore.token) || (await refreshAccessTokenOnce())
     if (authStore.sessionVersion !== requestSessionVersion) {
         return Promise.reject(new Error('认证会话已变化，已取消旧会话请求重放'))
     }
-    // 用新 access token 覆盖原请求头并标记 _retry，防止重放后再次 401 形成递归刷新。
     const retryConfig = {
         ...config,
         _retry: true,
-        headers: {
-            ...(config.headers || {}),
-            Authorization: `Bearer ${nextToken}`,
-        },
+        _authSessionVersion: requestSessionVersion,
+        headers: axios.AxiosHeaders.concat(config.headers).set('Authorization', `Bearer ${nextToken}`, true),
     }
     return service.request(retryConfig)
 }
@@ -241,22 +266,27 @@ const retryAfterRefresh = async (config: AxiosRequestConfig | undefined, rejectP
 service.interceptors.request.use(
     (config) => {
         const authStore = useAuthStore()
+        // Axios 异步执行请求拦截器，重放进入发送链路时需要再次校验会话。
+        if (config._retry && config._authSessionVersion !== authStore.sessionVersion) {
+            throw new axios.CanceledError('认证会话已变化，已取消旧会话请求重放')
+        }
         const settingStore = useSettingStore()
-        config.headers = config.headers || {}
+        config.headers = axios.AxiosHeaders.from(config.headers)
         // 后端不传语言头时默认中文，这里显式携带当前前端语言。
         config.headers[LANGUAGE_HEADER] = settingStore.locale || DEFAULT_LOCALE
         config.headers[REQUESTED_WITH_HEADER] = REQUESTED_WITH_VALUE
         // 添加认证 token（_skipAuth 标记的请求跳过）
         if (!config._skipAuth) {
             config._authSessionVersion = authStore.sessionVersion
-            if (authStore.token) {
-                config.headers['Authorization'] = `Bearer ${authStore.token}`
+            const token = authStore.token
+            if (token) {
+                config.headers.set('Authorization', `Bearer ${token}`, true)
             } else {
-                delete config.headers['Authorization']
+                config.headers.delete('Authorization')
             }
         } else {
             delete config._authSessionVersion
-            delete config.headers['Authorization']
+            config.headers.delete('Authorization')
         }
         // 仅在没有手动设置时才默认使用 application/json
         if (!config.headers['Content-Type'] && !(config.data instanceof FormData)) {
@@ -288,7 +318,7 @@ service.interceptors.response.use(
         const authErrorMode = (response.config as AxiosRequestConfig & { authErrorMode?: 'credential' | 'refresh' | 'session' })?.authErrorMode ?? 'session'
 
         if (response.config?.responseType === 'blob' || response.data instanceof Blob) {
-            const jsonPayload = await parseBlobJson(response)
+            const jsonPayload = response.config?.rawBlob ? null : await parseBlobJson(response)
             if (jsonPayload) {
                 return handleApiResponse({ ...response, data: jsonPayload }, authErrorMode)
             }
@@ -298,36 +328,55 @@ service.interceptors.response.use(
         return handleApiResponse(response, authErrorMode)
     },
     async (error: AxiosError<ApiResponse<unknown>>) => {
+        if (axios.isCancel(error)) return Promise.reject(error)
+
+        const response = error.response
+        const payload = response && (isApiPayload(response.data) ? response.data : await parseBlobJson(response))
+
         // 401 优先处理：无论响应体格式（JSON/HTML/空），都触发过期处理。
         // 反向代理、网关可能返回非 JSON 的 401，必须在 isApiPayload 之前拦截。
-        if (error.response?.status === 401) {
+        if (response?.status === 401) {
             const config = getAxiosRequestConfig(error)
             const authErrorMode = config?.authErrorMode ?? 'session'
-            if (error.response.data && isApiPayload(error.response.data)) {
+            if (payload) {
                 const syntheticResponse = {
-                    ...error.response,
-                    data: error.response.data,
+                    ...response,
+                    data: payload,
                     config: error.config || {},
-                    headers: error.response.headers || {},
+                    headers: response.headers || {},
                 } as AxiosResponse<ApiResponse<unknown>>
                 return handleApiResponse(syntheticResponse, authErrorMode) as Promise<never>
             }
             if (authErrorMode === 'credential') {
                 // 登录凭证失败：不触发过期弹窗，直接拒绝
-                return Promise.reject(error.response?.data ?? error)
+                return Promise.reject(response.data ?? error)
             }
-            return retryAfterRefresh(config, error.response?.data ?? error) as Promise<never>
+            return retryAfterRefresh(config, response.data ?? error) as Promise<never>
+        }
+
+        if (response?.status === 429) {
+            const config = getAxiosRequestConfig(error)
+            const silent = payload ? shouldSuppressApiErrorMessage(config, payload.code) : config?.silent
+            if (!silent) {
+                const seconds = parseRetryAfterSeconds(response.headers?.['retry-after'])
+                ElMessage({
+                    message: seconds ? translate('request.rateLimitedWithRetryAfter', { seconds }) : translate('request.rateLimited'),
+                    type: 'warning',
+                    grouping: true,
+                })
+            }
+            return Promise.reject(payload ?? error)
         }
 
         // 如果响应体是 API payload（{ code, msg, data }），走 handleApiResponse 统一处理
-        if (error.response?.data && isApiPayload(error.response.data)) {
+        if (response && payload) {
             const config = getAxiosRequestConfig(error)
             const authErrorMode = config?.authErrorMode ?? 'session'
             const syntheticResponse = {
-                ...error.response,
-                data: error.response.data,
+                ...response,
+                data: payload,
                 config: error.config || {},
-                headers: error.response.headers || {},
+                headers: response.headers || {},
             } as AxiosResponse<ApiResponse<unknown>>
             return handleApiResponse(syntheticResponse, authErrorMode) as Promise<never>
         }

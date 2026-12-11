@@ -11,7 +11,7 @@
             <div class="xl-main-inner" :key="`${route.path}-${refreshStore.key}`">
                 <div class="xl-main-content" id="main-content" tabindex="-1">
                     <Suspense>
-                        <component :is="Component" @vue:updated="renderComplete" />
+                        <component :is="Component" @vue:mounted="renderComplete" />
                         <template #fallback>
                             <div class="xl-main-loading">
                                 <el-skeleton :rows="8" animated />
@@ -33,11 +33,12 @@
     </router-view>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useRefreshStore } from '@/stores/refresh'
 import { useI18n } from 'vue-i18n'
+import type { Menu } from '@/types/menu'
 
 // ==================== Store ====================
 const refreshStore = useRefreshStore()
@@ -47,18 +48,18 @@ const { t } = useI18n()
 // ==================== 计算属性 ====================
 /** 路由动画持续时间 */
 const routeMetaAnimateDuration = computed(() => {
-    const duration = route.meta?.animate_duration || '0.3'
+    const duration = (route.meta?.animate_duration as Menu['animate_duration']) || '0.3'
     return `${duration}s`
 })
 
 /** 路由进入动画类名 */
 const routeMetaAnimateEnter = computed(() => {
-    return route.meta?.animate_enter || 'animate__fadeIn'
+    return (route.meta?.animate_enter as Menu['animate_enter']) || 'animate__fadeIn'
 })
 
 /** 路由离开动画类名 */
 const routeMetaAnimateLeave = computed(() => {
-    return route.meta?.animate_leave || 'animate__fadeOut'
+    return (route.meta?.animate_leave as Menu['animate_leave']) || 'animate__fadeOut'
 })
 
 /** 当前年份 */
@@ -92,7 +93,6 @@ watch(
 .xl-main-inner {
     display: flex;
     flex-direction: column;
-    min-height: calc(100vh - $xl-header-height - $xl-main-padding * 2);
 }
 
 .xl-main-content {

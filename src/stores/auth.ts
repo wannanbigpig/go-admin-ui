@@ -1,17 +1,27 @@
-import { defineStore, getActivePinia } from 'pinia'
+import { defineStore } from 'pinia'
 import { fetchCurrentUser, fetchUserMenuTree, loginWithCredentials as submitLogin, loginWithSmsCode as submitSmsLogin } from '@/modules/auth/service'
 import { checkToken as checkTokenApi, refreshAccessToken as refreshAccessTokenApi, logout as logoutApi } from '@/api/auth'
 import { createEmptyUserInfo } from '@/modules/auth/model'
 import router from '@/router'
 import { removeDynamicRoute, convertRoute, addDynamicRoutes, findFirstValidRoute } from '@/router/dynamicRoutes'
-import { ref, computed } from 'vue'
+import { ref, computed, toRef, onScopeDispose } from 'vue'
+import { resolveBaseURL } from '@/utils/env'
 import { buildButtonPermissionMap, extractButtonPermissions } from '@/modules/auth/permission'
 import { ElMessageBox } from 'element-plus'
 import { Logger } from '@/utils/logger'
-import type { LoginPayload, LoginResult, SmsLoginPayload, UserInfo, UserPermission } from '@/types/auth'
+import type { LoginPayload, LoginResult, TokenResult, SmsLoginPayload, UserInfo, UserPermission } from '@/types/auth'
 import { translate } from '@/locales'
 import { apiCache } from '@/utils/apiCache'
 import { invalidateDictOptionsCache } from '@/composables/useDictOptions'
+
+// JWT 仅用于关联同一浏览器会话的轮换消息，服务端负责凭证验证。
+function readTokenIdentity(token: string): { jti?: string; user_id?: number } {
+    try {
+        return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+    } catch {
+        return {}
+    }
+}
 
 // ==================== 常量定义 ====================
 /** 当前刷新用户信息的 Promise（用于并发控制） */
@@ -34,16 +44,17 @@ export const useAuthStore = defineStore(
         const authSessionVersion = ref(0)
         const tokenCheckedKey = ref('')
         let tokenRefreshPromise: Promise<string> | null = null
+        let userInfoRequestVersion = 0
 
         // ==================== Getters ====================
         /**
          * 检查 token 是否过期
          */
-        const isTokenExpired = computed(() => {
+        const isTokenExpired = toRef(() => {
             return Date.now() / 1000 >= expires_at.value
         })
 
-        const token = computed(() => {
+        const token = toRef(() => {
             return isTokenExpired.value ? '' : access_token.value
         })
         const sessionVersion = computed(() => authSessionVersion.value)
@@ -146,12 +157,13 @@ export const useAuthStore = defineStore(
                 return refreshingPromise
             }
 
+            const requestVersion = ++userInfoRequestVersion
             let refreshPromise: Promise<void> | null = null
             refreshPromise = (async () => {
                 const requestSessionVersion = authSessionVersion.value
                 try {
                     const [userInfoRes, menuListRes] = await Promise.all([fetchCurrentUser(), fetchUserMenuTree()])
-                    if (requestSessionVersion !== authSessionVersion.value) {
+                    if (requestSessionVersion !== authSessionVersion.value || requestVersion !== userInfoRequestVersion) {
                         return
                     }
                     userInfo.value = userInfoRes
@@ -188,6 +200,20 @@ export const useAuthStore = defineStore(
             }
         }
 
+        const refreshLockName = 'admin-refresh:' + resolveBaseURL()
+        const channel = typeof window.BroadcastChannel === 'function' ? new window.BroadcastChannel(refreshLockName) : null
+        if (channel) {
+            channel.onmessage = ({ data }: MessageEvent<TokenResult>) => {
+                const current = readTokenIdentity(access_token.value)
+                if (!data?.previous_session_id || data.previous_session_id !== current.jti) return
+                if (readTokenIdentity(data.access_token).user_id !== current.user_id) return
+                if (typeof data.access_token === 'string' && Number.isFinite(data.expires_at)) {
+                    updateToken(data.access_token, data.expires_at)
+                }
+            }
+            onScopeDispose(() => channel.close())
+        }
+
         const ensureTokenValid = async () => {
             if (!token.value) return false
             const currentKey = `${access_token.value}:${expires_at.value}`
@@ -199,7 +225,7 @@ export const useAuthStore = defineStore(
                 const nextPromise = checkTokenApi()
                     .then(() => {
                         if (requestSessionVersion !== authSessionVersion.value) return false
-                        if (access_token.value === '' || `${access_token.value}:${expires_at.value}` !== promiseKey) return false
+                        if (!token.value || `${access_token.value}:${expires_at.value}` !== promiseKey) return false
                         tokenCheckedKey.value = promiseKey
                         return true
                     })
@@ -228,19 +254,37 @@ export const useAuthStore = defineStore(
             if (tokenRefreshPromise) return tokenRefreshPromise
             const requestSessionVersion = authSessionVersion.value
             const requestToken = access_token.value
-            const promise = refreshAccessTokenApi()
-                .then((result) => {
-                    if (requestSessionVersion !== authSessionVersion.value) {
-                        throw new Error('认证会话已变化，已丢弃过期的 token 刷新结果')
-                    }
-                    if (requestToken === access_token.value) {
-                        updateToken(result.access_token, result.expires_at)
-                    }
-                    return access_token.value
-                })
-                .finally(() => {
-                    if (tokenRefreshPromise === promise) tokenRefreshPromise = null
-                })
+            const refresh = async () => {
+                if (requestSessionVersion !== authSessionVersion.value) {
+                    throw new Error('认证会话已变化')
+                }
+                if (access_token.value !== requestToken && token.value) return token.value
+                const result = await refreshAccessTokenApi()
+                if (result.previous_session_id) {
+                    channel?.postMessage(result)
+                }
+                const requestUserId = readTokenIdentity(requestToken).user_id
+                const refreshedUserId = readTokenIdentity(result.access_token).user_id
+                if (requestUserId && refreshedUserId && requestUserId !== refreshedUserId && requestSessionVersion === authSessionVersion.value) {
+                    leaveSession(router.currentRoute.value.fullPath)
+                    throw new Error('浏览器登录账号已切换')
+                }
+                if (requestSessionVersion !== authSessionVersion.value) {
+                    throw new Error('认证会话已变化，已丢弃过期的 token 刷新结果')
+                }
+                // 其他页签可能已刷新凭证。此时只接受由当前会话轮换出的 token。
+                const currentToken = access_token.value
+                if (requestToken === currentToken || (result.previous_session_id && result.previous_session_id === readTokenIdentity(currentToken).jti)) {
+                    updateToken(result.access_token, result.expires_at)
+                }
+                return access_token.value
+            }
+            const refreshRequest = navigator.locks ? navigator.locks.request(refreshLockName, refresh) : refresh()
+            const promise = refreshRequest.finally(() => {
+                if (tokenRefreshPromise === promise) {
+                    tokenRefreshPromise = null
+                }
+            })
             tokenRefreshPromise = promise
             return promise
         }
@@ -263,15 +307,6 @@ export const useAuthStore = defineStore(
             tokenRefreshPromise = null
             apiCache.clear()
             invalidateDictOptionsCache()
-            try {
-                const pinia = getActivePinia()
-                const existingNotificationStore = pinia && (pinia as unknown as { _s?: Map<string, { stop?: () => void }> })._s?.get('notification')
-                if (existingNotificationStore && typeof existingNotificationStore.stop === 'function') {
-                    existingNotificationStore.stop()
-                }
-            } catch {
-                // ignore
-            }
             localStorage.removeItem(AUTH_PERSIST_KEY)
             removeDynamicRoute()
         }
@@ -279,14 +314,20 @@ export const useAuthStore = defineStore(
         /**
          * 退出登录
          */
+        const leaveSession = (redirectUrl?: string) => {
+            resetAuthStore()
+            void router.push({ name: 'Login', query: { redirect: redirectUrl } })
+        }
+
         const logout = async (redirectUrl?: string) => {
             try {
                 await logoutApi()
+                return true
             } catch {
-                // 忽略注销接口错误，确保本地状态正常重置
+                return false
+            } finally {
+                leaveSession(redirectUrl)
             }
-            resetAuthStore()
-            router.push({ name: 'Login', query: { redirect: redirectUrl } })
         }
 
         /**
@@ -296,15 +337,17 @@ export const useAuthStore = defineStore(
             if (isTokenExpiredModalShown.value) return
 
             isTokenExpiredModalShown.value = true
+            const session = authSessionVersion.value
 
             ElMessageBox.alert(translate('validation.tokenExpired.content'), translate('validation.tokenExpired.title'), {
                 type: 'warning',
                 confirmButtonText: translate('validation.tokenExpired.relogin'),
                 callback: (action: string) => {
+                    if (session !== authSessionVersion.value) return
                     if (action === 'confirm') {
                         isTokenExpiredModalShown.value = false
                         const redirectUrl = router.currentRoute.value.fullPath
-                        logout(redirectUrl)
+                        leaveSession(redirectUrl)
                     } else {
                         isTokenExpiredModalShown.value = false
                     }
@@ -335,6 +378,7 @@ export const useAuthStore = defineStore(
             updateToken,
             resetAuthStore,
             logout,
+            leaveSession,
             handleTokenExpired,
             // Button Permission Helpers
             getButtonInfo,

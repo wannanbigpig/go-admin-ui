@@ -13,6 +13,11 @@ import about from './about'
 import filePicker from './filePicker'
 import product from './product'
 import todo from './todo'
+import ai from './ai'
+import article from './article'
+import articleComposer from './articleComposer'
+import taxonomy from './taxonomy'
+import work from './work'
 
 export default {
     common,
@@ -30,4 +35,9 @@ export default {
     request,
     validation,
     todo,
+    ai,
+    article,
+    articleComposer,
+    taxonomy,
+    work,
 }

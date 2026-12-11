@@ -8,6 +8,10 @@ export default {
     unknown: 'Unknown',
     dashboard: {
         today: 'Today Workspace',
+        lunarDate: 'Lunar {month}/{day}',
+        lunarLeapDate: 'Lunar leap {month}/{day}',
+        showAnalogClock: 'Switch to analog clock',
+        showDigitalClock: 'Switch to digital clock',
         greeting: 'Welcome back, {name}',
         summary: 'Your login and recent actions are shown first; global metrics and system status appear when you have permission.',
         refresh: 'Refresh',
@@ -33,6 +37,8 @@ export default {
         shortcuts: 'Shortcuts',
         todoTitle: 'Todo Items',
         activityTitle: 'My Recent Actions',
+        myWork: 'My Work',
+        diagnostics: 'Request Diagnostics',
         activity: {
             subtitle: 'Your important operations, failures, and high-risk events',
             viewAll: 'View all',
@@ -77,9 +83,10 @@ export default {
         },
         errorCodes: {
             title: 'Error Response Status Distribution',
+            visibleTotal: 'Shown errors',
             empty: 'No error response status data',
             statusCode: 'Status Code',
-            count: 'Count',
+            count: '{count} time | {count} times',
         },
         storage: {
             title: 'Storage Usage',
@@ -98,6 +105,7 @@ export default {
             },
         },
         range: {
+            label: 'Trends and diagnostics',
             sevenDays: '7 days',
             thirtyDays: '30 days',
             custom: 'Custom',

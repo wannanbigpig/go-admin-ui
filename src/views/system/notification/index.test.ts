@@ -1,15 +1,22 @@
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
+import { ElButton } from 'element-plus'
 import NotificationPage from './index.vue'
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), markRead: vi.fn().mockResolvedValue(true) }))
+const hasGlobalUnread = ref(false)
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/locales', () => ({ translate: (key: string) => key }))
 vi.mock('@/api/system', () => ({ getNotificationList: mocks.list }))
 vi.mock('@/stores/notification', () => ({
     normalizeNotification: (value: unknown) => value,
-    useNotificationStore: () => ({ markRead: mocks.markRead }),
+    useNotificationStore: () => ({
+        markRead: mocks.markRead,
+        get hasUnread() {
+            return hasGlobalUnread.value
+        },
+    }),
 }))
 vi.mock('@/router', () => ({ default: { push: vi.fn() } }))
 vi.mock('@/composables/usePermission', () => ({ usePermission: () => ({ checkPermission: () => false }) }))
@@ -76,6 +83,37 @@ describe('notification keyboard navigation', () => {
 })
 
 describe('notification request ordering', () => {
+    it('uses the global unread status for mark all even when the current list is empty', async () => {
+        mocks.list.mockResolvedValue({ list: [], total: 0 })
+        hasGlobalUnread.value = true
+        const wrapper = mount(NotificationPage, { global: { components: { ElButton }, stubs: { ElSelect: true, ElOption: true, ElPagination: true, ElDrawer: true } } })
+        try {
+            await flushPromises()
+            const button = wrapper.get('.header-actions button')
+            expect(button.text()).toBe('layout.notification.markAllRead')
+            expect(button.attributes('disabled')).toBeUndefined()
+
+            hasGlobalUnread.value = false
+            await nextTick()
+            expect(button.attributes('disabled')).toBeDefined()
+        } finally {
+            wrapper.unmount()
+            hasGlobalUnread.value = false
+        }
+    })
+
+    it('keeps mark all available when the current list detects unread items before the global count', async () => {
+        hasGlobalUnread.value = false
+        mocks.list.mockResolvedValue({ list: [{ id: 'unread', title: 'Unread notification', read: false }], total: 1 })
+        const wrapper = mount(NotificationPage, { global: { components: { ElButton }, stubs: { ElSelect: true, ElOption: true, ElPagination: true, ElDrawer: true } } })
+        try {
+            await flushPromises()
+            expect(wrapper.get('.header-actions button').attributes('disabled')).toBeUndefined()
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
     it('分页与重新查询使用统一页码，标记已读失败可恢复未读展示', async () => {
         const record = { id: 'unread', title: 'Unread notification', category: 'system', read: false }
         mocks.list.mockResolvedValue({ list: [{ ...record }], total: 20 })

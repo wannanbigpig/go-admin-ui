@@ -13,6 +13,7 @@ import {
     fetchSystemFileUploadOptions,
 } from '@/modules/system/service'
 import { Logger } from '@/utils/logger'
+import { linkUploadAbort, withStorageUploadTimeout } from '@/utils/storageUpload'
 import type { MultipartInitResult, MultipartCompletePart, StorageDriver, SystemFileUploadCredential, SystemFileUploadCompleteBatchItemPayload } from '@/types/system'
 export type { StorageDriver } from '@/types/system'
 
@@ -52,6 +53,7 @@ export interface UploadTask {
 }
 
 const MAX_PARALLEL_UPLOADS = 5
+const MAX_BATCH_FILES = 32
 const MULTIPART_THRESHOLD = 20 * 1024 * 1024
 const DEFAULT_CHUNK_SIZE = 5 * 1024 * 1024
 const PART_CONCURRENCY = 3
@@ -70,10 +72,8 @@ function getTaskTargetFolderId(task: UploadTask, options?: UploadOptions) {
     return task.folderId ?? options?.folderId
 }
 
-function isSameTaskFolder(tasks: UploadTask[], options?: UploadOptions) {
-    if (tasks.length === 0) return false
-    const firstFolderId = getTaskTargetFolderId(tasks[0], options)
-    return tasks.every((task) => getTaskTargetFolderId(task, options) === firstFolderId)
+function getTaskVisibility(task: UploadTask, options?: UploadOptions) {
+    return task.uploadOptions?.is_public ?? options?.is_public ?? 0
 }
 
 function releaseCompletedTaskFile(task: UploadTask) {
@@ -95,21 +95,27 @@ async function uploadCredentialTarget(file: File, credential: SystemFileUploadCr
         const formData = new FormData()
         Object.entries(credential.form_data).forEach(([key, value]) => formData.append(key, value))
         formData.append('file', file)
-        await axios.post(credential.upload_url!, formData, {
+        await withStorageUploadTimeout(signal, (uploadSignal, keepAlive) => axios.post(credential.upload_url!, formData, {
             headers: credential.headers,
-            signal,
-            onUploadProgress: (event) => onProgress?.(event.total ? Math.round((event.loaded * 100) / event.total) : 0),
-        })
+            signal: uploadSignal,
+            onUploadProgress: (event) => {
+                keepAlive()
+                onProgress?.(event.total ? Math.round((event.loaded * 100) / event.total) : 0)
+            },
+        }))
         return
     }
-    await axios.request({
+    await withStorageUploadTimeout(signal, (uploadSignal, keepAlive) => axios.request({
         url: credential.upload_url,
         method,
         data: file,
         headers: credential.headers,
-        signal,
-        onUploadProgress: (event) => onProgress?.(event.total ? Math.round((event.loaded * 100) / event.total) : 0),
-    })
+        signal: uploadSignal,
+        onUploadProgress: (event) => {
+            keepAlive()
+            onProgress?.(event.total ? Math.round((event.loaded * 100) / event.total) : 0)
+        },
+    }))
 }
 
 function hasDirectCompletePayload(item: SystemFileUploadCompleteBatchItemPayload) {
@@ -176,6 +182,7 @@ export function useFileUpload() {
             }
             const result = await uploadSystemFile(task.file, {
                 folder_id: targetFolderId,
+                is_public: getTaskVisibility(task, options),
                 driver: options?.driver,
                 hash: task.hash,
                 signal: options?.signal,
@@ -201,7 +208,7 @@ export function useFileUpload() {
         }
 
         try {
-            const capabilities = options?.capabilities || (await fetchSystemFileUploadOptions())
+            const capabilities = options?.capabilities || (await fetchSystemFileUploadOptions(true))
             if (isUploadCanceled(options)) return
             if (!task.file) {
                 task.status = 'error'
@@ -229,6 +236,7 @@ export function useFileUpload() {
                     const result = await uploadMultipart(task, {
                         ...options,
                         folderId: targetFolderId,
+                        is_public: getTaskVisibility(task, options),
                     })
                     if (result) {
                         task.result = result
@@ -260,8 +268,6 @@ export function useFileUpload() {
 
     const runLocalBatchUpload = async (tasks: UploadTask[], options?: UploadOptions) => {
         if (tasks.length <= 1) return false
-        if (options?.enableMultipart) return false
-        if (!isSameTaskFolder(tasks, options)) return false
 
         const resolvedDriver = await resolveSystemFileUploadDriver({
             folder_id: getTaskTargetFolderId(tasks[0], options),
@@ -281,6 +287,7 @@ export function useFileUpload() {
                 tasks.map((task) => task.file!),
                 {
                     folder_id: getTaskTargetFolderId(tasks[0], options),
+                    is_public: getTaskVisibility(tasks[0], options),
                     driver: resolvedDriver,
                     onProgress: (percent) => {
                         if (isUploadCanceled(options)) return
@@ -372,7 +379,6 @@ export function useFileUpload() {
 
     const runDirectBatchUpload = async (tasks: UploadTask[], options?: UploadOptions) => {
         if (tasks.length <= 1) return false
-        if (options?.enableMultipart) return false
 
         const resolvedDriver = await resolveSystemFileUploadDriver({
             folder_id: getTaskTargetFolderId(tasks[0], options),
@@ -380,27 +386,27 @@ export function useFileUpload() {
         })
         if (resolvedDriver === 'local') return false
 
-        for (const task of tasks) {
-            if (isUploadCanceled(options)) return true
-            task.error = ''
-            task.result = undefined
-            task.progress = 0
-            task.status = 'hashing'
-            if (!task.file) {
-                task.status = 'error'
-                task.progress = 0
-                task.error = 'File is released'
-                continue
-            }
-            task.hash = await calculateSystemFileSha256(task.file, (progress) => {
-                if (isUploadCanceled(options)) return
-                task.progress = progress
-            })
-            if (isUploadCanceled(options)) return true
-            task.status = 'uploading'
-        }
-
         try {
+            for (const task of tasks) {
+                if (isUploadCanceled(options)) return true
+                task.error = ''
+                task.result = undefined
+                task.progress = 0
+                task.status = 'hashing'
+                if (!task.file) {
+                    task.status = 'error'
+                    task.progress = 0
+                    task.error = 'File is released'
+                    continue
+                }
+                task.hash = await calculateSystemFileSha256(task.file, (progress) => {
+                    if (isUploadCanceled(options)) return
+                    task.progress = progress
+                })
+                if (isUploadCanceled(options)) return true
+                task.status = 'uploading'
+            }
+
             const taskById = new Map<string, UploadTask>()
             for (const task of tasks) {
                 taskById.set(task.id, task)
@@ -414,7 +420,7 @@ export function useFileUpload() {
                     size: task.size,
                     mime_type: task.file?.type || 'application/octet-stream',
                     hash: task.hash!,
-                    is_public: task.uploadOptions?.is_public ?? options?.is_public ?? 0,
+                    is_public: getTaskVisibility(task, options),
                 })),
             })
             if (isUploadCanceled(options)) return true
@@ -442,7 +448,7 @@ export function useFileUpload() {
                     size: task.size,
                     mime_type: task.file?.type || 'application/octet-stream',
                     folder_id: getTaskTargetFolderId(task, options),
-                    is_public: task.uploadOptions?.is_public ?? options?.is_public ?? 0,
+                    is_public: getTaskVisibility(task, options),
                 }
                 const completeToken = resolveCompleteToken(credential)
                 if (!completeToken) {
@@ -588,10 +594,10 @@ export function useFileUpload() {
 
         const reactiveTasks = tasks.map((t) => uploadTasks.value.find((item) => item.id === t.id) || t)
 
-        let validTasks = reactiveTasks
+        let validTasks: UploadTask[]
         let capabilities: Awaited<ReturnType<typeof fetchSystemFileUploadOptions>> | undefined
         try {
-            capabilities = await fetchSystemFileUploadOptions()
+            capabilities = await fetchSystemFileUploadOptions(true)
             if (signal.aborted) return
             const maxBytes = (capabilities.max_file_size_mb || 0) * 1024 * 1024
 
@@ -612,19 +618,46 @@ export function useFileUpload() {
 
         if (validTasks.length === 0) return
 
-        const nextOptions = { ...options, signal, capabilities }
+        const driver = options?.driver || capabilities?.active_driver
+        const nextOptions = { ...options, driver, signal, capabilities }
+        // 旧后端不提供整个表单上限，按可配置的最小上限 1 MiB 拆分本地批次。
+        const localBodyBudget = (capabilities?.max_upload_body_mb || 1) * 1024 * 1024
+        const remaining: UploadTask[] = []
+        const uploadBatch = driver === 'local' ? runLocalBatchUpload : runDirectBatchUpload
+        let batch: UploadTask[] = []
+        let batchBytes = 0
+        const flushBatch = async () => {
+            if (!batch.length) return
+            if (batch.length === 1 || !(await uploadBatch(batch, nextOptions))) {
+                remaining.push(...batch)
+            }
+            batch = []
+            batchBytes = 0
+        }
 
-        if (await runLocalBatchUpload(validTasks, nextOptions)) {
-            return
+        for (const task of validTasks) {
+            if (signal.aborted) return
+            if (!capabilities || (options?.enableMultipart && capabilities.supports_multipart_upload && task.size > MULTIPART_THRESHOLD)) {
+                remaining.push(task)
+                continue
+            }
+            // 为每段文件名、MIME、boundary 和共享表单字段预留空间。
+            const bytes = task.size + new Blob([task.name]).size * 3 + 4096
+            const first = batch[0]
+            const differentTarget = first && (getTaskTargetFolderId(first, options) !== getTaskTargetFolderId(task, options) || getTaskVisibility(first, options) !== getTaskVisibility(task, options))
+            if (batch.length >= MAX_BATCH_FILES || (driver === 'local' && (batchBytes + bytes > localBodyBudget || differentTarget))) {
+                await flushBatch()
+            }
+            batch.push(task)
+            batchBytes += bytes
         }
-        if (await runDirectBatchUpload(validTasks, nextOptions)) {
-            return
-        }
+        await flushBatch()
+
         let cursor = 0
-        const workers = Array.from({ length: Math.min(MAX_PARALLEL_UPLOADS, validTasks.length) }, async () => {
-            while (cursor < validTasks.length) {
+        const workers = Array.from({ length: Math.min(MAX_PARALLEL_UPLOADS, remaining.length) }, async () => {
+            while (cursor < remaining.length) {
                 if (signal.aborted) break
-                const task = validTasks[cursor]
+                const task = remaining[cursor]
                 cursor += 1
                 try {
                     await uploadOneTask(task, nextOptions)
@@ -669,6 +702,7 @@ async function uploadMultipart(task: UploadTask, options?: UploadOptions) {
         mime_type: task.file.type || 'application/octet-stream',
         folder_id: options?.folderId,
         driver: options?.driver as StorageDriver,
+        is_public: options?.is_public,
         chunk_size: chunkSize,
         part_count: partCount,
     })
@@ -725,10 +759,13 @@ async function uploadMultipart(task: UploadTask, options?: UploadOptions) {
             partChunks.push({ index: i, start, end })
         }
 
+        const partsController = new AbortController()
+        const partsSignal = partsController.signal
+        const unlink = linkUploadAbort(options?.signal, partsController)
         let cursor = 0
+        let firstFailure: { error: unknown } | undefined
         const workers = Array.from({ length: Math.min(PART_CONCURRENCY, partChunks.length) }, async () => {
-            while (cursor < partChunks.length) {
-                if (options?.signal?.aborted) break
+            while (!partsSignal.aborted && cursor < partChunks.length) {
                 const chunk = partChunks[cursor]
                 cursor += 1
                 const presignedPart = presignedParts[chunk.index]
@@ -739,10 +776,12 @@ async function uploadMultipart(task: UploadTask, options?: UploadOptions) {
                 }
                 inflightLoaded.set(chunk.index, 0)
                 try {
-                    const response = await axios.put(presignedPart.upload_url, blob, {
+                    const response = await withStorageUploadTimeout(partsSignal, (uploadSignal, keepAlive) => axios.put(presignedPart.upload_url, blob, {
                         headers,
-                        signal: options?.signal,
+                        signal: uploadSignal,
                         onUploadProgress: (event) => {
+                            if (partsSignal.aborted) return
+                            keepAlive()
                             // event.loaded 是已上传字节数；event.total 在分片 PUT 中可能缺失，回退用 partSize
                             const total = event.total && event.total > 0 ? event.total : partSize
                             const loaded = Math.min(event.loaded || 0, total)
@@ -751,7 +790,7 @@ async function uploadMultipart(task: UploadTask, options?: UploadOptions) {
                             inflightLoaded.set(chunk.index, Math.min(normalized, partSize))
                             refreshProgress()
                         },
-                    })
+                    }))
                     const etag = (response.headers?.etag || '').replace(/^"|"$/g, '')
                     completedParts.push({ part_number: presignedPart.part_number, etag })
                     inflightLoaded.delete(chunk.index)
@@ -761,12 +800,19 @@ async function uploadMultipart(task: UploadTask, options?: UploadOptions) {
                     // 失败时清除该 part 的进行中字节，避免重试或终止时进度残留
                     inflightLoaded.delete(chunk.index)
                     refreshProgress()
-                    throw err
+                    firstFailure ??= { error: err }
+                    partsController.abort()
                 }
             }
         })
-        await Promise.all(workers)
+        try {
+            await Promise.all(workers)
+        } finally {
+            unlink()
+        }
 
+        // 先等所有在途 PUT 结束，再取消 OSS 会话，否则仍在上传的分片可能残留。
+        if (firstFailure) throw firstFailure.error
         if (isUploadCanceled(options)) throw new axios.CanceledError()
 
         completedParts.sort((a, b) => a.part_number - b.part_number)

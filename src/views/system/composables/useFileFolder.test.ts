@@ -15,6 +15,29 @@ vi.mock('@/modules/system/service', () => ({
 }))
 
 describe('file folder creation target', () => {
+    it('keeps the descending server order in the folder picker and current directory', async () => {
+        const folders = [
+            {
+                id: 2,
+                name: 'Priority',
+                sort: 20,
+                children: [
+                    { id: 8, parent_id: 2, sort: 10 },
+                    { id: 6, parent_id: 2, sort: 5 },
+                    { id: 7, parent_id: 2, sort: 5 },
+                ],
+            },
+            { id: 1, name: 'Archive', sort: 0 },
+        ] as SystemFileFolder[]
+        mocks.tree.mockResolvedValue(folders)
+        const flow = useFileFolder()
+        await flow.loadFolderTree()
+        expect(flow.folderSelectOptions.value[0].children?.map((f) => f.id)).toEqual([2, 1])
+        expect(flow.currentLevelFolders.value.map((f) => f.id)).toEqual([2, 1])
+        flow.handleFolderSelect(folders[0])
+        expect(flow.currentLevelFolders.value.map((f) => f.id)).toEqual([8, 6, 7])
+    })
+
     it('creating inside B keeps the current navigation and file query in A', async () => {
         const onSelectFolder = vi.fn()
         const folders = [
@@ -26,7 +49,7 @@ describe('file folder creation target', () => {
         const flow = useFileFolder({ onSelectFolder })
         await flow.loadFolderTree()
         flow.handleFolderSelect(folders[0])
-        await flow.handleFolderCommand('create', folders[1])
+        flow.openCreateFolderDialog(folders[1])
         expect(flow.selectedFolderId.value).toBe(1)
         expect(flow.folderPath.value.map((folder) => folder.name)).toEqual(['A'])
         expect(flow.currentLevelFolders.value.map((folder) => folder.name)).toEqual(['A child'])
@@ -34,14 +57,14 @@ describe('file folder creation target', () => {
         flow.showFolderDialog.value = false
         expect(onSelectFolder).toHaveBeenCalledExactlyOnceWith(1)
 
-        await flow.handleFolderCommand('create', folders[1])
+        flow.openCreateFolderDialog(folders[1])
         flow.folderForm.name = 'B child'
         await flow.submitFolderDialog()
         expect(mocks.create).toHaveBeenCalledWith({ name: 'B child', parent_id: 2 })
         expect(flow.selectedFolderId.value).toBe(1)
         expect(onSelectFolder).toHaveBeenCalledTimes(1)
 
-        flow.openFolderDialog('create')
+        flow.openCreateFolderDialog()
         expect(flow.folderForm.parent_id).toBe(1)
     })
 })

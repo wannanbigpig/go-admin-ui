@@ -70,7 +70,6 @@ const watermarkClass = computed(() => (settingStore.watermarkEnabled ? 'xl-layou
 </script>
 
 <style scoped lang="scss">
-@use '@/assets/styles/layout/index.scss' as *;
 
 .skip-link {
     position: absolute;
@@ -122,7 +121,6 @@ const watermarkClass = computed(() => (settingStore.watermarkEnabled ? 'xl-layou
     }
 
     :deep(.xl-header) {
-        position: sticky !important;
         z-index: 10 !important;
         border-bottom: 1px solid var(--el-color-info-light-8) !important;
         backdrop-filter: blur(4px) !important;

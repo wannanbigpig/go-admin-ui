@@ -20,6 +20,8 @@ export async function fetchMyExportSummary() {
         success: 0,
         failed: 0,
         canceled: 0,
+        timeout: 0,
+        interrupted: 0,
     })
 }
 

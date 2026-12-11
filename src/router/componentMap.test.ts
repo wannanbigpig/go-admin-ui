@@ -8,6 +8,7 @@ const backendMenuComponentKeys = [
     'permission:api',
     'permission:department',
     'permission:menuList',
+    'permission:position',
     'permission:role',
     'log:adminLogin',
     'log:request',
@@ -20,10 +21,16 @@ const backendMenuComponentKeys = [
     'system:taskStats',
     'product:index',
     'todo:index',
+    'work:orders',
+    'work:flows',
     'other:notFound',
 ]
 
 describe('componentMap', () => {
+    it('resolves the previous generator key to the same top-level view', () => {
+        expect(componentMap['login:index']).toBe(componentMap.login)
+    })
+
     it('should keep backend menu component keys mapped', () => {
         for (const key of backendMenuComponentKeys) {
             expect(componentMap[key], key).toBeTypeOf('function')

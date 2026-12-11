@@ -1,3 +1,4 @@
+import { SmsScene } from '@/constants/businessEnums'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
@@ -21,8 +22,8 @@ const payload = {
         },
     },
     routes: {
-        login_otp: { provider: 'aliyun', template: 'login_otp' },
-        todo_due: { provider: 'aliyun', template: 'todo_due' },
+        [SmsScene.login_otp]: { provider: 'aliyun', template: 'login_otp' },
+        [SmsScene.todo_due]: { provider: 'aliyun', template: 'todo_due' },
     },
     otp: { ttl_seconds: 300, resend_interval_seconds: 60, max_attempts: 5, ip_limit_per_10_minutes: 10, phone_daily_limit: 8, global_daily_limit: 1000 },
 }

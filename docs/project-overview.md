@@ -54,6 +54,21 @@ src
 
 ## 4. 核心业务模块
 
+### 工单与流程
+
+- `work:flows`（`/work/flows`）维护流程草稿、申请表单、适用部门与有序办理节点。预置请假、费用报销、采购和通用协作，绑定本组织的部门、人员或岗位后预览并发布。指定人员节点可配置备用岗位。主审批人失去办理资格后，同部门的合格备用人员可认领。已提交工单固定使用提交时的流程版本。
+- `work:orders`（`/work/orders`）提供「我发起的」「待我处理」「我已处理」「部门工单」及工单详情。部门视图单独授权。认领、指派、退回、驳回和通过按钮同时检查操作权限与当前工单返回的可执行动作。
+- 通知链接使用 `/work/orders?id=<工单 ID>`，打开详情及附件时向后端校验当前权限。被退回后可修改申请并重新提交，流转记录保留各轮表单和附件。
+
+### 文章与阅读
+
+- `content:article` 对应 `src/views/content/article/index.vue`。工作稿与发布版单独显示，编辑、审核和发布按部门、角色及岗位分配。提交审核和立即发布分别使用 `article:submit`、`article:publishImmediately`。立即发布时按已保存的阅读范围生效，自动审核结果和发布事件可在「流转与版本」查看。
+- `content:reader` 对应 `src/views/content/reader/index.vue`。阅读中心只显示已发布版本。默认公开，选择「归属部门」或「指定部门」后，发布时按该版本的读者范围生效。
+- `content:articleTags`（`/content/tags`）使用 `articleTag:*` 权限管理文章标签，`content:category`（`/content/categories`）使用 `articleCategory:*` 权限管理文章类目。`system:tag`（`/system/tags`）供拥有 `tag:*` 对应权限的跨业务管理员按业务类型管理同一批标签。三个入口复用 `TaxonomyManager`。接入其他业务时参见配套后端的 `docs/BUSINESS_TAGS.md`。
+- 编辑者通过文章的选项接口选择一个类目和多个启用的 `article` 标签。类目、标签的名称随修订保存，目录改名或停用后，当前发布版和历史稿继续展示原名称。阅读中心可点击可见文章的类目或标签筛选已发布内容。
+- 文章编辑预览和阅读共用 Markdown 渲染。上传的图片通过 `![说明](attachment:UUID)` 引用，实际图片和下载附件均由相应的文章读取接口校验访问权限。
+
+
 ### 权限与组织
 
 - `src/modules/auth`：登录、当前用户、菜单树、按钮权限提取与映射。

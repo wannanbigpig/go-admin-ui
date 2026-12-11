@@ -93,15 +93,43 @@ describe('composables/useListPage.ts', () => {
 
         await handleSortChange({ prop: 'created_at', order: 'ascending' })
         expect(query.page).toBe(1)
-        expect(fetcher).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, sort_by: 'created_at', sort_order: 'asc' }))
+        expect(fetcher).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, sort_by: 'created_at', sort_order: 1 }))
 
         await handleReset()
-        expect(fetcher).toHaveBeenLastCalledWith(expect.objectContaining({ sort_by: 'created_at', sort_order: 'asc' }))
+        expect(fetcher).toHaveBeenLastCalledWith(expect.objectContaining({ sort_by: 'created_at', sort_order: 1 }))
 
         await handleSortChange({ prop: 'created_at', order: null })
         expect(fetcher.mock.lastCall?.[0]).not.toHaveProperty('sort_by')
         await handleSortChange({ prop: 'unsafe_column', order: 'descending' })
         expect(fetcher.mock.lastCall?.[0]).not.toHaveProperty('sort_by')
+    })
+
+    it('仅手动查询使用 searchFetcher，分页、排序和重置继续使用默认请求', async () => {
+        const query = reactive({ page: 2, per_page: 10, keyword: ' old ' })
+        const fetcher = vi.fn(async (params: typeof query) => ({ list: [], total: 0, page: params.page }))
+        const searchFetcher = vi.fn(async (params: typeof query) => ({ list: [{ id: 1, name: 'updated' }], total: 1, page: params.page }))
+        const listPage = useListPage({
+            query,
+            fetcher,
+            searchFetcher,
+            sortFields: ['created_at'],
+            transformParams: (params) => ({ ...params, keyword: params.keyword.trim() }),
+            delayFirstFetch: false,
+        })
+
+        await listPage.getList()
+        expect(fetcher).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
+        listPage.pagination.pageChange(3)
+        expect(fetcher).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3 }))
+        await listPage.handleSortChange({ prop: 'created_at', order: 'descending' })
+        expect(fetcher).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, sort_order: 2 }))
+        await listPage.handleReset()
+        expect(fetcher).toHaveBeenCalledTimes(4)
+        expect(searchFetcher).not.toHaveBeenCalled()
+
+        await listPage.handleSearch()
+        expect(searchFetcher).toHaveBeenCalledExactlyOnceWith({ page: 1, per_page: 10, keyword: 'old', sort_by: 'created_at', sort_order: 2 })
+        expect(listPage.items.value).toEqual([{ id: 1, name: 'updated' }])
     })
 
     it('应支持 transformParams 与 handleReset', async () => {

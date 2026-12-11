@@ -303,6 +303,7 @@ const loadLoginOptions = async () => {
 }
 
 let smsCountdownTimer: ReturnType<typeof setInterval> | undefined
+let loginViewActive = true
 
 const clearSmsCountdown = () => {
     if (smsCountdownTimer) clearInterval(smsCountdownTimer)
@@ -328,39 +329,46 @@ const invalidateSmsChallenge = () => {
 
 const handleSendSmsCode = async (formEl: FormInstance | undefined) => {
     if (!formEl || smsSending.value || smsRetrySeconds.value > 0) return
+    const { countryCode, phoneNumber, captcha, captchaId } = loginForm
     loginError.value = ''
-    if (!/^[a-zA-Z0-9]{4}$/.test(loginForm.captcha)) {
-        loginError.value = loginForm.captcha ? t('login.captchaInvalid') : t('login.captchaRequired')
+    if (!/^[a-zA-Z0-9]{4}$/.test(captcha)) {
+        loginError.value = captcha ? t('login.captchaInvalid') : t('login.captchaRequired')
         return
     }
 
-    try {
-        await formEl.validateField(['countryCode', 'phoneNumber'])
-    } catch {
-        return
-    }
-
+    const isCurrentTarget = () => loginViewActive && loginMode.value === 'sms' && loginForm.countryCode === countryCode && loginForm.phoneNumber === phoneNumber
+    let requestSent = false
     smsSending.value = true
     try {
+        try {
+            await formEl.validateField(['countryCode', 'phoneNumber'])
+        } catch {
+            return
+        }
+        if (!isCurrentTarget() || loginForm.captchaId !== captchaId || loginForm.captcha !== captcha) return
+
+        requestSent = true
         const result = await sendLoginSmsCode({
-            country_code: loginForm.countryCode,
-            phone_number: loginForm.phoneNumber,
-            captcha: loginForm.captcha,
-            captcha_id: loginForm.captchaId,
+            country_code: countryCode,
+            phone_number: phoneNumber,
+            captcha,
+            captcha_id: captchaId,
         })
+        if (!isCurrentTarget()) return
         if (!result.challenge_id) throw new Error('短信验证码响应缺少 challenge_id')
         smsChallengeId.value = result.challenge_id
         startSmsCountdown(result.retry_after)
         loginForm.smsCode = ''
-        loginForm.captcha = ''
-        await refreshCaptcha()
         ElMessage.success(t('login.smsCodeSent'))
     } catch (error) {
-        loginError.value = t('login.sendSmsCodeFailed')
+        if (isCurrentTarget()) loginError.value = t('login.sendSmsCodeFailed')
         Logger.error('发送短信验证码失败:', error)
-        loginForm.captcha = ''
-        await refreshCaptcha()
     } finally {
+        // 即使当前号码已改变，已提交的图形验证码仍可能被消耗。
+        if (requestSent && loginViewActive && loginForm.captchaId === captchaId && !captchaLoading.value) {
+            loginForm.captcha = ''
+            await refreshCaptcha()
+        }
         smsSending.value = false
     }
 }
@@ -369,7 +377,7 @@ const handleSendSmsCode = async (formEl: FormInstance | undefined) => {
  * 处理登录
  */
 const handleLogin = async (formEl: FormInstance | undefined) => {
-    if (!formEl) return
+    if (!formEl || loginLoading.value) return
 
     if (loginMode.value === 'sms' && !smsChallengeId.value) {
         loginError.value = t('login.sendCodeFirst')
@@ -499,6 +507,7 @@ onMounted(() => {
     }
 })
 onBeforeUnmount(() => {
+    loginViewActive = false
     disposeShellParallax?.()
     clearSmsCountdown()
 })

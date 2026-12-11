@@ -19,8 +19,8 @@ vi.mock('@/stores/notification', () => {
 import { useNotificationStore } from '@/stores/notification'
 import ExportPanel from '@/views/system/components/ExportRecordsPanel.vue'
 
-const summary = { total: 5, pending: 2, running: 1, retrying: 1, success: 0, failed: 0, canceled: 1 }
-const row = { public_id: 'cf70a3fa-bd64-4ce8-8b9f-ffdc1b3b53a9', scene: 'request_log', status: 'running', progress: 10, total_count: 10 }
+const summary = { total: 8, pending: 2, running: 1, retrying: 1, success: 0, failed: 0, canceled: 1, timeout: 2, interrupted: 1 }
+const row = { public_id: 'cf70a3fa-bd64-4ce8-8b9f-ffdc1b3b53a9', scene: 1, status: 2, progress: 10, total_count: 10 }
 const options = {
     global: {
         plugins: [ElementPlus],
@@ -52,15 +52,44 @@ describe('export record workflow', () => {
             expect(cards[3].get('strong').text()).toBe('0')
             await cards[1].trigger('click')
             await flushPromises()
-            expect(mocks.exports).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'running' }))
+            expect(mocks.exports).toHaveBeenLastCalledWith(expect.objectContaining({ status: 2 }))
             await cards[3].trigger('click')
             await flushPromises()
-            expect(mocks.exports).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'failed' }))
+            expect(mocks.exports).toHaveBeenLastCalledWith(expect.objectContaining({ status: 4 }))
+            for (const [label, status, count] of [
+                ['system.task.exportStatusOptions.retrying', 6, 1],
+                ['system.task.options.status.timeout', 7, 2],
+                ['system.task.options.status.interrupted', 8, 1],
+            ] as const) {
+                const filter = wrapper.findAll('.export-status-filters button').find((button) => button.text().includes(label))!
+                expect(filter.text()).toContain(String(count))
+                await filter.trigger('click')
+                await flushPromises()
+                expect(mocks.exports).toHaveBeenLastCalledWith(expect.objectContaining({ status }))
+            }
         } finally {
             wrapper.unmount()
         }
     })
-    it('updates an open detail with the completed file after list refresh', async () => {
+    it('重试等待时收到运行进度，以服务端确认的执行状态为准', async () => {
+        vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+            cb(0)
+            return 0
+        })
+        mocks.exports.mockResolvedValue({ list: [{ ...row, status: 6, stage: 6 }], total: 1, summary })
+        const wrapper = mount(ExportPanel, { ...options, props: { active: false } })
+        try {
+            await flushPromises()
+            mocks.exports.mockClear()
+            useNotificationStore().exportProgressEvent = { public_id: row.public_id, status: 2, stage: 2, progress: 40, received_at: Date.now() }
+            await flushPromises()
+            expect(mocks.exports).toHaveBeenCalledOnce()
+            expect(wrapper.find('.el-table__body-wrapper').text()).toContain('system.task.exportStatusOptions.retrying')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+    it('终态实时事件刷新列表和打开的详情，并取得最终文件', async () => {
         vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
             cb(0)
             return 0
@@ -75,8 +104,8 @@ describe('export record workflow', () => {
                 .trigger('click')
             await flushPromises()
             expect(wrapper.find('.export-detail-drawer').exists()).toBe(true)
-            mocks.exports.mockResolvedValue({ list: [{ ...row, status: 'success', progress: 100, file_uuid: 'ready-file', file_name: 'ready.csv', download_ready: true }], total: 1, summary: { ...summary, success: 1 } })
-            useNotificationStore().exportFinishedTime = Date.now()
+            mocks.exports.mockResolvedValue({ list: [{ ...row, status: 3, progress: 100, file_uuid: 'ready-file', file_name: 'ready.csv', download_ready: true }], total: 1, summary: { ...summary, success: 1 } })
+            useNotificationStore().exportProgressEvent = { public_id: row.public_id, status: 3, stage: 10, received_at: Date.now() }
             await flushPromises()
             expect(wrapper.text()).toContain('100%')
             expect(wrapper.get('.export-detail-drawer').text()).toContain('system.task.exportStatusOptions.success')
@@ -104,7 +133,7 @@ describe('export record workflow', () => {
                 .trigger('click')
             await flushPromises()
             mocks.exports.mockResolvedValue({ list: [], total: 0, summary: { ...summary, success: 1 } })
-            mocks.detail.mockResolvedValue({ ...row, status: 'success', progress: 100, file_uuid: 'ready-file', file_name: 'completed.csv', download_ready: true })
+            mocks.detail.mockResolvedValue({ ...row, status: 3, progress: 100, file_uuid: 'ready-file', file_name: 'completed.csv', download_ready: true })
             useNotificationStore().exportFinishedTime++
             await flushPromises()
             expect(mocks.detail).toHaveBeenLastCalledWith(row.public_id)
@@ -120,7 +149,7 @@ describe('export record workflow', () => {
             cb(0)
             return 0
         })
-        const second = { ...row, public_id: 'different-public-id', status: 'success', file_uuid: 'second-file', file_name: 'second.csv', download_ready: true }
+        const second = { ...row, public_id: 'different-public-id', status: 3, file_uuid: 'second-file', file_name: 'second.csv', download_ready: true }
         mocks.exports.mockResolvedValue({ list: [{ ...row }, second], total: 2, summary })
         let resolveOld!: (value: unknown) => void
         mocks.detail

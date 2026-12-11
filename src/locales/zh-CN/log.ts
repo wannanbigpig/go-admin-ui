@@ -1,6 +1,11 @@
 export default {
     title: '日志管理',
     request: {
+        requestInfo: '请求信息',
+        terminalSession: '终端与会话',
+        requestData: '请求参数',
+        auditChanges: '审计变更',
+
         myPageDescription: '查看本人的操作结果与数据变更，跟踪近期活动。',
         pageDescription: '查询操作结果、执行耗时与审计变更，定位异常请求。',
         title: '操作日志',
@@ -79,10 +84,9 @@ export default {
         operationSummary: '操作说明',
         changeCount: '{count} 项变更',
         changeSummaryAt: '{time}，{changes}',
-        changeUpdated: '{label} 从 {before} 改为 {after}',
-        changeCreated: '{label} 设置为 {after}',
-        changeRemoved: '{label} 已移除（原值 {before}）',
-        changeProtected: '{label} 已更新',
+        changeUpdated: '从 {before} 改为 {after}',
+        changeRemoved: '已移除（原值 {before}）',
+        changeProtected: '已更新',
         changeOmitted: '另有 {count} 项变更未在个人日志中展示',
         changeUnknown: '本次操作更新了受保护的数据',
         changeUnknownField: '受保护字段',
@@ -95,6 +99,12 @@ export default {
         jwtId: 'JWT ID',
     },
     login: {
+        revokedState: '已撤销',
+
+        environment: '访问环境',
+        fingerprints: '会话指纹',
+        fingerprintHint: '仅展示令牌指纹，用于核对会话记录。',
+
         pageDescription: '查询账号登录、令牌刷新与会话撤销记录，排查登录异常。',
         title: '登录日志',
         username: '用户名',
@@ -113,6 +123,7 @@ export default {
         user_agent: 'User Agent',
         failReason: '失败原因',
         revoked: '是否撤销',
+        ownCredentialsChanged: '本人变更登录凭据（密码或手机号）',
         revokedReason: '撤销说明',
         type: '类型',
         time: '时间',
@@ -120,8 +131,8 @@ export default {
         refresh: '刷新',
         loginAction: '登录操作',
         sessionInfo: '会话信息',
-        accessToken: 'Access Token',
-        refreshToken: 'Refresh Token',
+        accessToken: 'Access Token 指纹',
+        refreshToken: 'Refresh Token 指纹',
         format: '格式化',
         restore: '还原',
     },

@@ -1,6 +1,9 @@
 import { defineComponent, h, isRef, reactive, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createI18n } from 'vue-i18n'
+import requestLogLocale from '@/locales/zh-CN/log'
+import { formatJson } from '@/modules/log/helpers'
 
 const mocks = vi.hoisted(() => ({
     mode: null as unknown,
@@ -9,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     getList: vi.fn().mockResolvedValue(undefined),
     handleReset: vi.fn().mockResolvedValue(undefined),
     getAdminUserOptions: vi.fn().mockResolvedValue([]),
+    formatJson: vi.fn<(value: string) => string>(),
     permissionBindings: [] as string[],
 }))
 
@@ -17,10 +21,8 @@ vi.mock('vue-i18n', async (importOriginal) => ({
     useI18n: () => ({
         t: (key: string, params?: Record<string, unknown>) => {
             if (key === 'log.request.changeSummaryAt') return `${params?.time}，${params?.changes}`
-            if (key === 'log.request.changeUpdated') return `${params?.label} 从 ${params?.before} 改为 ${params?.after}`
-            if (key === 'log.request.changeCreated') return `${params?.label} 设置为 ${params?.after}`
-            if (key === 'log.request.changeRemoved') return `${params?.label} 已移除（原值 ${params?.before}）`
-            if (key === 'log.request.changeProtected') return `${params?.label} 已更新`
+            if (key === 'log.request.changeProtected') return requestLogLocale.request.changeProtected
+            if (key === 'log.request.changeUnset') return requestLogLocale.request.changeUnset
             if (key === 'log.request.changeOmitted') return `另有 ${params?.count} 项变更未在个人日志中展示`
             if (key === 'log.request.changeCount') return `${params?.count} 项变更`
             if (key === 'log.request.changeSeparator') return '；'
@@ -52,16 +54,24 @@ vi.mock('@/modules/log/useRequestLogPage', () => ({
                 id: 1,
                 operation_name: 'detail',
                 jwt_id: 'private-jwt-id',
+                request_body: '{"value":"request-sample"}',
+                response_header: '{"Content-Type":"application/json"}',
                 response_body: 'private-response-body',
                 change_diff: '{"password":"raw-secret"}',
                 created_at: '2026-09-16 20:30:00',
                 change_summary: {
                     has_changes: true,
                     items: [
-                        { label: '状态', change_type: 'updated', before_text: '禁用', after_text: '启用' },
-                        { label: '密码', change_type: 'changed' },
-                        { label: '已删除文件（ID 8）', change_type: 'action' },
-                        { label: '角色名称', change_type: 'created', after_text: '但是' },
+                        { label: '状态', change_type: 2, before_text: '禁用', after_text: '启用' },
+                        { label: '密码', change_type: 4 },
+                        { label: '已删除文件（ID 8）', change_type: 5 },
+                        { label: '角色名称', change_type: 1, after_text: '但是' },
+                        { label: '手机号', change_type: 1, after_text: '未设置****' },
+                        { label: '手机号', change_type: 2, before_text: '138****8000', after_text: '未设置****' },
+                        { label: '邮箱', change_type: 2, before_text: '未设***', after_text: 'z***@example.com' },
+                        { label: '备用邮箱', change_type: 1 },
+                        { label: '邮箱', change_type: 3, before_text: 'z***@example.com' },
+                        { label: '昵称', change_type: 1, after_text: '未设***' },
                     ],
                     omitted_count: 1,
                 },
@@ -69,7 +79,7 @@ vi.mock('@/modules/log/useRequestLogPage', () => ({
             detailLoading: ref(false),
             activeCollapse: ref([]),
             exporting: ref(false),
-            formatJson: (value: string) => value,
+            formatJson: mocks.formatJson,
             formatIpAddress: vi.fn(),
             getMethodTagType: vi.fn(),
             getRequestKindTagType: vi.fn(),
@@ -88,6 +98,7 @@ vi.mock('@/modules/log/useRequestLogPage', () => ({
 }))
 vi.mock('@/utils/logger', () => ({ Logger: { error: vi.fn() } }))
 
+import { ElTabs, ElTabPane, ElTag } from 'element-plus'
 import RequestLogPage from './index.vue'
 
 const SlotStub = defineComponent({
@@ -117,8 +128,8 @@ const ProTableStub = defineComponent({
                         change_summary: {
                             has_changes: true,
                             items: [
-                                { label: '角色ID', change_type: 'created', after_text: '2' },
-                                { label: '角色名称', change_type: 'created', after_text: '但是' },
+                                { label: '角色ID', change_type: 1, after_text: '2' },
+                                { label: '角色名称', change_type: 1, after_text: '但是' },
                             ],
                             omitted_count: 0,
                         },
@@ -133,7 +144,7 @@ const ProTableStub = defineComponent({
                         operation_name: '刷新菜单权限缓存',
                         change_summary: {
                             has_changes: true,
-                            items: [{ label: '已刷新菜单权限缓存', change_type: 'action' }],
+                            items: [{ label: '已刷新菜单权限缓存', change_type: 5 }],
                             omitted_count: 0,
                         },
                     },
@@ -168,6 +179,7 @@ const EmptyStub = defineComponent({
 describe('personal request-log page', () => {
     beforeEach(() => {
         vi.clearAllMocks()
+        mocks.formatJson.mockImplementation(formatJson)
         mocks.mode = null
         mocks.routeQuery = { detail: '12', operator_account: 'another-user' }
         mocks.permissionBindings = []
@@ -177,7 +189,9 @@ describe('personal request-log page', () => {
         const wrapper = mount(RequestLogPage, {
             props: { mode: 'self' },
             global: {
+                plugins: [createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': { log: requestLogLocale } } })],
                 config: { warnHandler: vi.fn() },
+                components: { ElTabs, ElTabPane, ElTag },
                 directives: {
                     permission: { mounted: (_el, binding) => mocks.permissionBindings.push(binding.value) },
                     loading: () => undefined,
@@ -235,27 +249,41 @@ describe('personal request-log page', () => {
         ]) {
             expect(wrapper.findAll('dt').some((item) => item.text() === label)).toBe(false)
         }
-        for (const label of ['log.request.operationName', 'log.request.operationStatus', 'log.request.duration', 'common.labels.ipAddress', 'log.login.os', 'log.login.browser', 'log.request.createdAt']) {
+        for (const label of ['log.request.duration', 'common.labels.ipAddress', 'log.login.os', 'log.login.browser', 'log.request.createdAt']) {
             expect(wrapper.findAll('dt').some((item) => item.text() === label)).toBe(true)
         }
+        expect(wrapper.get('.detail-hero h3').text()).toBe('detail')
+        expect(wrapper.find('[aria-label="log.request.operationStatus"]').exists()).toBe(true)
         expect(wrapper.text()).not.toContain('log.request.export')
         expect(wrapper.text()).not.toContain('log.request.maskConfig')
         expect(wrapper.text()).not.toContain('private-jwt-id')
         expect(wrapper.text()).not.toContain('private-response-body')
         expect(wrapper.text()).not.toContain('raw-secret')
         expect(wrapper.findAll('[data-testid="self-list-summary"]').map((item) => item.text())).toEqual(['2 项变更', '已刷新菜单权限缓存'])
-        expect(wrapper.findAll('[data-testid="self-change-summary"] li').map((item) => item.text())).toEqual(['状态 从 禁用 改为 启用', '密码 已更新', '已删除文件（ID 8）', '角色名称 设置为 但是'])
+        expect(wrapper.findAll('[data-testid="self-change-summary"] li').map(({ element }) => Array.from(element.children, (child) => child.textContent?.trim()))).toEqual([
+            ['状态', '从 禁用 改为 启用'],
+            ['密码', '已更新'],
+            ['已删除文件（ID 8）'],
+            ['角色名称', '但是'],
+            ['手机号', '未设置'],
+            ['手机号', '从 138****8000 改为 未设置'],
+            ['邮箱', '从 未设置 改为 z***@example.com'],
+            ['备用邮箱', '未设置'],
+            ['邮箱', '已移除（原值 z***@example.com）'],
+            ['昵称', '未设***'],
+        ])
         expect(wrapper.text()).toContain('另有 1 项变更未在个人日志中展示')
         expect(mocks.getAdminUserOptions).not.toHaveBeenCalled()
         expect(mocks.openDetailDrawer).toHaveBeenCalledWith(expect.objectContaining({ id: 12 }))
     })
 
-    it('keeps the rendered controls in sync when mode changes', async () => {
+    it('formats admin details as tabs are opened and keeps controls in sync when mode changes', async () => {
         mocks.routeQuery = {}
         const wrapper = mount(RequestLogPage, {
             props: { mode: 'admin' },
             global: {
                 config: { warnHandler: vi.fn() },
+                components: { ElTabs, ElTabPane, ElTag },
                 directives: {
                     permission: { mounted: (_el, binding) => mocks.permissionBindings.push(binding.value) },
                     loading: () => undefined,
@@ -286,10 +314,25 @@ describe('personal request-log page', () => {
         expect(wrapper.find('[data-field="request_id"]').exists()).toBe(true)
         expect(wrapper.find('[data-field="base_url"]').exists()).toBe(true)
         expect(wrapper.findAll('dt').some((item) => item.text() === 'log.request.requestId')).toBe(true)
-        expect(wrapper.findAll('dt').some((item) => item.text() === 'log.request.operationApi')).toBe(true)
+        expect(wrapper.find('[aria-label="log.request.operationApi"]').exists()).toBe(true)
         expect((mocks.mode as { mode: { value: string } }).mode.value).toBe('admin')
         expect(mocks.permissionBindings).toEqual(expect.arrayContaining(['requestLog:export', 'requestLog:maskConfig', 'requestLog:detail']))
-        expect(wrapper.text()).toContain('raw-secret')
+
+        const requestTab = wrapper.get('[role="tab"][id$="-request"]')
+        const responseTab = wrapper.get('[role="tab"][id$="-response"]')
+        const auditTab = wrapper.get('[role="tab"][id$="-audit"]')
+        expect(requestTab.attributes('aria-selected')).toBe('true')
+        expect(mocks.formatJson.mock.calls).toEqual([['{"value":"request-sample"}']])
+        await responseTab.trigger('click')
+        const response = wrapper.get('[role="tabpanel"][id$="-response"]')
+        expect(response.isVisible()).toBe(true)
+        expect(response.findAll('pre').map((item) => item.text())).toEqual(['{\n  "Content-Type": "application/json"\n}', 'private-response-body'])
+        expect(mocks.formatJson).not.toHaveBeenCalledWith('{"password":"raw-secret"}')
+        await auditTab.trigger('click')
+        expect(wrapper.get('[role="tabpanel"][id$="-audit"]').text()).toContain('raw-secret')
+        await responseTab.trigger('click')
+        expect(response.isVisible()).toBe(true)
+        expect(response.text()).toContain('private-response-body')
 
         await wrapper.setProps({ mode: 'self' })
         await flushPromises()
@@ -299,7 +342,7 @@ describe('personal request-log page', () => {
         expect(wrapper.text()).not.toContain('private-jwt-id')
         expect(wrapper.text()).not.toContain('private-response-body')
         expect(wrapper.text()).not.toContain('raw-secret')
-        expect(wrapper.text()).not.toContain('角色名称 设置为 但是')
+        expect(wrapper.find('[data-testid="self-change-summary"]').exists()).toBe(false)
         expect(mocks.handleReset).toHaveBeenCalledTimes(1)
     })
 })

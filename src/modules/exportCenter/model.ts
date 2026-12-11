@@ -1,7 +1,6 @@
-import type { ExportRecord, ExportRecordQuery, ExportRecordSortBy, ExportRecordStatus, ExportTaskSubmitResult } from '@/types/exportCenter'
+import { isActiveRun } from '@/constants/businessEnums'
+import type { ExportRecord, ExportRecordQuery, ExportRecordStatus, ExportTaskSubmitResult } from '@/types/exportCenter'
 import type { ExportProgressRealtimeEvent } from '@/types/notification'
-
-export const ACTIVE_EXPORT_RECORD_STATUSES: ExportRecordStatus[] = ['pending', 'running', 'retrying']
 
 export function createExportRecordQuery(): ExportRecordQuery {
     return {
@@ -18,11 +17,12 @@ export function createExportRecordQuery(): ExportRecordQuery {
 export function resolveExportRecordSort(prop: string, order: 'ascending' | 'descending' | null) {
     if (!order) return { sort_by: null, sort_order: null }
     if (prop !== 'created_at' && prop !== 'finished_at' && prop !== 'file_size') return null
-    return { sort_by: prop as ExportRecordSortBy, sort_order: order === 'ascending' ? 'asc' as const : 'desc' as const }
+    const fields = { created_at: 1, finished_at: 2, file_size: 3 } as const
+    return { sort_by: fields[prop], sort_order: order === 'ascending' ? 1 as const : 2 as const }
 }
 
-export function isActiveExportRecordStatus(status?: string | null) {
-    return ACTIVE_EXPORT_RECORD_STATUSES.includes((status || '') as ExportRecordStatus)
+export function isActiveExportRecordStatus(status?: number | null) {
+    return isActiveRun(status)
 }
 
 export function hasActiveExportRecords(list: Array<Pick<ExportRecord, 'status'>>) {
@@ -44,7 +44,7 @@ export function getExportRecordProgressText(record: Pick<ExportRecord, 'processe
 }
 
 export function isExportRecordExpired(record: Pick<ExportRecord, 'file_expired' | 'file_expires_at'>, now = Date.now()) {
-    if (record.file_expired === true) return true
+    if (typeof record.file_expired === 'boolean') return record.file_expired
     if (!record.file_expires_at) return false
     const expiresAt = new Date(record.file_expires_at.replace(' ', 'T')).getTime()
     return Number.isFinite(expiresAt) && expiresAt <= now
@@ -58,7 +58,8 @@ export function canDownloadExportRecord(record: Pick<ExportRecord, 'file_uuid' |
 
 export function applyExportProgressEvent(records: ExportRecord[], event: ExportProgressRealtimeEvent) {
     return records.map((record) => {
-        if (record.public_id !== event.public_id) return record
+        // 实时进度属于一次执行，数据库已确认的终态只能由重新查询后的记录替换。
+        if (record.public_id !== event.public_id || (record.status && !isActiveRun(record.status))) return record
         return {
             ...record,
             status: (event.status || record.status) as ExportRecordStatus,

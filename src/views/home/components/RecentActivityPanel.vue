@@ -1,20 +1,14 @@
 <template>
-    <el-card shadow="never" class="recent-activity-card">
-        <template #header>
-            <div class="activity-card-header">
-                <div>
-                    <div class="activity-card-title">{{ t('home.dashboard.activityTitle') }}</div>
-                    <div class="activity-card-subtitle">{{ t('home.dashboard.activity.subtitle') }}</div>
-                </div>
-                <el-button v-if="canViewList" data-testid="activity-view-all" link type="primary" @click="emit('view-all')">
-                    {{ t('home.dashboard.activity.viewAll') }}
-                    <i-ep-arrow-right />
-                </el-button>
-            </div>
-        </template>
+    <section class="recent-activity-card" :aria-label="t('home.dashboard.activityTitle')">
+        <header class="activity-card-header">
+            <h3 class="activity-card-title">{{ t('home.dashboard.activityTitle') }}</h3>
+            <el-button v-if="canViewList" class="activity-view-all" data-testid="activity-view-all" link type="primary" @click="emit('view-all')">
+                {{ t('home.dashboard.activity.viewAll') }}
+            </el-button>
+        </header>
 
-        <div v-if="loading" class="activity-loading" aria-live="polite" aria-busy="true">
-            <el-skeleton v-for="index in 4" :key="index" animated class="activity-skeleton">
+        <div v-if="loading" class="activity-card-body activity-loading" aria-live="polite" aria-busy="true">
+            <el-skeleton v-for="index in 2" :key="index" animated class="activity-skeleton">
                 <template #template>
                     <div class="activity-skeleton-row">
                         <el-skeleton-item variant="circle" class="activity-skeleton-dot" />
@@ -27,12 +21,12 @@
             </el-skeleton>
         </div>
 
-        <div v-else-if="error" class="activity-error" role="status">
+        <div v-else-if="error" class="activity-card-body activity-error" role="status">
             <el-alert :title="t('home.dashboard.activity.loadFailed')" type="error" :closable="false" show-icon />
             <el-button link type="primary" @click="emit('retry')">{{ t('home.dashboard.activity.retry') }}</el-button>
         </div>
 
-        <ol v-else-if="activityViews.length" class="activity-list" aria-live="polite">
+        <ol v-else-if="activityViews.length" class="activity-card-body activity-list" aria-live="polite">
             <li v-for="item in activityViews" :key="item.key" class="activity-list-item">
                 <component
                     :is="canOpenActivity(item) ? 'button' : 'div'"
@@ -62,14 +56,11 @@
             </li>
         </ol>
 
-        <el-empty v-else :description="t('home.dashboard.activity.empty')">
-            <template #image>
-                <el-icon size="60" color="var(--el-text-color-placeholder)">
-                    <i-lucide-inbox />
-                </el-icon>
-            </template>
-        </el-empty>
-    </el-card>
+        <p v-else class="activity-card-body activity-empty" role="status">
+            <i-lucide-inbox aria-hidden="true" />
+            {{ t('home.dashboard.activity.empty') }}
+        </p>
+    </section>
 </template>
 
 <script setup lang="ts">
@@ -107,38 +98,49 @@ const openActivity = (item: DashboardActivityView) => {
 
 <style scoped lang="scss">
 .recent-activity-card {
-    height: 100%;
-
-    :deep(.el-card__header) {
-        padding: var(--xl-space-3) var(--xl-space-4);
-    }
-
-    :deep(.el-card__body) {
-        padding: 0;
-    }
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
 }
 
 .activity-card-header,
 .activity-title-row,
 .activity-entry,
 .activity-skeleton-row,
-.activity-error {
+.activity-error,
+.activity-empty {
     display: flex;
     align-items: center;
 }
 
 .activity-card-header {
+    flex: none;
     justify-content: space-between;
-    gap: var(--xl-space-3);
+    gap: var(--xl-space-2);
+    margin-bottom: var(--xl-space-1);
+}
+
+.activity-card-body {
+    min-block-size: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
 }
 
 .activity-card-title {
+    margin: 0;
     color: var(--el-text-color-primary);
+    font-size: var(--xl-font-sm);
     font-weight: 600;
 }
 
-.activity-card-subtitle {
-    margin-top: 3px;
+.activity-view-all {
+    flex: 0 0 auto;
+}
+
+.activity-empty {
+    gap: var(--xl-space-2);
+    margin: 0;
+    padding-block: var(--xl-space-2);
     color: var(--el-text-color-secondary);
     font-size: var(--xl-font-sm);
 }
@@ -155,9 +157,9 @@ const openActivity = (item: DashboardActivityView) => {
 
 .activity-entry {
     width: 100%;
-    min-height: 54px;
+    min-height: 48px;
     gap: var(--xl-space-2);
-    padding: var(--xl-space-2) var(--xl-space-4);
+    padding: var(--xl-space-2) 0;
     border: 0;
     background: transparent;
     color: inherit;
@@ -193,7 +195,6 @@ const openActivity = (item: DashboardActivityView) => {
 
     &.is-danger {
         background: var(--el-color-danger);
-        box-shadow: 0 0 0 4px var(--el-color-danger-light-9);
     }
 }
 
@@ -204,12 +205,14 @@ const openActivity = (item: DashboardActivityView) => {
 
 .activity-title-row {
     flex-wrap: wrap;
-    gap: var(--xl-space-2);
+    gap: var(--xl-space-1) var(--xl-space-2);
 }
 
 .activity-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--el-text-color-primary);
-    font-size: 14px;
+    font-size: var(--xl-font-sm);
     font-weight: 600;
     line-height: 1.5;
 }
@@ -224,10 +227,6 @@ const openActivity = (item: DashboardActivityView) => {
 .activity-arrow {
     flex: 0 0 auto;
     color: var(--el-text-color-placeholder);
-}
-
-.activity-loading {
-    padding: var(--xl-space-2) var(--xl-space-4);
 }
 
 .activity-skeleton {
@@ -252,8 +251,8 @@ const openActivity = (item: DashboardActivityView) => {
 
 .activity-error {
     justify-content: space-between;
-    gap: var(--xl-space-3);
-    padding: var(--xl-space-4);
+    gap: var(--xl-space-2);
+    padding-block: var(--xl-space-2);
 }
 
 @media (max-width: 767px) {
@@ -264,7 +263,7 @@ const openActivity = (item: DashboardActivityView) => {
     .activity-entry {
         align-items: flex-start;
         flex-wrap: wrap;
-        padding: var(--xl-space-3);
+        padding-block: var(--xl-space-2);
     }
 
     .activity-main {

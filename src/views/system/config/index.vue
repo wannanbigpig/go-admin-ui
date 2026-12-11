@@ -4,88 +4,101 @@
         <el-tabs v-if="visibleTabs.length" v-model="activeTab" class="xl-container xl-tabs xl-m-bottom-16">
             <el-tab-pane v-for="tab in visibleTabs" :key="tab.name" :label="tab.label" :name="tab.name">
                 <template v-if="activeTab === tab.name">
-                <div v-if="activeTab === 'normal' && checkPermission('sysConfig:list')">
-                    <xl-pro-table :search-model="queryWhere" :columns="columns" :loading="loading" :data="configList" :pagination="pagination" :search-max-show="4" @search="onSearch" @reset="handleReset" @sort-change="handleSortChange">
-                        <template #actions>
-                            <xl-action-button v-permission="'sysConfig:add'" code="sysConfig:add" type="primary" :show-icon="false" @click="openCreateDrawer" />
-                            <xl-action-button v-permission="'sysConfig:refresh'" code="sysConfig:refresh" type="default" :show-icon="false" :loading="refreshing" @click="handleRefreshCache" />
-                        </template>
-                        <template #operation>
-                            <el-table-column width="140" :label="t('common.labels.operation')" align="center" fixed="right">
-                                <template #default="scope">
-                                    <xl-action-buttons :buttons="actionButtons" :scope="scope" />
-                                </template>
-                            </el-table-column>
-                        </template>
-                    </xl-pro-table>
+                    <div v-if="activeTab === 'normal' && checkPermission('sysConfig:list')">
+                        <xl-pro-table
+                            :search-model="queryWhere"
+                            :columns="columns"
+                            :loading="loading"
+                            :data="configList"
+                            :pagination="pagination"
+                            :search-max-show="4"
+                            @search="onSearch"
+                            @reset="handleReset"
+                            @sort-change="handleSortChange"
+                        >
+                            <template #actions>
+                                <xl-action-button v-permission="'sysConfig:add'" code="sysConfig:add" type="primary" :show-icon="false" @click="openCreateDrawer" />
+                                <xl-action-button v-permission="'sysConfig:refresh'" code="sysConfig:refresh" type="default" :show-icon="false" :loading="refreshing" @click="handleRefreshCache" />
+                            </template>
+                            <template #operation>
+                                <el-table-column width="140" :label="t('common.labels.operation')" align="center" fixed="right">
+                                    <template #default="scope">
+                                        <xl-action-buttons :buttons="actionButtons" :scope="scope" />
+                                    </template>
+                                </el-table-column>
+                            </template>
+                        </xl-pro-table>
+                    </div>
 
-                    <xl-drawer v-model="showDrawer" :title="formTitle" :formRef="formRef" :onConfirm="submitForm" :isSubmitting="submitting" size="md">
-                        <el-form ref="formRef" :model="formData" :rules="formRules" label-width="auto">
-                            <el-form-item :label="t('system.config.key')" prop="config_key">
-                                <el-input v-model.trim="formData.config_key" :disabled="isEditMode" />
-                            </el-form-item>
-                            <el-form-item :label="t('system.config.name')" prop="config_name_i18n">
-                                <xl-i18n-input v-model="formData.config_name_i18n" show-tip />
-                            </el-form-item>
-                            <el-row :gutter="16">
-                                <el-col :span="12">
-                                    <el-form-item :label="t('system.config.valueType')" prop="value_type">
-                                        <el-select v-model="formData.value_type">
-                                            <el-option v-for="item in valueTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
-                                        </el-select>
-                                    </el-form-item>
-                                </el-col>
-                                <el-col :span="12">
-                                    <el-form-item :label="t('system.config.groupCode')" prop="group_code">
-                                        <el-input v-model.trim="formData.group_code" />
-                                    </el-form-item>
-                                </el-col>
-                            </el-row>
-                            <el-form-item :label="t('system.config.value')" prop="config_value">
-                                <el-input v-model="formData.config_value" type="textarea" :rows="4" />
-                            </el-form-item>
-                            <el-row :gutter="16">
-                                <el-col :span="8">
-                                    <el-form-item :label="t('system.config.sensitive')" prop="is_sensitive">
-                                        <el-switch v-model="formData.is_sensitive" :active-value="1" :inactive-value="0" />
-                                    </el-form-item>
-                                </el-col>
-                                <el-col :span="8">
-                                    <el-form-item :label="t('common.labels.status')" prop="status">
-                                        <el-switch v-model="formData.status" :active-value="1" :inactive-value="0" />
-                                    </el-form-item>
-                                </el-col>
-                                <el-col :span="8">
-                                    <el-form-item :label="t('common.labels.sort')" prop="sort">
-                                        <el-input-number v-model="formData.sort" :min="0" :step="10" style="width: 100%" />
-                                    </el-form-item>
-                                </el-col>
-                            </el-row>
-                            <el-form-item :label="t('common.labels.description')" prop="remark">
-                                <el-input v-model.trim="formData.remark" type="textarea" :rows="3" maxlength="255" show-word-limit />
-                            </el-form-item>
-                        </el-form>
-                    </xl-drawer>
-                </div>
+                    <div v-if="activeTab === 'storage' && checkPermission('storage:config')">
+                        <system-storage-config-panel embedded />
+                    </div>
 
-                <div v-if="activeTab === 'storage' && checkPermission('storage:config')">
-                    <system-storage-config-panel />
-                </div>
+                    <div v-if="activeTab === 'sms' && checkPermission('sms:config')">
+                        <sms-config-panel embedded />
+                    </div>
 
-                <div v-if="activeTab === 'sms' && checkPermission('sms:config')">
-                    <sms-config-panel />
-                </div>
-
-                <div v-if="activeTab === 'audit_mask' && checkPermission('requestLog:maskConfig')">
-                    <request-log-mask-config-panel />
-                </div>
+                    <div v-if="activeTab === 'audit_mask' && checkPermission('requestLog:maskConfig')">
+                        <request-log-mask-config-panel embedded />
+                    </div>
                 </template>
             </el-tab-pane>
         </el-tabs>
+        <xl-drawer v-if="checkPermission('sysConfig:list')" v-model="showDrawer" :title="formTitle" :formRef="formRef" :onConfirm="submitForm" :isSubmitting="submitting" size="md">
+            <el-form ref="formRef" :model="formData" :rules="formRules" label-width="auto">
+                <el-form-item :label="t('system.config.key')" prop="config_key">
+                    <el-input v-model.trim="formData.config_key" :disabled="isEditMode" />
+                </el-form-item>
+                <el-form-item :label="t('system.config.name')" prop="config_name_i18n">
+                    <xl-i18n-input v-model="formData.config_name_i18n" show-tip />
+                </el-form-item>
+                <el-row :gutter="16">
+                    <el-col :span="12">
+                        <el-form-item :label="t('system.config.valueType')" prop="value_type">
+                            <el-select v-model="formData.value_type">
+                                <el-option v-for="item in valueTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+                            </el-select>
+                        </el-form-item>
+                    </el-col>
+                    <el-col :span="12">
+                        <el-form-item :label="t('system.config.groupCode')" prop="group_code">
+                            <el-input v-model.trim="formData.group_code" />
+                        </el-form-item>
+                    </el-col>
+                </el-row>
+                <el-form-item :label="t('system.config.value')" prop="config_value">
+                    <el-input v-model="formData.config_value" type="textarea" :rows="4" />
+                </el-form-item>
+                <el-row :gutter="16">
+                    <el-col :span="8">
+                        <el-form-item :label="t('system.config.sensitive')" prop="is_sensitive">
+                            <el-switch v-model="formData.is_sensitive" :active-value="1" :inactive-value="0" />
+                        </el-form-item>
+                    </el-col>
+                    <el-col :span="8">
+                        <el-form-item :label="t('common.labels.status')" prop="status">
+                            <el-switch v-model="formData.status" :active-value="1" :inactive-value="0" />
+                        </el-form-item>
+                    </el-col>
+                    <el-col :span="8">
+                        <el-form-item :label="t('common.labels.sort')" prop="sort">
+                            <el-input-number v-model="formData.sort" :min="0" :step="10" style="width: 100%" />
+                        </el-form-item>
+                    </el-col>
+                </el-row>
+                <el-form-item :label="t('system.config.visibility')" prop="is_visible">
+                    <el-switch v-model="formData.is_visible" :active-value="1" :inactive-value="0" />
+                </el-form-item>
+                <el-form-item :label="t('common.labels.description')" prop="remark">
+                    <el-input v-model.trim="formData.remark" type="textarea" :rows="3" maxlength="255" show-word-limit />
+                </el-form-item>
+            </el-form>
+        </xl-drawer>
     </div>
 </template>
 
 <script setup lang="ts">
+import { ConfigType, enumKey } from '@/constants/businessEnums'
 import PageHeading from '@/components/pageHeading/index.vue'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
@@ -112,7 +125,7 @@ import { Logger } from '@/utils/logger'
 import { CONFIRM_DIALOG_TITLE } from '@/constants/messages'
 import { useRoute, useRouter } from 'vue-router'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { checkPermission, getButtonInfoFull } = usePermission()
 const route = useRoute()
 const router = useRouter()
@@ -134,10 +147,10 @@ const { options: commonStatusOptions, tagMap: commonStatusTagMap, load: loadComm
 const { tagMap: yesNoTagMap, load: loadYesNoOptions } = useDictOptions(SYSTEM_DICT_TYPES.yesNo, yesNoFallbackOptions)
 
 const valueTypeOptions = [
-    { label: 'string', value: 'string' },
-    { label: 'number', value: 'number' },
-    { label: 'bool', value: 'bool' },
-    { label: 'json', value: 'json' },
+    { label: 'string', value: ConfigType.string },
+    { label: 'number', value: ConfigType.number },
+    { label: 'bool', value: ConfigType.bool },
+    { label: 'json', value: ConfigType.json },
 ]
 
 /* eslint-disable prefer-const */
@@ -172,7 +185,7 @@ const formData = reactive({
     config_key: '',
     config_name_i18n: createLocaleTextMap(),
     config_value: '',
-    value_type: 'string',
+    value_type: ConfigType.string as number,
     group_code: '',
     is_sensitive: 0,
     is_visible: 1,
@@ -218,13 +231,25 @@ const buildConfigPayload = (): SystemConfigPayload => ({
     remark: formData.remark,
 })
 
+let detailRequest = 0
+watch(
+    showDrawer,
+    (opened) => {
+        if (!opened) {
+            detailRequest++
+        }
+    },
+    { flush: 'sync' }
+)
+
 const resetForm = () => {
+    detailRequest++
     currentId.value = null
     Object.assign(formData, {
         config_key: '',
         config_name_i18n: createLocaleTextMap(),
         config_value: '',
-        value_type: 'string',
+        value_type: ConfigType.string as number,
         group_code: '',
         is_sensitive: 0,
         is_visible: 1,
@@ -238,21 +263,25 @@ const resetForm = () => {
     })
 }
 
-const openCreateDrawer = () => {
+const openCreateDrawer = async () => {
     resetForm()
     showDrawer.value = true
+    await nextTick()
+    formRef.value?.setInitialValues(formData)
 }
 
 const openEditDrawer = async (row: SystemConfig) => {
     resetForm()
-    currentId.value = row.id
+    const request = detailRequest
     try {
         const detail = await fetchSystemConfigDetail(row.id)
+        if (request !== detailRequest || String(detail.id) !== String(row.id)) return
+        currentId.value = row.id
         Object.assign(formData, {
             config_key: detail.config_key || '',
-            config_name_i18n: mergeI18nField(detail as unknown as Record<string, unknown>, 'config_name_i18n'),
+            config_name_i18n: mergeI18nField(detail as unknown as Record<string, unknown>, 'config_name_i18n', undefined, locale.value),
             config_value: detail.config_value || '',
-            value_type: detail.value_type || 'string',
+            value_type: detail.value_type || ConfigType.string,
             group_code: detail.group_code || '',
             is_sensitive: Number(detail.is_sensitive || 0),
             is_visible: Number(detail.is_visible ?? 1),
@@ -262,6 +291,8 @@ const openEditDrawer = async (row: SystemConfig) => {
             remark: detail.remark || '',
         })
         showDrawer.value = true
+        await nextTick()
+        formRef.value?.setInitialValues(formData)
     } catch (error) {
         Logger.error('获取系统参数详情失败:', error)
     }
@@ -356,7 +387,7 @@ const columns = computed<ProTableColumns<SystemConfig>>(() => [
         search: { type: 'input', placeholder: t('system.config.namePlaceholder'), span: 5 },
     },
     { prop: 'config_value', h_label: t('system.config.value'), minWidth: 220, overflow: true },
-    { prop: 'value_type', h_label: t('system.config.valueType'), width: 100, align: 'center' },
+    { prop: 'value_type', formatter: (row: SystemConfig) => enumKey(ConfigType, row.value_type) || '-', h_label: t('system.config.valueType'), width: 100, align: 'center' },
     {
         prop: 'group_code',
         sortable: 'custom',
@@ -386,6 +417,23 @@ const columns = computed<ProTableColumns<SystemConfig>>(() => [
             type: 'select',
             placeholder: t('common.placeholders.selectStatus'),
             options: commonStatusOptions.value,
+            span: 5,
+        },
+    },
+    {
+        prop: 'is_visible',
+        h_label: t('system.config.visibility'),
+        label: t('system.config.visibility'),
+        width: 100,
+        align: 'center',
+        type: 'tag',
+        tag: { '1': { text: t('system.config.visible'), type: 'success' }, '0': { text: t('system.config.hidden'), type: 'info' } },
+        search: {
+            type: 'select',
+            options: [
+                { label: t('system.config.visible'), value: 1 },
+                { label: t('system.config.hidden'), value: 0 },
+            ],
             span: 5,
         },
     },

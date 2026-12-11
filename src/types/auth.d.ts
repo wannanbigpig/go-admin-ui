@@ -10,8 +10,12 @@ export interface UserPermission {
     type: 'menu' | 'button' | number
     icon?: string
     path?: string
+    full_path?: string
     component_key?: string
     redirect?: string
+    animate_enter?: string
+    animate_leave?: string
+    animate_duration?: number
     is_show: number | boolean
     is_auth?: number | boolean
     is_new_window?: number | boolean
@@ -28,6 +32,9 @@ export interface UserInfo {
     username: string
     nickname: string
     avatar?: string
+    can_bind_direct_roles?: boolean
+    can_bind_department_roles?: boolean
+    is_super_admin?: number
     role_ids?: number[]
     dept_id?: number
     created_at?: string
@@ -39,6 +46,7 @@ export interface UserInfo {
  * Token 响应结果
  */
 export interface TokenResult {
+    previous_session_id?: string
     access_token: string
     token_type: 'Bearer'
     expires_at: number
@@ -96,7 +104,7 @@ export interface ProfileSecurityOptions {
 }
 
 export interface ProfileCodePayload {
-    purpose: 'phone' | 'password'
+    purpose: 1 | 2
     country_code?: string
     phone_number?: string
     current_password?: string

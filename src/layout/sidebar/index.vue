@@ -7,11 +7,11 @@
     <xl-sidebar-menu :collapsed="mobile ? false : undefined" @navigate="$emit('navigate')" />
 </template>
 
-<script setup>
+<script setup lang="ts">
 import XlLogo from './logo.vue'
 import XlCollapseBtn from './collapseBtn.vue'
 import XlSidebarMenu from './sidebarMenu.vue'
 
-defineProps({ mobile: Boolean })
-defineEmits(['navigate'])
+defineProps<{ mobile?: boolean }>()
+defineEmits<{ navigate: [] }>()
 </script>

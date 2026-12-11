@@ -2,6 +2,8 @@ export interface ApiPermission {
     id: number | string
     code: string
     name: string
+    name_zh_cn?: string
+    description_zh_cn?: string
     route: string
     method: string
     is_auth: number

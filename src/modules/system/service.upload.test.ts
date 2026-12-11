@@ -13,7 +13,7 @@ vi.mock('@/api/system', () => ({
 
 vi.mock('@/api/log', () => ({}))
 
-import { invalidateSystemFileUploadDriverCache, resolveSystemFileUploadDriver, uploadSystemFiles } from '@/modules/system/service'
+import { fetchSystemFileUploadOptions, invalidateSystemFileUploadDriverCache, resolveSystemFileUploadDriver, uploadSystemFiles } from '@/modules/system/service'
 
 describe('modules/system/service upload', () => {
     beforeEach(() => {
@@ -34,6 +34,12 @@ describe('modules/system/service upload', () => {
         await expect(resolveSystemFileUploadDriver()).resolves.toBe('local')
 
         expect(hoisted.getSystemFileUploadOptions).toHaveBeenCalledTimes(1)
+    })
+
+    it('observes a new limit at the beginning of the next upload batch', async () => {
+        expect((await fetchSystemFileUploadOptions()).max_file_size_mb).toBe(20)
+        hoisted.getSystemFileUploadOptions.mockResolvedValue({ active_driver: 'local', max_file_size_mb: 40 })
+        expect((await fetchSystemFileUploadOptions(true)).max_file_size_mb).toBe(40)
     })
 
     it('passes AbortSignal through to the local batch axios request', async () => {

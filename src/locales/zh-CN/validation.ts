@@ -46,7 +46,7 @@ export default {
         codeInputRequired: '请输入角色标识',
         formName: '角色表单',
         invalidRow: '无效的行数据',
-        readonlySuperAdmin: '超级管理员角色为只读，不允许编辑',
+        menuTreeIncomplete: '授权菜单有更新，请重新打开角色编辑页加载完整权限。',
         customDeptRequired: '自定义数据权限至少选择一个部门',
     },
     menu: {

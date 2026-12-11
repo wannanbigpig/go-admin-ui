@@ -8,13 +8,13 @@
     </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { useSettingStore } from '@/stores/setting'
 import { computed } from 'vue'
 
 // ==================== Store ====================
 const settingStore = useSettingStore()
-const props = defineProps({ collapsed: { type: Boolean, default: undefined } })
+const props = withDefaults(defineProps<{ collapsed?: boolean }>(), { collapsed: undefined })
 const isCollapsed = computed(() => props.collapsed ?? settingStore.isCollapse)
 </script>
 

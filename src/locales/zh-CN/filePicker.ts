@@ -8,7 +8,7 @@ export default {
     dropUploadTitle: '拖拽文件到这里上传',
     dropUploadTip: '支持多文件并行上传，每个文件独立显示进度',
     dropUploadImageTitle: '拖拽图片到这里上传',
-    dropUploadImageTip: '当前仅用于头像选择，上传后本次只会使用一张图片',
+    dropUploadImageTip: '请选择或上传一张图片',
     dropUploadSingleFileTip: '当前仅支持单文件选择，上传后本次只会使用一个文件',
     singleImageOnlyNotice: '当前仅支持选择一张图片，本次将使用第一张有效图片',
     singleFileOnlyNotice: '当前仅支持选择一个文件，本次将使用第一个有效文件',

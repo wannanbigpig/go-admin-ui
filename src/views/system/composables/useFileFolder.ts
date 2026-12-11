@@ -3,29 +3,18 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Logger } from '@/utils/logger'
 import type { SystemFileFolder } from '@/types/system'
-import { fetchSystemFileFolderTree, addSystemFileFolder, modifySystemFileFolder, removeSystemFileFolder, fetchSystemFileFolderStats } from '@/modules/system/service'
+import { fetchSystemFileFolderTree, addSystemFileFolder } from '@/modules/system/service'
 
 export const ROOT_FOLDER_KEY = '__root__'
 export type FolderTreeNode = SystemFileFolder & { isRoot?: boolean; children?: FolderTreeNode[] }
 
-export function useFileFolder(options?: { onSelectFolder?: (folderId: number | string | null) => void; onFolderDeleted?: (folderId: number | string) => void; onFolderMove?: (folder: SystemFileFolder) => void }) {
+export function useFileFolder(options?: { onSelectFolder?: (folderId: number | string | null) => void; includeHidden?: () => boolean }) {
     const { t } = useI18n()
     const folderTree = ref<SystemFileFolder[]>([])
     const selectedFolderId = ref<number | string | null>(null)
     const showFolderDialog = ref(false)
     const folderSubmitting = ref(false)
-    const folderDialogMode = ref<'create' | 'rename'>('create')
-    const activeFolder = ref<SystemFileFolder | null>(null)
-
-    // 文件夹删除确认弹窗状态
-    const showFolderDeleteDialog = ref(false)
-    const folderDeleteLoading = ref(false)
-    const folderDeleteName = ref('')
-    const folderDeleteWarning = ref('')
-    const pendingDeleteFolder = ref<SystemFileFolder | null>(null)
-
-    const folderForm = reactive<{ id?: number | string; parent_id?: number | string | null; name: string }>({
-        id: undefined,
+    const folderForm = reactive<{ parent_id?: number | string | null; name: string }>({
         parent_id: null,
         name: '',
     })
@@ -46,7 +35,7 @@ export function useFileFolder(options?: { onSelectFolder?: (folderId: number | s
         },
     ])
 
-    const folderDialogTitle = computed(() => (folderDialogMode.value === 'create' ? t('system.file.createFolder') : t('system.file.renameFolder')))
+    const folderDialogTitle = computed(() => t('system.file.createFolder'))
 
     const currentLevelFolders = computed(() => {
         if (selectedFolderId.value === null || selectedFolderId.value === ROOT_FOLDER_KEY) {
@@ -87,32 +76,15 @@ export function useFileFolder(options?: { onSelectFolder?: (folderId: number | s
         return path
     })
 
-    const confirmDeleteFolder = async () => {
-        const folder = pendingDeleteFolder.value
-        if (!folder) return
-        folderDeleteLoading.value = true
-        try {
-            await removeSystemFileFolder(folder.id)
-            ElMessage.success(t('common.result.deleteSuccess'))
-            showFolderDeleteDialog.value = false
-            if (selectedFolderId.value === folder.id) {
-                selectedFolderId.value = null
-            }
-            options?.onFolderDeleted?.(folder.id)
-            await loadFolderTree()
-        } catch (error) {
-            Logger.error('删除文件目录失败:', error)
-        } finally {
-            folderDeleteLoading.value = false
-        }
-    }
-
+    let folderRequest = 0
     const loadFolderTree = async () => {
+        const request = ++folderRequest
         try {
-            folderTree.value = await fetchSystemFileFolderTree()
+            const folders = await fetchSystemFileFolderTree(options?.includeHidden?.())
+            if (request === folderRequest) folderTree.value = folders
         } catch (error) {
             Logger.error('获取文件目录树失败:', error)
-            folderTree.value = []
+            if (request === folderRequest) folderTree.value = []
         }
     }
 
@@ -121,36 +93,22 @@ export function useFileFolder(options?: { onSelectFolder?: (folderId: number | s
         options?.onSelectFolder?.(selectedFolderId.value)
     }
 
-    const openFolderDialog = (mode: 'create' | 'rename', folder?: SystemFileFolder) => {
-        folderDialogMode.value = mode
-        activeFolder.value = folder || null
-        folderForm.id = mode === 'rename' ? folder?.id : undefined
-        folderForm.parent_id = mode === 'create' ? (folder?.id ?? selectedFolderId.value) : (folder?.parent_id ?? null)
-        folderForm.name = mode === 'rename' ? folder?.name || '' : ''
+    const openCreateFolderDialog = (folder?: SystemFileFolder) => {
+        folderForm.parent_id = folder?.id ?? selectedFolderId.value
+        folderForm.name = ''
         showFolderDialog.value = true
     }
 
     const submitFolderDialog = async () => {
+        if (folderSubmitting.value) return
         if (!folderForm.name.trim()) {
             ElMessage.warning(t('system.file.folderNameRequired'))
             return
         }
         folderSubmitting.value = true
         try {
-            if (folderDialogMode.value === 'rename' && folderForm.id) {
-                await modifySystemFileFolder({
-                    id: folderForm.id,
-                    name: folderForm.name.trim(),
-                    parent_id: normalizeFolderId(folderForm.parent_id),
-                })
-                ElMessage.success(t('common.result.editSuccess'))
-            } else {
-                await addSystemFileFolder({
-                    name: folderForm.name.trim(),
-                    parent_id: normalizeFolderId(folderForm.parent_id),
-                })
-                ElMessage.success(t('common.result.addSuccess'))
-            }
+            await addSystemFileFolder({ name: folderForm.name.trim(), parent_id: normalizeFolderId(folderForm.parent_id) })
+            ElMessage.success(t('common.result.addSuccess'))
             showFolderDialog.value = false
             await loadFolderTree()
         } catch (error) {
@@ -160,46 +118,11 @@ export function useFileFolder(options?: { onSelectFolder?: (folderId: number | s
         }
     }
 
-    const handleFolderCommand = async (command: string, folder: SystemFileFolder) => {
-        if (command === 'create') {
-            openFolderDialog('create', folder)
-            return
-        }
-        if (command === 'rename') {
-            openFolderDialog('rename', folder)
-            return
-        }
-        if (command === 'move') {
-            options?.onFolderMove?.(folder)
-            return
-        }
-        if (command === 'delete') {
-            try {
-                const stats = await fetchSystemFileFolderStats(folder.id)
-                if (stats.file_count > 0 || stats.child_folder_count > 0) {
-                    folderDeleteWarning.value = t('system.file.deleteFolderCascadeConfirm', {
-                        fileCount: stats.file_count,
-                        folderCount: stats.child_folder_count,
-                    })
-                } else {
-                    folderDeleteWarning.value = t('system.file.deleteFolderConfirm')
-                }
-                folderDeleteName.value = folder.name
-                pendingDeleteFolder.value = folder
-                showFolderDeleteDialog.value = true
-            } catch (error) {
-                Logger.error('获取目录统计信息失败:', error)
-            }
-        }
-    }
-
     return {
         folderTree,
         selectedFolderId,
         showFolderDialog,
         folderSubmitting,
-        folderDialogMode,
-        activeFolder,
         folderForm,
         folderSelectOptions,
         folderDialogTitle,
@@ -207,14 +130,8 @@ export function useFileFolder(options?: { onSelectFolder?: (folderId: number | s
         folderPath,
         loadFolderTree,
         handleFolderSelect,
-        openFolderDialog,
+        openCreateFolderDialog,
         submitFolderDialog,
-        handleFolderCommand,
         normalizeFolderId,
-        showFolderDeleteDialog,
-        folderDeleteLoading,
-        folderDeleteName,
-        folderDeleteWarning,
-        confirmDeleteFolder,
     }
 }

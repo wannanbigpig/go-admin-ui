@@ -1,124 +1,116 @@
 <template>
-    <el-drawer v-model="visible" :title="t('system.file.detailTitle')" direction="rtl" size="var(--xl-drawer-md)" @close="emit('update:modelValue', false)">
+    <el-drawer v-model="visible" class="xl-detail-drawer" :title="t('system.file.detailTitle')" direction="rtl" size="var(--xl-drawer-md)" destroy-on-close @close="emit('update:modelValue', false)">
         <div v-loading="loading" :element-loading-text="t('system.file.loadingText')" class="detail-container">
             <template v-if="file">
-                <!-- 顶部文件概览 -->
-                <div class="file-detail-header">
-                    <div class="header-icon">
+                <DetailHero :title="file.origin_name || '-'" :subtitle="isFolderDetail(file) ? t('system.file.folders') : `${String(file.ext || file.mime_type || '-').toUpperCase()} · ${formatFileSize(file.size)}`">
+                    <template #icon>
                         <AuthenticatedFileImage v-if="isImageFile(file) && file.url" :file="file" class="detail-thumbnail" preview />
-                        <div v-else-if="isFolderDetail(file)" class="detail-icon-placeholder">
-                            <el-icon :size="48" color="var(--el-color-primary)"><FolderOpened /></el-icon>
-                        </div>
-                        <div v-else class="detail-icon-placeholder">
-                            <el-icon :size="48" color="var(--el-text-color-placeholder)"><Document /></el-icon>
-                            <span class="detail-ext" v-if="file.ext">{{ String(file.ext).toUpperCase() }}</span>
-                        </div>
-                    </div>
-                    <div class="header-info">
-                        <h3 class="file-name">{{ file.origin_name || '-' }}</h3>
-                        <div class="file-meta-badges">
-                            <el-tag v-if="isFolderDetail(file)" size="small" type="primary" effect="plain">{{ t('system.file.folders') }}</el-tag>
-                            <el-tag v-if="!isFolderDetail(file)" size="small" :type="getStorageDriverTagType(file.storage_driver)" effect="plain">{{ getStorageDriverLabel(file.storage_driver) }}</el-tag>
-                            <el-tag v-if="!isFolderDetail(file)" size="small" :type="getStorageStatusTagType(file.storage_status)" effect="light">{{ getStorageStatusLabel(file.storage_status) }}</el-tag>
-                            <el-tag v-if="!isFolderDetail(file)" size="small" :type="Number(file.is_public) === 1 ? 'success' : 'info'" effect="plain">
-                                {{ Number(file.is_public) === 1 ? t('system.file.publicLabel') : t('system.file.privateLabel') }}
-                            </el-tag>
-                        </div>
-                    </div>
-                </div>
-
-                <el-divider />
-
-                <!-- 基础详情 -->
-                <div class="detail-section">
-                    <div class="section-header">
-                        <span class="section-title">
-                            <el-icon class="section-icon"><InfoFilled /></el-icon>
-                            {{ t('common.labels.basicInfo') }}
-                        </span>
-                    </div>
-                    <DetailGrid>
-                        <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.url')" :span="2">
-                            <el-link
-                                v-if="file.url"
-                                :href="Number(file.is_public) === 1 && isSafeUrl(file.url) ? file.url : undefined"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                type="primary"
-                                class="detail-link"
-                                @click.prevent="handleOpenFileUrl(file.url)"
-                                >{{ file.url }}</el-link
-                            >
-                            <span v-else>-</span>
-                        </DetailItem>
-                        <DetailItem :label="t('system.file.size')">{{ formatFileSize(file.size) }}</DetailItem>
-                        <DetailItem v-if="isFolderDetail(file)" :label="t('system.file.fileType')">{{ t('system.file.folders') }}</DetailItem>
-                        <DetailItem v-else :label="t('system.file.mimeType')">{{ file.mime_type || '-' }}</DetailItem>
-                        <DetailItem :label="t('system.file.logicalPath')" :span="2">{{ file.logical_path || '-' }}</DetailItem>
-                        <DetailItem :label="t('system.file.folderId')">{{ file.folder_id ?? '-' }}</DetailItem>
-                        <DetailItem v-if="isFolderDetail(file)" :label="t('system.file.fileCount')">{{ file.file_count || 0 }}</DetailItem>
-                        <DetailItem v-if="isFolderDetail(file)" :label="t('system.file.childFolderCount')">{{ file.child_folder_count || 0 }}</DetailItem>
-                        <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.storageDriver')">{{ getStorageDriverLabel(file.storage_driver) }}</DetailItem>
-                        <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.storageStatus')">{{ file.storage_status_name || file.storage_status || '-' }}</DetailItem>
-                        <DetailItem v-if="isLocalStorageFile(file)" :label="t('system.file.actualPath')" :span="2">
-                            <span class="detail-text-mono">{{ buildActualLocalPath(file) || '-' }}</span>
-                        </DetailItem>
-                        <DetailItem v-if="!isLocalStorageFile(file)" :label="t('system.file.bucket')" :span="2">{{ file.bucket || '-' }}</DetailItem>
-                        <DetailItem v-if="!isLocalStorageFile(file)" :label="t('system.file.objectKey')" :span="2">
-                            <span class="detail-text-mono">{{ file.object_key || '-' }}</span>
-                        </DetailItem>
-                        <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.uploadSource')">{{ file.upload_source_name || file.upload_source || '-' }}</DetailItem>
-                        <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.uploaderName')">{{ file.uploader_name || file.uploader_username || '-' }}</DetailItem>
-                        <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.uploadStatus')">{{ file.upload_status_name || file.upload_status || '-' }}</DetailItem>
-                        <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.uuid')" :span="2">
-                            <span class="detail-text-mono">{{ file.uuid || '-' }}</span>
-                        </DetailItem>
-                        <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.hash')" :span="2">
-                            <span class="detail-text-mono">{{ file.hash || '-' }}</span>
-                        </DetailItem>
-                        <DetailItem :label="t('common.labels.createdAt')">{{ file.created_at || '-' }}</DetailItem>
-                        <DetailItem :label="t('common.labels.updatedAt')">{{ file.updated_at || '-' }}</DetailItem>
-                        <DetailItem v-if="file.deleted_at" :label="t('system.file.deletedAt')" :span="2">{{ file.deleted_at }}</DetailItem>
-                    </DetailGrid>
-                </div>
-
-                <!-- References -->
-                <div v-if="!isFolderDetail(file)" class="detail-section">
-                    <div class="section-header">
-                        <span class="section-title">
-                            <el-icon class="section-icon"><Link /></el-icon>
-                            {{ t('system.file.references') }}
-                        </span>
-                        <el-tag size="small" type="primary" effect="dark" round class="count-tag">{{ file.reference_count || 0 }}</el-tag>
-                    </div>
+                        <el-icon v-else-if="isFolderDetail(file)"><FolderOpened /></el-icon>
+                        <el-icon v-else><Document /></el-icon>
+                    </template>
+                    <template #status>
+                        <template v-if="!isFolderDetail(file)">
+                            <el-tag size="small" :type="Number(file.is_public) === 1 ? 'success' : 'info'" effect="plain">{{
+                                Number(file.is_public) === 1 ? t('system.file.publicLabel') : t('system.file.privateLabel')
+                            }}</el-tag>
+                            <el-tag size="small" :type="getStorageStatusTagType(file.storage_status)">{{ getStorageStatusLabel(file.storage_status) }}</el-tag>
+                        </template>
+                    </template>
+                </DetailHero>
+                <el-link
+                    v-if="!isFolderDetail(file) && file.url"
+                    :href="Number(file.is_public) === 1 && isSafeUrl(file.url) ? file.url : undefined"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    type="primary"
+                    class="detail-link"
+                    :disabled="loading"
+                    @click.prevent="!loading && handleOpenFileUrl(file.url)"
+                >
+                    {{ t('system.file.openOriginal') }}<el-icon class="original-link-icon"><TopRight /></el-icon>
+                </el-link>
+                <DetailMetrics
+                    v-if="isFolderDetail(file)"
+                    :items="[
+                        { label: t('system.file.fileCount'), value: file.file_count ?? 0 },
+                        { label: t('system.file.childFolderCount'), value: file.child_folder_count ?? 0 },
+                        { label: t('system.file.size'), value: formatFileSize(file.size) },
+                    ]"
+                />
+                <DetailGrid variant="plain" :columns="1" :title="t('common.labels.basicInfo')" class="drawer-section">
+                    <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.mimeType')">{{ file.mime_type || '-' }}</DetailItem>
+                    <DetailItem :label="t('system.file.logicalPath')">{{ file.logical_path || '-' }}</DetailItem>
+                    <DetailItem :label="t('system.file.folderId')">{{ file.folder_id ?? '-' }}</DetailItem>
+                    <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.storageDriver')">{{ getStorageDriverLabel(file.storage_driver) }}</DetailItem>
+                    <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.uploadSource')">{{ uploadSourceLabel }}</DetailItem>
+                    <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.uploaderName')">{{ file.uploader_name || file.uploader_username || '-' }}</DetailItem>
+                    <DetailItem v-if="!isFolderDetail(file)" :label="t('system.file.uploadStatus')">{{ uploadStatusLabel }}</DetailItem>
+                    <DetailItem :label="t('common.labels.createdAt')">{{ file.created_at || '-' }}</DetailItem>
+                    <DetailItem :label="t('common.labels.updatedAt')">{{ file.updated_at || '-' }}</DetailItem>
+                    <DetailItem v-if="file.deleted_at" :label="t('system.file.deletedAt')">{{ file.deleted_at }}</DetailItem>
+                </DetailGrid>
+                <section class="drawer-section">
+                    <h3 class="drawer-section-title">
+                        {{ t('system.file.references') }} <span class="reference-count">{{ references.length }}</span>
+                    </h3>
                     <ul v-if="references.length" class="reference-list">
                         <li v-for="reference in references" :key="reference.id">
-                            <DetailGrid>
-                                <DetailItem :label="t('system.file.referenceOwnerType')">{{ reference.owner_type || '-' }}</DetailItem>
-                                <DetailItem :label="t('system.file.referenceSource')">{{ reference.source_name || '-' }}</DetailItem>
-                                <DetailItem :label="t('system.file.referenceField')">
-                                    <span class="field-label">{{ reference.owner_field }}</span>
-                                    <span v-if="reference.field_name" class="field-remark">({{ reference.field_name }})</span>
-                                </DetailItem>
-                                <DetailItem :label="t('common.labels.createdAt')">{{ reference.created_at || '-' }}</DetailItem>
-                            </DetailGrid>
+                            <div class="reference-heading">
+                                <el-icon><Link /></el-icon><strong>{{ reference.source_name || '-' }}</strong>
+                            </div>
+                            <p>
+                                {{ reference.owner_type || '-' }} · {{ reference.owner_field || '-' }}<span v-if="reference.field_name"> ({{ reference.field_name }})</span>
+                            </p>
+                            <p>{{ reference.created_at || '-' }}</p>
                         </li>
                     </ul>
                     <el-empty v-else :description="t('common.noData')" :image-size="64" />
-                </div>
+                </section>
+                <el-collapse v-if="!isFolderDetail(file)" class="drawer-disclosures">
+                    <el-collapse-item name="technical" :title="t('system.file.technicalInfo')">
+                        <DetailGrid variant="plain" :columns="1">
+                            <DetailItem :label="t('system.file.uuid')"><CodeValue :value="file.uuid" :label="t('system.file.uuid')" /></DetailItem>
+                            <DetailItem :label="t('system.file.hash')"><CodeValue :value="file.hash" :label="t('system.file.hash')" collapsible /></DetailItem>
+                            <DetailItem :label="t('system.file.url')"><CodeValue :value="file.url" :label="t('system.file.url')" /></DetailItem>
+                            <DetailItem :label="t('system.file.storageDriver')">
+                                <el-tag size="small" :type="getStorageDriverTagType(file.storage_driver)" effect="plain">{{ getStorageDriverLabel(file.storage_driver) }}</el-tag>
+                            </DetailItem>
+                            <DetailItem :label="t('system.file.storageStatus')">{{ file.storage_status_name || file.storage_status || '-' }}</DetailItem>
+                            <DetailItem v-if="isLocalStorageFile(file)" :label="t('system.file.actualPath')"><CodeValue :value="buildActualLocalPath(file)" :label="t('system.file.actualPath')" /></DetailItem>
+                            <template v-else>
+                                <DetailItem :label="t('system.file.bucket')">{{ file.bucket || '-' }}</DetailItem>
+                                <DetailItem :label="t('system.file.objectKey')"><CodeValue :value="file.object_key" :label="t('system.file.objectKey')" /></DetailItem>
+                            </template>
+                        </DetailGrid>
+                    </el-collapse-item>
+                </el-collapse>
             </template>
         </div>
+        <template #footer>
+            <div class="drawer-footer-actions">
+                <el-button @click="visible = false">{{ t('common.actions.close') }}</el-button>
+                <template v-if="file && !isFolderDetail(file)">
+                    <el-button :icon="Download" :loading="downloading" :disabled="loading || !file.uuid" @click="handleDownloadFile">{{ t('system.task.download') }}</el-button>
+                    <el-button type="primary" :disabled="loading || !isSafeUrl(file.url)" @click="handleOpenFileUrl(file.url)">{{ t('system.file.preview') }}</el-button>
+                </template>
+            </div>
+        </template>
     </el-drawer>
 </template>
 
 <script setup lang="ts">
+import { FileKind, FileSource, FileState, FileUploadState, enumKey } from '@/constants/businessEnums'
+import DetailHero from '@/components/detailDrawer/DetailHero.vue'
+import DetailMetrics from '@/components/detailDrawer/DetailMetrics.vue'
+import CodeValue from '@/components/detailDrawer/CodeValue.vue'
 import DetailGrid from '@/components/detailGrid/index.vue'
 import DetailItem from '@/components/detailGrid/DetailItem.vue'
-import { Document, FolderOpened, InfoFilled, Link } from '@element-plus/icons-vue'
-import { ref, watch } from 'vue'
+import { Document, FolderOpened, Link, TopRight, Download } from '@element-plus/icons-vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { downloadFileBlob, fetchSystemFileBlob } from '@/modules/system/service'
+import { formatFileSize } from '@/utils/helper'
 import type { SystemFile, SystemFileReference } from '@/types/system'
 import AuthenticatedFileImage from './AuthenticatedFileImage.vue'
 
@@ -147,12 +139,22 @@ watch(visible, (val) => {
     emit('update:modelValue', val)
 })
 
+const uploadSourceLabel = computed(() => {
+    const key = enumKey(FileSource, props.file?.upload_source)
+    return key ? t(`system.file.uploadSources.${key}`) : props.file?.upload_source_name || props.file?.upload_source || '-'
+})
+
+const uploadStatusLabel = computed(() => {
+    const key = enumKey(FileUploadState, props.file?.upload_status)
+    return key ? t(`system.file.uploadStatuses.${key}`) : props.file?.upload_status_name || props.file?.upload_status || '-'
+})
+
 const isImageFile = (file: SystemFile) => {
     if (isFolderDetail(file)) return false
-    return file.file_type === 'image' || String(file.mime_type || '').startsWith('image/')
+    return file.file_type === FileKind.image || String(file.mime_type || '').startsWith('image/')
 }
 
-const isFolderDetail = (file: SystemFile) => file.item_type === 'folder' || file.file_type === 'folder'
+const isFolderDetail = (file: SystemFile) => file.item_type === 'folder'
 
 const isLocalStorageFile = (file: SystemFile) => {
     if (isFolderDetail(file)) return false
@@ -200,12 +202,19 @@ const handleOpenFileUrl = async (url?: string) => {
     }
 }
 
-const formatFileSize = (size?: number) => {
-    const bytes = Number(size || 0)
-    if (!bytes) return '0 B'
-    const units = ['B', 'KB', 'MB', 'GB', 'TB']
-    const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
-    return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 2)} ${units[index]}`
+const downloading = ref(false)
+const handleDownloadFile = async () => {
+    const file = props.file
+    if (!file?.uuid || props.loading || downloading.value || isFolderDetail(file)) return
+    downloading.value = true
+    try {
+        const blob = await fetchSystemFileBlob(file.uuid)
+        downloadFileBlob(blob, file.origin_name || file.uuid)
+    } catch {
+        // 请求层统一提示下载失败。
+    } finally {
+        downloading.value = false
+    }
 }
 
 const getStorageDriverLabel = (value?: string) => {
@@ -224,24 +233,22 @@ const getStorageDriverTagType = (value?: string) => {
     return typeMap[value || ''] || 'info'
 }
 
-const getStorageStatusLabel = (value?: string) => {
+const getStorageStatusLabel = (value?: number) => {
     const options = [
-        { label: t('system.file.storageStatuses.stored'), value: 'stored' },
-        { label: t('system.file.storageStatuses.normal'), value: 'normal' },
-        { label: t('system.file.storageStatuses.uploading'), value: 'uploading' },
-        { label: t('system.file.storageStatuses.deleteFailed'), value: 'delete_failed' },
-        { label: t('system.file.storageStatuses.missing'), value: 'missing' },
+        { label: t('system.file.storageStatuses.stored'), value: FileState.stored },
+        { label: t('system.file.storageStatuses.uploading'), value: FileState.uploading },
+        { label: t('system.file.storageStatuses.deleteFailed'), value: FileState.delete_failed },
+        { label: t('system.file.storageStatuses.missing'), value: FileState.missing },
     ]
     return options.find((item) => item.value === value)?.label || value || '-'
 }
 
-const getStorageStatusTagType = (value?: string) => {
+const getStorageStatusTagType = (value?: number) => {
     const typeMap: Record<string, string> = {
-        stored: 'success',
-        normal: 'success',
-        uploading: 'warning',
-        delete_failed: 'danger',
-        missing: 'danger',
+        [FileState.stored]: 'success',
+        [FileState.uploading]: 'warning',
+        [FileState.delete_failed]: 'danger',
+        [FileState.missing]: 'danger',
     }
     return typeMap[value || ''] || 'info'
 }
@@ -249,123 +256,56 @@ const getStorageStatusTagType = (value?: string) => {
 
 <style scoped lang="scss">
 .detail-container {
-    padding: 0;
+    min-width: 0;
 }
-
-.file-detail-header {
-    display: flex;
-    gap: 20px;
-    align-items: center;
-    margin-bottom: 10px;
-
-    .header-icon {
-        width: 100px;
-        height: 100px;
-        flex-shrink: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: var(--el-fill-color-light);
-        border-radius: 8px;
-        overflow: hidden;
-        position: relative;
-    }
-
-    .detail-thumbnail {
-        width: 100%;
-        height: 100%;
-    }
-
-    .detail-icon-placeholder {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: var(--xl-space-2);
-    }
-
-    .detail-ext {
-        font-size: var(--xl-font-sm);
-        font-weight: 700;
-        color: var(--el-text-color-placeholder);
-    }
-
-    .header-info {
-        flex: 1;
-        min-width: 0;
-
-        .file-name {
-            margin: 0 0 var(--xl-space-3);
-            font-size: var(--xl-font-xl);
-            color: var(--el-text-color-primary);
-            word-break: break-all;
-        }
-
-        .file-meta-badges {
-            display: flex;
-            gap: var(--xl-space-2);
-            flex-wrap: wrap;
-        }
-    }
+.detail-thumbnail {
+    width: 52px;
+    height: 52px;
+    border-radius: 12px;
+    overflow: hidden;
 }
-
-.detail-section {
-    margin-bottom: 30px;
-
-    .section-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: var(--xl-space-4);
-
-        .section-title {
-            font-size: var(--xl-font-lg);
-            font-weight: 600;
-            color: var(--el-text-color-primary);
-            display: flex;
-            align-items: center;
-            gap: var(--xl-space-2);
-        }
-
-        .section-icon {
-            color: var(--el-color-primary);
-        }
-    }
-}
-
-.detail-code {
-    background: var(--el-fill-color-light);
-    padding: 2px 6px;
-    border-radius: var(--xl-radius-sm);
-    font-family: monospace;
-    font-size: var(--xl-font-sm);
-}
-
-.detail-text-mono {
-    font-family: monospace;
-    font-size: var(--xl-font-sm);
-}
-
 .detail-link {
+    margin: 14px 0 0 68px;
     font-size: 13px;
-    word-break: break-all;
 }
-
-.reference-list {
-    display: grid;
-    gap: var(--xl-space-3);
-    padding: 0;
-    margin: 0;
-    list-style: none;
+.original-link-icon {
+    margin-left: 4px;
 }
-
-.field-label {
-    font-family: monospace;
-    color: var(--el-color-primary);
-}
-
-.field-remark {
+.reference-count {
+    margin-left: 8px;
     font-size: 12px;
     color: var(--el-text-color-secondary);
-    margin-left: 4px;
+    font-weight: 400;
+}
+.reference-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    li + li {
+        border-top: 1px solid var(--el-border-color-lighter);
+        margin-top: 16px;
+        padding-top: 16px;
+    }
+    p {
+        margin: 7px 0 0 28px;
+        font-size: 12px;
+        color: var(--el-text-color-secondary);
+        overflow-wrap: anywhere;
+    }
+}
+.reference-heading {
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
+    .el-icon {
+        color: var(--el-color-primary);
+        flex-shrink: 0;
+    }
+    strong {
+        min-width: 0;
+        font-size: 13px;
+        font-weight: 500;
+        overflow-wrap: anywhere;
+    }
 }
 </style>

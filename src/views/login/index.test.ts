@@ -8,6 +8,15 @@ const loginSms = vi.hoisted(() => vi.fn())
 const captcha = vi.hoisted(() => vi.fn())
 const loginOptions = vi.hoisted(() => vi.fn())
 const sendSmsCode = vi.hoisted(() => vi.fn())
+
+interface SmsSendView {
+    loginMode: 'password' | 'sms'
+    loginForm: { countryCode: string; phoneNumber: string; captcha: string }
+    smsChallengeId: string
+    smsRetrySeconds: number
+    handleSendSmsCode: (form: { validateField: (fields: string[]) => Promise<boolean> }) => Promise<void>
+}
+
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ loginWithCredentials: login, loginWithSmsCode: loginSms, resetAuthStore: vi.fn(), routerData: [], menu: [] }) }))
 vi.mock('@/modules/auth/service', () => ({ fetchCaptcha: captcha, fetchLoginOptions: loginOptions, sendLoginSmsCode: sendSmsCode }))
 vi.mock('@/stores/setting', () => ({ useSettingStore: () => ({ locale: 'zh-CN', theme: 'light' }) }))
@@ -86,6 +95,24 @@ describe('login credential limits', () => {
         expect(wrapper.find('.login-form').exists()).toBe(true)
     })
 
+    it('submits credentials once when login is triggered twice before validation finishes', async () => {
+        wrapper = shallowMount(Login, { global: { config: { warnHandler: vi.fn() } } })
+        await flushPromises()
+        const vm = wrapper.vm as unknown as { handleLogin: (form: { validate: () => Promise<boolean> }) => Promise<void> }
+        let finishValidation!: (valid: boolean) => void
+        const validation = new Promise<boolean>((resolve) => {
+            finishValidation = resolve
+        })
+        const form = { validate: vi.fn().mockReturnValue(validation) }
+
+        const first = vm.handleLogin(form)
+        const second = vm.handleLogin(form)
+        finishValidation(true)
+        await Promise.all([first, second])
+
+        expect(login).toHaveBeenCalledTimes(1)
+    })
+
     it('keeps password mode as default and only exposes sms mode when enabled by the server', async () => {
         loginOptions.mockResolvedValueOnce({ sms_login_enabled: true })
 
@@ -101,13 +128,7 @@ describe('login credential limits', () => {
         loginOptions.mockResolvedValueOnce({ sms_login_enabled: true })
         wrapper = shallowMount(Login, { global: { config: { warnHandler: vi.fn() } } })
         await flushPromises()
-        const vm = wrapper.vm as unknown as {
-            loginMode: 'password' | 'sms'
-            loginForm: { countryCode: string; phoneNumber: string; captcha: string }
-            smsChallengeId: string
-            smsRetrySeconds: number
-            handleSendSmsCode: (form: { validateField: (fields: string[]) => Promise<boolean> }) => Promise<void>
-        }
+        const vm = wrapper.vm as unknown as SmsSendView
         vm.loginMode = 'sms'
         Object.assign(vm.loginForm, { countryCode: '86', phoneNumber: '13800138000', captcha: '1234' })
         await nextTick()
@@ -128,6 +149,60 @@ describe('login credential limits', () => {
 
         expect(vm.smsChallengeId).toBe('')
         expect(vm.smsRetrySeconds).toBe(0)
+    })
+
+    it('sends a single sms when the send button is triggered twice during validation', async () => {
+        loginOptions.mockResolvedValueOnce({ sms_login_enabled: true })
+        wrapper = shallowMount(Login, { global: { config: { warnHandler: vi.fn() } } })
+        await flushPromises()
+        const vm = wrapper.vm as unknown as SmsSendView
+        vm.loginMode = 'sms'
+        Object.assign(vm.loginForm, { phoneNumber: '13800138000', captcha: '1234' })
+        await nextTick()
+        let finishValidation!: (valid: boolean) => void
+        const validation = new Promise<boolean>((resolve) => {
+            finishValidation = resolve
+        })
+        const form = { validateField: vi.fn().mockReturnValue(validation) }
+
+        const first = vm.handleSendSmsCode(form)
+        const second = vm.handleSendSmsCode(form)
+        finishValidation(true)
+        await Promise.all([first, second])
+
+        expect(sendSmsCode).toHaveBeenCalledTimes(1)
+        expect(vm.smsChallengeId).toBe('challenge-id')
+    })
+
+    it('discards an sms challenge for the previous phone while allowing the new phone to request a code', async () => {
+        loginOptions.mockResolvedValueOnce({ sms_login_enabled: true })
+        wrapper = shallowMount(Login, { global: { config: { warnHandler: vi.fn() } } })
+        await flushPromises()
+        const vm = wrapper.vm as unknown as SmsSendView
+        vm.loginMode = 'sms'
+        Object.assign(vm.loginForm, { phoneNumber: '13800138000', captcha: '1234' })
+        await nextTick()
+        let finishSend!: (result: { challenge_id: string; retry_after: number }) => void
+        sendSmsCode.mockReturnValueOnce(new Promise((resolve) => {
+            finishSend = resolve
+        }))
+        const form = { validateField: vi.fn().mockResolvedValue(true) }
+        const previous = vm.handleSendSmsCode(form)
+        await flushPromises()
+
+        vm.loginForm.phoneNumber = '13900139000'
+        await nextTick()
+        captcha.mockResolvedValueOnce({ id: 'refreshed-captcha', b64s: 'captcha-image' })
+        finishSend({ challenge_id: 'previous-challenge', retry_after: 30 })
+        await previous
+
+        expect(vm.smsChallengeId).toBe('')
+        expect(vm.smsRetrySeconds).toBe(0)
+        vm.loginForm.captcha = '5678'
+        await vm.handleSendSmsCode(form)
+
+        expect(sendSmsCode).toHaveBeenLastCalledWith(expect.objectContaining({ phone_number: '13900139000', captcha_id: 'refreshed-captcha' }))
+        expect(vm.smsChallengeId).toBe('challenge-id')
     })
 
     it('submits sms login without password and reuses the auth store login flow', async () => {

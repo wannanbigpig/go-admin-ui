@@ -9,6 +9,33 @@ const loginWithPassword = async (page: Page) => {
     await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: 15_000 })
 }
 
+const navigateWithCronIncidentFixture = (page: Page, available: boolean) =>
+    page.evaluate(async (sourceAvailable) => {
+        const mockModule = '/src/mock/modules/system.ts'
+        const routerModule = '/src/router/index.ts'
+        const { systemMock } = await import(mockModule)
+        const find = (path: string) => systemMock.find((item: { method: string; pattern: RegExp }) => item.method === 'GET' && item.pattern.test(path))
+        const occurredAt = new Date().toISOString()
+        const incidents = [
+            { id: 'start-incident', task_code: 'cron:file-access-flush', phase: 'start', attempts: 3, occurred_at: occurredAt, reason: 'deadlock', mysql_code: 1213 },
+            { id: 'finish-incident', task_code: 'cron:todo-reminder', phase: 'finish', run_id: 573, attempts: 3, occurred_at: occurredAt, reason: 'lockTimeout', mysql_code: 1205 },
+        ]
+        find('/v1/task/cron/incidents').handler = (params: { phase?: string }) => {
+            if (!sourceAvailable) return { available: false }
+            const items = incidents.filter((item) => !params?.phase || item.phase === params.phase)
+            return { available: true, incidents: { start_count: 1, finish_count: 1, items, total: items.length, page: 1, per_page: 10 } }
+        }
+        const runRoute = find('/v1/task/run/list')
+        const runList = runRoute.handler
+        runRoute.pattern = /^\/v1\/task\/run\/(?:list|detail|events)$/
+        runRoute.handler = (params: { id?: number; run_id?: number }) => {
+            if (params?.id) return { id: 573, task_code: 'cron:todo-reminder', source: 2, status: 2, kind: 2, record_incident: incidents[1] }
+            return params?.run_id ? [] : runList(params)
+        }
+        const { default: router } = await import(routerModule)
+        await router.push('/task/stats')
+    }, available)
+
 test('短信验证码登录应完成发码、登录与认证状态初始化', async ({ page }) => {
     await page.goto('/login')
     await page.getByRole('tab', { name: '验证码登录' }).click()
@@ -33,7 +60,7 @@ test('短信配置页应加载掩码配置并提供权限化操作', async ({ pa
     await expect(page.getByRole('heading', { name: '短信配置' })).toBeVisible()
     await expect(page.getByText('模板变量').first()).toBeVisible()
     await expect(page.getByText('code', { exact: true })).toBeVisible()
-    await expect(page.getByRole('heading', { name: '待办到期提醒（todo_due）' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '待办到期提醒' })).toBeVisible()
     await expect(page.getByText('title', { exact: true })).toBeVisible()
     await expect(page.getByText('due_at', { exact: true })).toBeVisible()
     await expect(page.locator('.sms-scene').filter({ hasText: '待办到期提醒' }).getByRole('switch')).toBeChecked()
@@ -63,13 +90,50 @@ test('任务异常统计应携带全量统计窗口下钻到执行记录', async
         })
         .toMatchObject({
             tab: 'run',
-            status: 'failed',
-            time_basis: 'finished_at',
+            status: '4',
+            time_basis: '2',
             detail_start_time: '2026-06-09 00:00:00',
             detail_end_time: '2026-06-10 23:59:59',
         })
     await expect(page.getByRole('heading', { name: '任务运维' })).toBeVisible()
     await expect(page.getByRole('tab', { name: '执行记录' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('定时任务记录异常应按阶段下钻、显示原因并打开执行详情', async ({ page }) => {
+    await page.route('**/admin/**', (route) => route.abort())
+    await loginWithPassword(page)
+    await navigateWithCronIncidentFixture(page, true)
+
+    await page.getByTestId('cron-incident-start').click()
+    await expect(page).toHaveURL(/tab=incidents.*phase=start/)
+    const startRow = page.getByRole('row').filter({ hasText: 'cron:file-access-flush' })
+    await expect(startRow).toContainText('MySQL 事务死锁 (MySQL 1213)')
+    await expect(startRow.getByRole('button')).toHaveCount(0)
+    await expect(page.getByRole('row').filter({ hasText: 'cron:todo-reminder' })).toHaveCount(0)
+
+    await page.goBack()
+    await page.getByTestId('cron-incident-finish').click()
+    await expect(page).toHaveURL(/tab=incidents.*phase=finish/)
+    const finishRow = page.getByRole('row').filter({ hasText: 'cron:todo-reminder' })
+    await expect(finishRow).toContainText('MySQL 锁等待超时 (MySQL 1205)')
+    await finishRow.getByRole('button', { name: '#573' }).click()
+    await expect(page).toHaveURL(/tab=run&run_id=573/)
+    const detail = page.getByRole('dialog', { name: '执行记录详情' })
+    await expect(detail.getByText('结束记账异常，结果待核对')).toBeVisible()
+    await expect(detail.getByText('MySQL 锁等待超时 (MySQL 1205)')).toBeVisible()
+})
+
+test('定时任务异常源不可用时应显示缺口并保留原统计入口', async ({ page }) => {
+    await page.route('**/admin/**', (route) => route.abort())
+    await loginWithPassword(page)
+    await navigateWithCronIncidentFixture(page, false)
+    await expect(page.getByTestId('cron-incidents-unavailable')).toHaveText('异常数据暂不可用')
+    await expect(page.getByTestId('cron-incident-start')).toHaveCount(0)
+    await expect(page.getByTestId('cron-incident-finish')).toHaveCount(0)
+    await page.getByTestId('task-stats-failed').click()
+    await expect(page).toHaveURL(/tab=run.*status=4/)
+    await page.getByRole('tab', { name: '定时任务记录异常' }).click()
+    await expect(page.getByRole('alert').filter({ hasText: '异常数据暂不可用' })).toBeVisible()
 })
 
 test('工作台、个人日志和管理员日志应保持各自的数据边界', async ({ page }) => {
@@ -85,7 +149,7 @@ test('工作台、个人日志和管理员日志应保持各自的数据边界',
     await expect(page.getByText('导出日志')).toHaveCount(0)
     await expect(page.getByText('脱敏配置')).toHaveCount(0)
     await page.getByRole('button', { name: '详情', exact: true }).first().click()
-    await expect(page.getByTestId('self-change-summary')).toContainText('昵称 从 管理员 改为 超级管理员')
+    await expect(page.getByTestId('self-change-summary')).toContainText(/昵称 ?从 管理员 改为 超级管理员/)
     await expect(page.getByText('JWT ID')).toHaveCount(0)
     await expect(page.getByText('响应体')).toHaveCount(0)
 

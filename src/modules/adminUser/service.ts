@@ -12,14 +12,6 @@ export async function fetchAdminUserDetail(id: number | string) {
     return normalizeDetailData(response, {} as AdminUser)
 }
 
-export async function createAdminUserItem(data: Record<string, unknown>) {
-    return await adminUserApi.createAdminUser(data)
-}
-
-export async function updateAdminUserItem(data: Record<string, unknown>) {
-    return await adminUserApi.updateAdminUser(data)
-}
-
 export async function removeAdminUser(id: number | string) {
     return await adminUserApi.deleteAdminUser(id)
 }
@@ -41,3 +33,5 @@ export async function fetchAdminUserFullEmail(id: number | string) {
     const response = await adminUserApi.getFullEmail({ id })
     return normalizeDetailData(response, { email: '' })
 }
+
+export { createAdminUser as createAdminUserItem, updateAdminUser as updateAdminUserItem } from '@/api/adminUser'

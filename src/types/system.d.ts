@@ -1,3 +1,4 @@
+import type { FileState, SmsScene } from '@/constants/businessEnums'
 import type { ExportTaskSubmitResult } from './exportCenter'
 import type { PageParams, WithId, WithTimestamp } from './common'
 
@@ -8,7 +9,7 @@ export interface SystemConfig extends WithId, WithTimestamp {
     config_name: string
     config_name_i18n?: LocaleTextMap
     config_value: string
-    value_type: string
+    value_type: number
     group_code: string
     is_system: number
     is_sensitive: number
@@ -23,7 +24,7 @@ export interface SystemConfigQuery extends PageParams {
     config_key?: string | null
     config_name?: string | null
     group_code?: string | null
-    value_type?: string | null
+    value_type?: number | null
     is_visible?: number | null
     include_hidden?: number | null
     status?: number | null
@@ -34,7 +35,7 @@ export interface SystemConfigPayload {
     config_key: string
     config_name_i18n: LocaleTextMap
     config_value?: string
-    value_type: string
+    value_type: number
     group_code?: string
     is_sensitive?: number
     is_visible?: number
@@ -73,7 +74,7 @@ export interface DictItem extends WithId, WithTimestamp {
     type_code: string
     label: string
     label_i18n?: LocaleTextMap
-    value: string
+    value: string | number
     color?: string
     tag_type?: string
     is_default: number
@@ -94,7 +95,7 @@ export interface DictItemPayload {
     id?: number | string
     type_code: string
     label_i18n: LocaleTextMap
-    value: string
+    value: string | number
     color?: string
     tag_type?: string
     is_default?: number
@@ -114,7 +115,7 @@ export interface DictOption {
 export interface TaskDefinition extends WithId, WithTimestamp {
     code: string
     name: string
-    kind: string
+    kind: number
     queue: string
     cron_spec?: string
     cron_spec_description?: string
@@ -131,17 +132,18 @@ export interface TaskDefinition extends WithId, WithTimestamp {
     remark?: string
 }
 
-export type TaskRecordSuccessMode = 'all' | 'sample' | 'interval' | 'none'
-export type TaskDetailRecordMode = 'all' | 'sampled' | 'forced' | 'none'
-export type TaskRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'canceled' | 'retrying' | 'timeout' | 'interrupted'
+export type TaskRecordSuccessMode = 1 | 2 | 3 | 4
+export type TaskDetailRecordMode = 0 | 1 | 2 | 3 | 4
+export type TaskRunStatus = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 
 export interface TaskRun extends WithId, WithTimestamp {
+    record_incident?: CronRecordIncident
     task_code: string
-    kind: string
-    source: string
+    kind: number
+    source: number
     source_id: string
     queue: string
-    status: TaskRunStatus | string
+    status: TaskRunStatus
     attempt: number
     max_retry: number
     retry_of_run_id?: number | string
@@ -149,16 +151,17 @@ export interface TaskRun extends WithId, WithTimestamp {
     retry_seq?: number
     retry_count?: number
     latest_retry_run_id?: number | string
-    latest_retry_status?: TaskRunStatus | string
+    latest_retry_status?: 0 | TaskRunStatus
     can_retry?: boolean
     retry_block_reason?: string
     error_message?: string
     duration_ms: number
     started_at?: string
     finished_at?: string
+    cancel_requested_at?: string | null
     trigger_user_id?: number
     trigger_account?: string
-    detail_record_mode?: TaskDetailRecordMode | string
+    detail_record_mode?: TaskDetailRecordMode
     payload?: string
 }
 
@@ -167,7 +170,8 @@ export interface CronTaskState extends WithId {
     cron_spec: string
     cron_spec_description?: string
     last_run_id?: number | string
-    last_status?: string
+    last_status?: 0 | Exclude<TaskRunStatus, 9>
+    last_sync_status?: 0 | 3 | 4
     last_started_at?: string
     last_finished_at?: string
     last_success_at?: string
@@ -195,7 +199,7 @@ export interface SystemFile extends WithId, WithTimestamp {
     hash?: string
     uuid: string
     mime_type: string
-    file_type?: string
+    file_type?: number
     is_public: number
     url?: string
     thumbnail_url?: string
@@ -207,14 +211,14 @@ export interface SystemFile extends WithId, WithTimestamp {
     etag?: string
     storage_status?: FileStorageStatus
     storage_status_name?: string
-    upload_source?: string
+    upload_source?: number
     upload_source_name?: string
     upload_scene?: string
-    upload_status?: string
+    upload_status?: number
     upload_status_name?: string
     reference_count?: number
     object_reuse_count?: number
-    object_status?: string
+    object_status?: number
     object_status_name?: string
     last_accessed_at?: string
     deleted_at?: string
@@ -373,7 +377,7 @@ export interface SystemFileUploadCompletePayload {
     size?: number
     ext?: string
     mime_type?: string
-    file_type?: string
+    file_type?: number
     folder_id?: number | string | null
     is_public?: number
     etag?: string
@@ -420,6 +424,7 @@ export interface SystemFileUploadOptions {
 }
 
 export interface SystemFileUploadCapabilities {
+    max_upload_body_mb?: number
     active_driver: StorageDriver
     max_file_size_mb: number
     allowed_extensions: string[]
@@ -430,7 +435,7 @@ export interface SystemFileUploadCapabilities {
 
 export type StorageDriver = 'local' | 'aliyun_oss' | (string & {})
 
-export type FileStorageStatus = 'stored' | 'delete_failed' | (string & {})
+export type FileStorageStatus = (typeof FileState)[keyof typeof FileState]
 
 export interface SystemFileReference extends WithId {
     file_id?: number | string
@@ -536,9 +541,9 @@ export interface SmsConfig {
             todo_due: SmsTemplateConfig
         }
     }
-    routes: Record<string, SmsRouteConfig> & {
-        login_otp: SmsRouteConfig
-        todo_due?: SmsRouteConfig
+    routes: {
+        [SmsScene.login_otp]: SmsRouteConfig
+        [SmsScene.todo_due]?: SmsRouteConfig
     }
     otp: {
         ttl_seconds: number
@@ -565,7 +570,7 @@ export interface SmsTestResult {
 
 export interface TaskRunEvent extends WithId {
     run_id: number | string
-    event_type: string
+    event_type: number
     message?: string
     meta?: string | Record<string, unknown> | unknown[]
     created_at: string
@@ -574,7 +579,7 @@ export interface TaskRunEvent extends WithId {
 export interface TaskQuery extends PageParams {
     code?: string | null
     name?: string | null
-    kind?: string | null
+    kind?: number | null
     status?: number | null
     allow_manual?: number | null
     allow_retry?: number | null
@@ -583,31 +588,59 @@ export interface TaskQuery extends PageParams {
 
 export interface TaskRunQuery extends PageParams {
     task_code?: string | null
-    kind?: string | null
-    source?: string | null
+    kind?: number | null
+    source?: number | null
     source_id?: string | null
-    status?: string | null
-    detail_record_mode?: string | null
-    time_basis?: 'created_at' | 'finished_at' | null
+    status?: number | null
+    detail_record_mode?: number | null
+    time_basis?: 1 | 2 | null
     start_time?: string | null
     end_time?: string | null
 }
 
 export interface TaskRunStatsQuery {
     task_code?: string | null
-    kind?: string | null
-    source?: string | null
+    kind?: number | null
+    source?: number | null
     start_time?: string | null
     end_time?: string | null
 }
 
+export type CronRecordIncidentPhase = 'start' | 'finish'
+
+export interface CronRecordIncident {
+    id: string
+    task_code: string
+    phase: CronRecordIncidentPhase
+    run_id?: number
+    attempts: number
+    occurred_at: string
+    reason: string
+    mysql_code?: number
+}
+
+export interface CronRecordIncidentPage {
+    start_count: number
+    finish_count: number
+    total: number
+    page: number
+    per_page: number
+    items: CronRecordIncident[]
+}
+
+export type CronRecordIncidentResult =
+    | { available: false }
+    | { available: true; partial?: boolean; incidents: CronRecordIncidentPage }
+
 export interface TaskRunStats {
     task_code?: string
-    kind?: string
-    source?: string
-    detail_time_basis: 'finished_at'
+    kind?: number
+    source?: number
+    detail_time_basis: 2
     detail_start_time: string
     detail_end_time: string
+    detail_start_at?: string | null
+    detail_end_at?: string | null
     total_count: number
     success_count: number
     failed_count: number
@@ -623,7 +656,7 @@ export interface TaskRunStats {
 
 export interface TaskRunTrendPoint {
     window_start: string
-    window_size: string
+    window_size: number
     total_count: number
     success_count: number
     failed_count: number
@@ -654,22 +687,23 @@ export interface TaskOperationConfigPayload {
 
 export interface CronTaskStateQuery extends PageParams {
     task_code?: string | null
-    last_status?: string | null
+    last_status?: number | null
 }
 
 export interface SystemFileQuery extends PageParams {
     origin_name?: string | null
     uuid?: string | null
     mime_type?: string | null
-    file_type?: string | null
+    file_type?: number | number[] | null
     is_public?: number | null
     storage_driver?: string | null
-    storage_status?: string | null
+    storage_status?: number | null
     is_referenced?: number | null
     is_deleted?: number | null
     uid?: number | string | null
     folder_id?: number | string | null
     include_subfolder?: number | null
+    include_hidden?: 1
     start_time?: string | null
     end_time?: string | null
 }
@@ -702,7 +736,7 @@ export interface TaskTriggerResult {
     retry_from_run?: number | string
     retry_root_run?: number | string
     retry_seq?: number
-    status?: string
+    status?: number
     canceled_by?: number
     canceled_by_account?: string
     cancel_reason?: string
@@ -759,7 +793,7 @@ export interface MultipartCompletePayload {
     size?: number
     hash?: string
     mime_type?: string
-    file_type?: string
+    file_type?: number
     folder_id?: number | string | null
     is_public?: number
     driver?: StorageDriver

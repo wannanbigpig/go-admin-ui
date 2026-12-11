@@ -1,5 +1,5 @@
 <template>
-    <div class="monitor-container">
+    <div v-loading="loading" class="monitor-container">
         <PageHeading :title="t('system.monitor.title')" :description="t('system.monitor.pageDescription')" />
         <!-- 主机信息卡片 -->
         <el-row :gutter="16" class="xl-m-bottom-16">
@@ -165,7 +165,8 @@
 import PageHeading from '@/components/pageHeading/index.vue'
 import DetailGrid from '@/components/detailGrid/index.vue'
 import DetailItem from '@/components/detailGrid/DetailItem.vue'
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onActivated, onDeactivated, onBeforeUnmount } from 'vue'
+import { useIntervalPolling } from '@/composables/useIntervalPolling'
 import { useI18n } from 'vue-i18n'
 import { getDashboardMonitor, type DashboardMonitor } from '@/api/dashboard'
 import { subscribeChannel, unsubscribeChannel } from '@/stores/notification'
@@ -174,43 +175,54 @@ import { formatFileSize } from '@/utils/helper'
 const { t } = useI18n()
 const data = ref<DashboardMonitor | null>(null)
 const loading = ref(false)
-let timer: ReturnType<typeof setInterval> | null = null
+let active = false
+let requestVersion = 0
 
 // 监控数据频道处理器
 const handleMonitorData = (monitorData: unknown) => {
-    if (monitorData && typeof monitorData === 'object') {
+    if (active && monitorData && typeof monitorData === 'object') {
         data.value = monitorData as DashboardMonitor
     }
 }
 
-const fetchData = async () => {
+const fetchData = async ({ signal }: { signal: AbortSignal }) => {
+    const version = ++requestVersion
     loading.value = true
     try {
-        const res = await getDashboardMonitor()
-        data.value = res
+        const res = await getDashboardMonitor(signal)
+        if (active && !signal.aborted && version === requestVersion) {
+            data.value = res
+        }
     } catch {
-        // 获取监控数据失败
+        // 请求层统一提示错误；暂停轮询时取消的请求无需额外提示。
     } finally {
-        loading.value = false
+        if (version === requestVersion) {
+            loading.value = false
+        }
     }
 }
 
-onMounted(() => {
-    fetchData()
-    // 订阅 monitor 频道
-    subscribeChannel('monitor', handleMonitorData)
-    // 每 30 秒刷新一次（作为 WS 断开时的降级方案）
-    timer = setInterval(fetchData, 30000)
-})
+const polling = useIntervalPolling(fetchData, { interval: 30000, immediate: true })
 
-onUnmounted(() => {
-    // 退订 monitor 频道
+const activate = () => {
+    if (active) return
+    active = true
+    subscribeChannel('monitor', handleMonitorData)
+    polling.start()
+}
+
+const deactivate = () => {
+    active = false
+    requestVersion++
+    loading.value = false
+    polling.stop()
     unsubscribeChannel('monitor', handleMonitorData)
-    if (timer) {
-        clearInterval(timer)
-        timer = null
-    }
-})
+}
+
+onMounted(activate)
+onActivated(activate)
+onDeactivated(deactivate)
+onBeforeUnmount(deactivate)
 
 const formatBytes = (bytes: number): string => {
     return formatFileSize(bytes)

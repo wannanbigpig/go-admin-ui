@@ -46,7 +46,9 @@
         <section class="xl-container xl-m-bottom-16 stats-overview-panel">
             <el-alert class="stats-truth-tip" :title="t('system.task.statsTruthTip')" type="info" show-icon :closable="false" />
 
-            <div class="metric-grid">
+            <el-alert v-if="statsFailed" class="stats-load-error" :title="t('system.task.statsLoadFailed')" type="error" show-icon :closable="false" />
+            <el-skeleton v-else-if="statsLoading" animated :rows="1" />
+            <div v-else class="metric-grid">
                 <article
                     v-for="item in summaryCards"
                     :key="item.key"
@@ -70,19 +72,33 @@
                     <span class="metric-card__hint">{{ item.hint }}</span>
                 </article>
             </div>
+            <div v-if="incidentQuery" class="record-incidents-summary xl-m-top-16" aria-live="polite">
+                <strong>{{ t('system.task.incidents.title') }}</strong>
+                <template v-if="incidentResult?.available">
+                    <el-button link type="primary" data-testid="cron-incident-start" @click="openIncidentDetails('start')">
+                        {{ t('system.task.incidents.start') }} {{ incidentResult.incidents.start_count }}
+                    </el-button>
+                    <el-button link type="primary" data-testid="cron-incident-finish" @click="openIncidentDetails('finish')">
+                        {{ t('system.task.incidents.finish') }} {{ incidentResult.incidents.finish_count }}
+                    </el-button>
+                    <span>{{ t(incidentResult.partial ? 'system.task.incidents.partial' : 'system.task.incidents.collected') }}</span>
+                </template>
+                <span v-else-if="incidentResult" data-testid="cron-incidents-unavailable" class="incident-unavailable">{{ t('system.task.incidents.unavailable') }}</span>
+                <span v-else>{{ t('system.task.incidents.loading') }}</span>
+            </div>
         </section>
 
-        <section class="stats-main-grid xl-m-bottom-16">
+        <section v-show="!statsFailed" class="stats-main-grid xl-m-bottom-16">
             <div class="xl-container trend-panel">
                 <header class="panel-heading">
                     <div>
                         <h3>{{ t('system.task.statsTrend') }}</h3>
                         <p>{{ t('system.task.statsTrendDescription') }}</p>
                     </div>
-                    <span>{{ selectedRangeLabel }}</span>
+                    <span v-if="!statsLoading">{{ resultRangeLabel }}</span>
                 </header>
 
-                <div class="efficiency-strip">
+                <div v-if="!statsLoading" class="efficiency-strip">
                     <div v-for="item in efficiencyMetrics" :key="item.key" class="efficiency-strip__item">
                         <span>{{ item.title }}</span>
                         <strong>{{ item.value }}</strong>
@@ -101,14 +117,14 @@
                     </div>
                 </header>
 
-                <div class="outcome-list">
+                <div v-if="!statsLoading && !statsFailed" class="outcome-list">
                     <button
                         v-for="item in statusBreakdown"
                         :key="item.status"
-                        :data-testid="`task-stats-${item.status}`"
+                        :data-testid="`task-stats-${enumKey(RunState, item.status)}`"
                         type="button"
                         class="outcome-item"
-                        :class="`is-${item.status}`"
+                        :class="`is-${enumKey(RunState, item.status)}`"
                         :disabled="item.value === 0"
                         @click="openRunDetails(item.status)"
                     >
@@ -125,7 +141,7 @@
             </aside>
         </section>
 
-        <section class="xl-container trend-detail-panel">
+        <section v-show="!statsLoading && !statsFailed" class="xl-container trend-detail-panel">
             <el-collapse v-model="expandedSections">
                 <el-collapse-item name="trend-table">
                     <template #title>
@@ -146,6 +162,7 @@
 </template>
 
 <script setup lang="ts">
+import { RunState, TimeBasis, StatsWindow, TaskKind, TaskSource, enumKey } from '@/constants/businessEnums'
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { type FormInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -159,11 +176,11 @@ import type { DashboardChart } from '@/modules/dashboard/echarts'
 import { createTaskRunStatsQuery } from '@/modules/system/model'
 import { buildTaskRunDrilldownQuery, type TaskRunDrilldownStatus } from '@/modules/system/taskRunDrilldown'
 import { SYSTEM_DICT_TYPES, taskKindFallbackOptions, taskSourceFallbackOptions } from '@/modules/system/dictOptions'
-import { fetchTaskRunStats, fetchTaskRunStatsTrend } from '@/modules/system/service'
+import { fetchCronRecordIncidents, fetchTaskRunStats, fetchTaskRunStatsTrend } from '@/modules/system/service'
 import { applyDateRangeToQuery } from '@/modules/log/helpers'
 import { Logger } from '@/utils/logger'
 import type { TableColumn } from '@/types/common'
-import type { TaskRunStats, TaskRunStatsQuery, TaskRunTrendPoint } from '@/types/system'
+import type { CronRecordIncidentPhase, CronRecordIncidentResult, TaskRunStats, TaskRunStatsQuery, TaskRunTrendPoint } from '@/types/system'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -178,10 +195,16 @@ const taskStatsDefaultRangeDays = 7
 const statsQueryFormRef = ref<FormInstance>()
 const statsQuery = reactive(createTaskRunStatsQuery())
 const statsDateRange = ref<StatsDateRange>(createDefaultStatsDateRange())
-const statsLoading = ref(false)
+const statsLoading = ref(true)
+const statsFailed = ref(false)
+const resultRangeLabel = ref('')
+let statsRequestVersion = 0
+const incidentQuery = ref<Pick<TaskRunStatsQuery, 'task_code' | 'start_time' | 'end_time'> | null>(null)
+const incidentResult = ref<CronRecordIncidentResult | null>(null)
+let incidentRequestVersion = 0
 const expandedSections = ref<string[]>([])
 const statsSummary = ref<TaskRunStats>({
-    detail_time_basis: 'finished_at',
+    detail_time_basis: TimeBasis.finished_at,
     detail_start_time: '',
     detail_end_time: '',
     total_count: 0,
@@ -213,13 +236,13 @@ function formatDateTime(date: Date) {
 
 function formatTrendWindowStart(row: TaskRunTrendPoint) {
     if (!row.window_start) return '-'
-    if (row.window_size === 'day') return row.window_start.slice(0, 10)
+    if (row.window_size === StatsWindow.day) return row.window_start.slice(0, 10)
     return row.window_start
 }
 
 function formatTrendWindowSize(row: TaskRunTrendPoint) {
-    if (row.window_size === 'day') return t('system.task.windowSizeDay')
-    if (row.window_size === 'hour') return t('system.task.windowSizeHour')
+    if (row.window_size === StatsWindow.day) return t('system.task.windowSizeDay')
+    if (row.window_size === StatsWindow.hour) return t('system.task.windowSizeHour')
     return row.window_size || '-'
 }
 
@@ -273,7 +296,7 @@ const summaryCards = computed<
         precision: 0,
         icon: markRaw(DataLine),
         tone: 'primary',
-        hint: selectedRangeLabel.value,
+        hint: resultRangeLabel.value,
     },
     {
         key: 'success',
@@ -292,7 +315,7 @@ const summaryCards = computed<
         icon: markRaw(Warning),
         tone: 'danger',
         hint: t('system.task.failedDrilldownHint'),
-        drilldownStatus: 'failed',
+        drilldownStatus: RunState.failed,
     },
     {
         key: 'success_rate',
@@ -309,10 +332,10 @@ const summaryCards = computed<
 const statusBreakdown = computed<Array<{ status: TaskRunDrilldownStatus; title: string; value: number; percent: number }>>(() => {
     const total = Math.max(statsSummary.value.total_count, 1)
     return [
-        { status: 'failed', title: t('system.task.failedCount'), value: statsSummary.value.failed_count, percent: (statsSummary.value.failed_count / total) * 100 },
-        { status: 'timeout', title: t('system.task.timeoutCount'), value: statsSummary.value.timeout_count, percent: (statsSummary.value.timeout_count / total) * 100 },
-        { status: 'interrupted', title: t('system.task.interruptedCount'), value: statsSummary.value.interrupted_count, percent: (statsSummary.value.interrupted_count / total) * 100 },
-        { status: 'canceled', title: t('system.task.canceledCount'), value: statsSummary.value.canceled_count, percent: (statsSummary.value.canceled_count / total) * 100 },
+        { status: RunState.failed, title: t('system.task.failedCount'), value: statsSummary.value.failed_count, percent: (statsSummary.value.failed_count / total) * 100 },
+        { status: RunState.timeout, title: t('system.task.timeoutCount'), value: statsSummary.value.timeout_count, percent: (statsSummary.value.timeout_count / total) * 100 },
+        { status: RunState.interrupted, title: t('system.task.interruptedCount'), value: statsSummary.value.interrupted_count, percent: (statsSummary.value.interrupted_count / total) * 100 },
+        { status: RunState.canceled, title: t('system.task.canceledCount'), value: statsSummary.value.canceled_count, percent: (statsSummary.value.canceled_count / total) * 100 },
     ]
 })
 
@@ -332,7 +355,29 @@ const efficiencyMetrics = computed(() => [
 ])
 
 const openRunDetails = (status: TaskRunDrilldownStatus) => {
+    if (statsLoading.value || statsFailed.value) return
     void router.push({ path: '/task/center', query: buildTaskRunDrilldownQuery(statsSummary.value, status) })
+}
+
+const openIncidentDetails = (phase: CronRecordIncidentPhase) => {
+    if (!incidentQuery.value || !incidentResult.value?.available) return
+    void router.push({ path: '/task/center', query: { tab: 'incidents', ...incidentQuery.value, phase } })
+}
+
+const loadIncidentSummary = async ({ kind, source, task_code, start_time, end_time }: TaskRunStatsQuery) => {
+    const version = ++incidentRequestVersion
+    incidentResult.value = null
+    if ((kind && kind !== TaskKind.cron) || (source && source !== TaskSource.cron)) {
+        incidentQuery.value = null
+        return
+    }
+    incidentQuery.value = { task_code, start_time, end_time }
+    try {
+        const result = await fetchCronRecordIncidents({ ...incidentQuery.value, per_page: 1 })
+        if (version === incidentRequestVersion) incidentResult.value = result
+    } catch {
+        if (version === incidentRequestVersion) incidentResult.value = { available: false }
+    }
 }
 
 const openSummaryDetails = (status?: TaskRunDrilldownStatus) => {
@@ -369,11 +414,11 @@ const ensureEcharts = async () => {
 
 const renderTrendChart = async () => {
     await nextTick()
-    if (!trendChartRef.value) return
+    if (!trendChartRef.value || statsLoading.value || statsFailed.value) return
     if (!trendChart) {
         await ensureEcharts()
-        if (!trendChartRef.value || !initChart) return
-        trendChart = initChart(trendChartRef.value)
+        if (!trendChartRef.value || !initChart || statsLoading.value || statsFailed.value) return
+        trendChart ??= initChart(trendChartRef.value)
     }
 
     const textColor = chartColor('--el-text-color-secondary', '#909399')
@@ -448,17 +493,28 @@ const renderTrendChart = async () => {
 }
 
 const loadStats = async () => {
+    const version = ++statsRequestVersion
+    statsLoading.value = true
+    statsFailed.value = false
     try {
-        statsLoading.value = true
         const params = buildStatsParams()
+        const rangeLabel = selectedRangeLabel.value
+        void loadIncidentSummary(params)
         const [summary, trend] = await Promise.all([fetchTaskRunStats(params), fetchTaskRunStatsTrend(params)])
+        if (version !== statsRequestVersion) return
         statsSummary.value = summary
         trendRows.value = trend
+        resultRangeLabel.value = rangeLabel
     } catch (error) {
-        Logger.error('获取任务统计失败:', error)
+        if (version === statsRequestVersion) {
+            statsFailed.value = true
+            Logger.error('获取任务统计失败:', error)
+        }
     } finally {
-        statsLoading.value = false
-        await renderTrendChart()
+        if (version === statsRequestVersion) {
+            statsLoading.value = false
+            if (!statsFailed.value) await renderTrendChart()
+        }
     }
 }
 
@@ -473,31 +529,30 @@ const handleStatsReset = async () => {
     await loadStats()
 }
 
-let resizeTimer: ReturnType<typeof setTimeout> | null = null
-const resizeChart = () => {
-    if (resizeTimer) clearTimeout(resizeTimer)
-    resizeTimer = setTimeout(() => {
-        trendChart?.resize()
-        resizeTimer = null
-    }, 150)
-}
+let sizeObserver: ResizeObserver | undefined
+let mounted = false
 
 onMounted(async () => {
-    await Promise.all([loadTaskKindOptions(), loadTaskSourceOptions()])
-    await loadStats()
-    window.addEventListener('resize', resizeChart)
+    mounted = true
+    if (trendChartRef.value && typeof ResizeObserver !== 'undefined') {
+        sizeObserver = new ResizeObserver(() => trendChart?.resize())
+        sizeObserver.observe(trendChartRef.value)
+    }
     themeObserver = new MutationObserver(() => {
         void renderTrendChart()
     })
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] })
+    await Promise.all([loadTaskKindOptions(), loadTaskSourceOptions()])
+    if (mounted && statsRequestVersion === 0) {
+        await loadStats()
+    }
 })
 
 onBeforeUnmount(() => {
-    window.removeEventListener('resize', resizeChart)
-    if (resizeTimer) {
-        clearTimeout(resizeTimer)
-        resizeTimer = null
-    }
+    mounted = false
+    statsRequestVersion += 1
+    incidentRequestVersion += 1
+    sizeObserver?.disconnect()
     themeObserver?.disconnect()
     trendChart?.dispose()
     trendChart = null
@@ -509,6 +564,25 @@ onBeforeUnmount(() => {
     :deep(.el-form-item) {
         width: 100%;
     }
+}
+
+.record-incidents-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+    margin-top: 16px;
+    border-top: 1px solid var(--el-border-color-lighter);
+    padding-top: 12px;
+    color: var(--el-text-color-secondary);
+
+    :deep(.el-button + .el-button) {
+        margin-left: 0;
+    }
+}
+
+.incident-unavailable {
+    color: var(--el-color-warning-dark-2);
 }
 
 .stats-page-heading {

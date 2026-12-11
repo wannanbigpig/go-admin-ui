@@ -75,6 +75,15 @@ describe('api/permission.ts', () => {
         expect(hoisted.mockGet).toHaveBeenCalledTimes(2)
     })
 
+    it('caches API options separately for each locale and page', async () => {
+        hoisted.mockGet.mockResolvedValueOnce([{ id: 1, name: '接口' }]).mockResolvedValueOnce([{ id: 1, name: 'API' }]).mockResolvedValueOnce([])
+        await getApiOptions({ page: 1 })
+        hoisted.locale = 'en-US'
+        await expect(getApiOptions({ page: 1 })).resolves.toEqual([{ id: 1, name: 'API' }])
+        await expect(getApiOptions({ page: 2 })).resolves.toEqual([])
+        expect(hoisted.mockGet).toHaveBeenCalledTimes(3)
+    })
+
     it('接口权限编辑后应清理菜单绑定使用的接口选项缓存', async () => {
         hoisted.mockGet.mockResolvedValueOnce([{ id: 1, name: '旧名称' }])
         await getApiOptions({ is_auth: 2 })

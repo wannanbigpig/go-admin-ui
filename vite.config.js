@@ -19,30 +19,24 @@ const elementPlusStyleEntries = readdirSync(elementPlusComponentsDir, { withFile
     .map((entry) => `element-plus/es/components/${entry.name}/style/css`)
 
 /** @param {string} id */
-const manualChunks = (id) => {
+const vendorChunkName = (id) => {
     const moduleId = id.replaceAll('\\', '/')
-    if (!moduleId.includes('/node_modules/')) return
+    if (!moduleId.includes('/node_modules/')) return null
 
     if (moduleId.includes('/echarts/lib/chart/')) return 'vendor-echarts-charts'
     if (moduleId.includes('/echarts/lib/component/')) return 'vendor-echarts-components'
     if (moduleId.includes('/node_modules/echarts/')) return 'vendor-echarts-core'
     if (moduleId.includes('/node_modules/zrender/')) return 'vendor-zrender'
-    if (
-        moduleId.includes('/node_modules/vue/') ||
-        moduleId.includes('/node_modules/@vue/') ||
-        moduleId.includes('/node_modules/vue-router/') ||
-        moduleId.includes('/node_modules/vue-i18n/') ||
-        moduleId.includes('/node_modules/pinia/') ||
-        moduleId.includes('/node_modules/pinia-plugin-persistedstate/')
-    ) {
-        return 'vendor-vue'
-    }
     if (moduleId.includes('/node_modules/element-plus/') || moduleId.includes('/node_modules/@element-plus/')) {
+        if (/\/components\/(?:table|table-column|pagination)\//.test(moduleId)) return 'vendor-element-plus-table'
+        if (/\/components\/(?:date-picker(?:-panel)?|time-picker|time-select|calendar)\//.test(moduleId)) return 'vendor-element-plus-calendar'
+        if (/\/components\/(?:select(?:-v2)?|tree(?:-select|-v2)?|cascader(?:-panel)?)\//.test(moduleId)) return 'vendor-element-plus-select'
         return 'vendor-element-plus'
     }
     if (moduleId.includes('/node_modules/axios/') || moduleId.includes('/node_modules/nprogress/')) {
         return 'vendor-network'
     }
+    return null
 }
 
 // ==================== 常量定义 ====================
@@ -151,7 +145,7 @@ export default defineConfig(({ mode }) => {
 
         // 预扫描全部懒加载页面，避免首次点击菜单时才发现 Element Plus 深层样式依赖并触发整页重载。
         optimizeDeps: {
-            entries: ['index.html', 'src/{views,layout,components,modules}/**/*.vue'],
+            entries: ['index.html', 'src/{views,layout,components,modules}/**/*.vue', 'src/modules/article/richText.ts'],
             include: elementPlusStyleEntries,
         },
 
@@ -180,7 +174,13 @@ export default defineConfig(({ mode }) => {
                     main: resolve(import.meta.dirname, './index.html'),
                 },
                 output: {
-                    manualChunks,
+                    codeSplitting: {
+                        groups: [
+                            // Vue 运行时优先归入框架包，避免被 UI 组件递归带入。
+                            { name: 'vendor-vue', test: /[/\\]node_modules[/\\](?:@vue|vue|vue-router|vue-i18n|pinia|pinia-plugin-persistedstate)[/\\]/, priority: 1 },
+                            { name: vendorChunkName, debugName: 'vendor' },
+                        ],
+                    },
                     minify: {
                         compress: {
                             dropConsole: mode === 'production',

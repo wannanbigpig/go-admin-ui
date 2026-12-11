@@ -17,12 +17,12 @@
                 <el-form ref="formRef" class="notification-manage-form" :model="form" :rules="rules" label-width="120px" @submit.prevent="handleSubmit">
                     <el-form-item :label="t('system.notification.audienceType')" prop="audience_type">
                         <el-radio-group v-model="form.audience_type">
-                            <el-radio-button value="all">{{ t('system.notification.audienceOptions.all') }}</el-radio-button>
-                            <el-radio-button value="user_ids">{{ t('system.notification.audienceOptions.userIds') }}</el-radio-button>
+                            <el-radio-button :value="Audience.all">{{ t('system.notification.audienceOptions.all') }}</el-radio-button>
+                            <el-radio-button :value="Audience.user_ids">{{ t('system.notification.audienceOptions.userIds') }}</el-radio-button>
                         </el-radio-group>
                     </el-form-item>
 
-                    <el-form-item v-if="form.audience_type === 'user_ids'" :label="t('system.notification.userIds')" prop="user_ids_text">
+                    <el-form-item v-if="form.audience_type === Audience.user_ids" :label="t('system.notification.userIds')" prop="user_ids_text">
                         <el-input v-model="form.user_ids_text" type="textarea" :rows="3" :placeholder="t('system.notification.userIdsPlaceholder')" />
                     </el-form-item>
 
@@ -52,7 +52,7 @@
                         <el-button v-permission="'notification:send'" type="primary" :loading="submitting" native-type="submit">
                             {{ t('common.actions.submit') }}
                         </el-button>
-                        <el-button @click="handleReset">
+                        <el-button :disabled="submitting" @click="handleReset">
                             {{ t('common.actions.reset') }}
                         </el-button>
                     </div>
@@ -102,11 +102,15 @@
 </template>
 
 <script setup lang="ts">
+import { Audience } from '@/constants/businessEnums'
 import { ArrowRight, Bell, Position, Warning } from '@element-plus/icons-vue'
 import { computed, reactive, ref } from 'vue'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import router from '@/router'
+import { useSubmitLock } from '@/composables/useSubmitLock'
+import { validateFormSafely } from '@/modules/shared/form'
+import { Logger } from '@/utils/logger'
 import { dispatchSystemNotification } from '@/modules/system/service'
 import type { NotificationAudienceType, NotificationSendPayload } from '@/types/notification'
 import { useManualNotificationCategoryOptions } from '../notification/notificationConstants'
@@ -123,10 +127,10 @@ interface NotificationManageFormState {
 
 const { t } = useI18n()
 const formRef = ref<FormInstance>()
-const submitting = ref(false)
+const { isSubmitting: submitting, runWithSubmitLock } = useSubmitLock()
 
 const createInitialForm = (): NotificationManageFormState => ({
-    audience_type: 'all',
+    audience_type: Audience.all,
     user_ids_text: '',
     category: 'system',
     title: '',
@@ -175,7 +179,7 @@ const scopeItems = computed(() => {
 const currentCategoryLabel = computed(() => categoryOptions.value.find((item) => item.value === form.category)?.label || form.category)
 
 const audienceSummary = computed(() => {
-    if (form.audience_type === 'all') {
+    if (form.audience_type === Audience.all) {
         return t('system.notification.audienceOptions.all')
     }
     const total = parseUserIDs(form.user_ids_text).length
@@ -188,7 +192,7 @@ const rules: FormRules<NotificationManageFormState> = {
     user_ids_text: [
         {
             validator: (_rule, value: string, callback) => {
-                if (form.audience_type !== 'user_ids') {
+                if (form.audience_type !== Audience.user_ids) {
                     callback()
                     return
                 }
@@ -222,9 +226,7 @@ function isValidUserIDToken(value: string) {
 }
 
 function parseUserIDs(value: string) {
-    return splitUserIDTokens(value)
-        .filter(isValidUserIDToken)
-        .map((item) => Number(item))
+    return [...new Set(splitUserIDTokens(value).filter(isValidUserIDToken).map(Number))]
 }
 
 function buildPayload(): NotificationSendPayload {
@@ -240,25 +242,39 @@ function buildPayload(): NotificationSendPayload {
     if (form.action_label) {
         payload.action_label = form.action_label
     }
-    if (form.audience_type === 'user_ids') {
+    if (form.audience_type === Audience.user_ids) {
         payload.user_ids = parseUserIDs(form.user_ids_text)
     }
     return payload
 }
 
 const handleSubmit = async () => {
-    if (!formRef.value) return
-    const valid = await formRef.value.validate().catch(() => false)
-    if (!valid) return
-
-    submitting.value = true
-    try {
-        await dispatchSystemNotification(buildPayload())
-        ElMessage.success(t('common.result.operationSuccess'))
-        handleReset()
-    } finally {
-        submitting.value = false
-    }
+    await runWithSubmitLock(async () => {
+        if (!(await validateFormSafely(formRef.value, 'NotificationManage'))) return
+        const payload = buildPayload()
+        try {
+            await ElMessageBox.confirm(t('system.notification.sendConfirmMessage', { audience: audienceSummary.value }), t('common.confirm.title'), { type: 'warning' })
+        } catch {
+            return
+        }
+        try {
+            const result = await dispatchSystemNotification(payload)
+            const sent = result.success ?? 0
+            if (sent === 0) {
+                ElMessage.warning(t('system.notification.noRecipients'))
+                return
+            }
+            const requested = payload.user_ids?.length ?? result.total ?? sent
+            if (sent < requested) {
+                ElMessage.warning(t('system.notification.sendPartial', { sent, requested }))
+            } else {
+                ElMessage.success(t('system.notification.sentCount', { sent }))
+            }
+            handleReset()
+        } catch (error) {
+            Logger.error('发送系统通知失败:', error)
+        }
+    })
 }
 
 const handleReset = () => {

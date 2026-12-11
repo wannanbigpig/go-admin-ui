@@ -7,7 +7,7 @@ import type { DictOption } from '@/types/system'
 
 interface DictOptionsCacheEntry {
     data?: DictOption[]
-    request?: Promise<DictOption[]>
+    request?: Promise<DictOption[] | undefined>
     timestamp?: number
 }
 
@@ -109,8 +109,10 @@ const requestCachedDictOptions = async (typeCode: string, locale: string, force 
     }
 
     // 3. 网络请求（最慢）
-    const request = fetchDictOptions(typeCode)
+    const request: Promise<DictOption[] | undefined> = fetchDictOptions(typeCode)
         .then((options) => {
+            // 失效或强制刷新后，旧请求的结果也不能再更新仍挂载的调用方。
+            if (dictOptionsCache.get(cacheKey)?.request !== request) return undefined
             // 同时写入内存缓存和 LocalStorage 缓存
             dictOptionsCache.set(cacheKey, { data: options, timestamp: Date.now() })
             try {
@@ -121,6 +123,7 @@ const requestCachedDictOptions = async (typeCode: string, locale: string, force 
             return options
         })
         .catch((error) => {
+            if (dictOptionsCache.get(cacheKey)?.request !== request) return undefined
             dictOptionsCache.delete(cacheKey)
             throw error
         })
@@ -129,14 +132,17 @@ const requestCachedDictOptions = async (typeCode: string, locale: string, force 
     return request
 }
 
-export function useDictOptions(typeCode: string, fallback: DictOption[] = []) {
+export function useDictOptions(typeCode: string, fallback: DictOption[] | (() => DictOption[]) = []) {
     const settingStore = useSettingStore()
     const loading = ref(false)
     const remoteOptions = ref<DictOption[]>([])
     const loaded = ref(false)
 
     const options = computed(() => {
-        const rawOptions = remoteOptions.value.length > 0 ? remoteOptions.value : fallback
+        let rawOptions = remoteOptions.value
+        if (rawOptions.length === 0) {
+            rawOptions = typeof fallback === 'function' ? fallback() : fallback
+        }
         if (typeCode === 'common_status') {
             return rawOptions.map((item) => {
                 if (String(item.value) === '0') {
@@ -160,7 +166,7 @@ export function useDictOptions(typeCode: string, fallback: DictOption[] = []) {
         loading.value = true
         try {
             const nextOptions = await requestCachedDictOptions(typeCode, locale, loadOptions.force)
-            if (version === loadVersion && cacheKey === buildDictOptionsCacheKey(typeCode, getCurrentLocale())) {
+            if (nextOptions && version === loadVersion && cacheKey === buildDictOptionsCacheKey(typeCode, getCurrentLocale())) {
                 remoteOptions.value = nextOptions
             }
         } catch (error) {

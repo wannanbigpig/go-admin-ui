@@ -19,6 +19,12 @@
                         <i-ant-design-eye-outlined v-else />
                     </el-icon>
                 </div>
+                <span v-else-if="item.copy" class="xl-label-with-icon">
+                    <span>{{ val }}</span>
+                    <el-button link :aria-label="t('common.detail.copyValue', { label: t('common.labels.username') })" @click.stop="copyUsername(String(val))">
+                        <el-icon><i-ep-copy-document /></el-icon>
+                    </el-button>
+                </span>
                 <span v-else>{{ val }}</span>
             </template>
             <template #operation>
@@ -118,6 +124,8 @@
             </el-form>
         </xl-drawer>
 
+        <AdminUserPositionDrawer v-if="positionUser" :key="positionUser.id" :user="positionUser" @close="positionUser = null" @saved="getList()" />
+
         <!-- 绑定角色抽屉 -->
         <xl-drawer v-model="showBindRoleDrawer" :title="t('permission.adminUser.bindRoleTitle')" :formRef="bindRoleFormRef" :onConfirm="bindRoleConfirmSubmit" :isSubmitting="isBindingRole" size="md">
             <el-skeleton v-if="roleOptionsLoading" animated />
@@ -125,11 +133,13 @@
                 <el-form-item :label="t('permission.adminUser.title')">
                     <el-input :value="currentAdminUserName" disabled></el-input>
                 </el-form-item>
+                <el-form-item :label="t('common.actions.search')">
+                    <el-input v-model="roleSearch" :placeholder="t('permission.common.searchRoles')" clearable @keydown.enter.prevent="searchRoleOptions(roleSearch)" @clear="searchRoleOptions()" />
+                </el-form-item>
                 <el-form-item :label="t('common.labels.role')" prop="role_ids">
                     <el-transfer
                         v-model="bindRoleData.role_ids"
-                        filterable
-                        :filter-method="filterRole"
+                        v-loading="searchingRoleOptions"
                         :props="{ key: 'id', label: 'name' }"
                         :data="roleOptions"
                         :titles="[t('permission.common.allRoles'), t('permission.common.boundRoles')]"
@@ -142,16 +152,21 @@
 
 <script setup lang="ts">
 import PageHeading from '@/components/pageHeading/index.vue'
+import { useClipboard } from '@/composables/useClipboard'
 import xlProTable from '@/components/proTable/index.vue'
 import xlDrawer from '@/components/drawer/index.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
 import xlActionButtons from '@/components/actionButtons/index.vue'
 import AvatarUpload from '@/components/avatarUpload/index.vue'
 import { getImageUrl } from '@/utils/helper'
-import { onMounted, computed } from 'vue'
+import { onMounted, computed, ref } from 'vue'
+import AdminUserPositionDrawer from '../components/AdminUserPositionDrawer.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { usePermission } from '@/composables/usePermission'
+import { useAuthStore } from '@/stores/auth'
 import { CONFIRM_DIALOG_TITLE, CONFIRM_MESSAGES, RESULT_MESSAGES } from '@/constants/messages'
+import { ErrorCode } from '@/constants/errorCodes'
+import { isApiPayload } from '@/utils/request'
 import { ADMIN_USER_AVATAR_CONFIG, ADMIN_USER_STATUS, isRootAdminUser } from '@/modules/adminUser/model'
 import { removeAdminUser } from '@/modules/adminUser/service'
 import { useAdminUserList } from '@/modules/adminUser/useAdminUserList'
@@ -168,6 +183,14 @@ const updateButtonInfo = getButtonInfoFull('adminUser:update')
 const bindRoleButtonInfo = getButtonInfoFull('adminUser:bindRole')
 const deleteButtonInfo = getButtonInfoFull('adminUser:delete')
 const { t } = useI18n()
+const { copyText } = useClipboard()
+const copyUsername = async (username: string) => {
+    if (await copyText(username)) {
+        ElMessage.success(t('common.actions.copySuccess'))
+    } else {
+        ElMessage.error(t('common.detail.copyFailed'))
+    }
+}
 
 const onSearch = (model: Record<string, unknown>) => {
     Object.assign(queryWhere, model)
@@ -195,10 +218,13 @@ let {
 
 const { showDrawer, formDataRef, formTitle, currentIndex, isSubmitting, detailLoading, formData, isEditMode, isRootAdminEditing, getDynamicRules, openEditDrawer, editConfirmSubmit } = useAdminUserForm({ refreshList: getList })
 
-const { showBindRoleDrawer, bindRoleFormRef, isBindingRole, currentAdminUserName, roleOptions, roleOptionsLoading, bindRoleData, bindRoleRules, filterRole, handleBindRole, bindRoleConfirmSubmit } =
+const { showBindRoleDrawer, bindRoleFormRef, isBindingRole, currentAdminUserName, roleOptions, roleOptionsLoading, roleSearch, searchingRoleOptions, searchRoleOptions, bindRoleData, bindRoleRules, handleBindRole, bindRoleConfirmSubmit } =
     useAdminUserRoleBinding({
         refreshList: getList,
     })
+
+const auth = useAuthStore()
+const positionUser = ref<AdminUser | null>(null)
 
 const actionButtons = computed(() => {
     return [
@@ -215,6 +241,19 @@ const actionButtons = computed(() => {
             showIcon: false,
             showText: true,
             click: (row: AdminUser) => handleBindRole(row),
+            visible: () => auth.userInfo.can_bind_direct_roles !== false,
+            disabled: isRootAdminUser,
+            tooltip: (row: AdminUser) => (isRootAdminUser(row) ? t('permission.adminUser.rootRoleBindingForbidden') : ''),
+        },
+        {
+            permission: 'adminUser:bindPosition',
+            buttonInfo: getButtonInfoFull('adminUser:bindPosition') || undefined,
+            text: t('permission.position.assign'),
+            showIcon: false,
+            showText: true,
+            click: (row: AdminUser) => {
+                positionUser.value = row
+            },
         },
         {
             permission: 'adminUser:delete',
@@ -243,7 +282,9 @@ const handleDelete = async (row: AdminUser) => {
         ElMessage.success(t(RESULT_MESSAGES.DELETE_SUCCESS))
         getList()
     } catch (error) {
-        if (error !== 'cancel' && error !== 'close') {
+        if (isApiPayload(error) && error.code === ErrorCode.UserHasOpenWorkOrders) {
+            ElMessage.warning(t('permission.adminUser.deleteOpenWorkOrders'))
+        } else if (error !== 'cancel' && error !== 'close') {
             ElMessage.error(t(RESULT_MESSAGES.DELETE_FAILED))
         }
     }
@@ -340,6 +381,17 @@ const columns = computed<ProTableColumns<AdminUser>>(() => [
             }
             return row.departments.map((dept) => dept.name).join(', ')
         },
+    },
+    {
+        prop: 'positions',
+        h_label: t('permission.position.positions'),
+        minWidth: 180,
+        overflow: true,
+        formatter: (row: AdminUser) =>
+            row.positions?.map((item) => {
+                const name = item.status === 0 ? t('permission.position.disabledName', { name: item.position_name }) : item.position_name
+                return [item.dept_name, name].join(' / ')
+            }).join(', ') || '—',
     },
     {
         prop: 'is_super_admin',

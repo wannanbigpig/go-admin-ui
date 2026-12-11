@@ -16,6 +16,88 @@ const navigate = (page: Page, path: string) => page.evaluate(async (target) => {
     await router.push(target)
 }, path)
 
+test('部门查询在空条件和条件不变时都刷新列表', async ({ page }) => {
+    await login(page)
+    await page.evaluate(async () => {
+        const moduleURL = '/src/mock/modules/auth.ts'
+        const { authMock } = await import(moduleURL)
+        const route = authMock.find((item: { pattern: RegExp }) => item.pattern.test('/v1/department/list'))
+        let requestCount = 0
+        route.handler = ({ name }: { name?: string } = {}) => [
+            { id: 1, pid: 0, name: name || '默认部门', sort: 100, description: `部门列表第 ${++requestCount} 次响应` },
+        ]
+    })
+    await navigate(page, '/permission/department-list')
+
+    const search = page.getByRole('button', { name: '查询', exact: true })
+    const name = page.getByPlaceholder('请输入部门名称')
+    await expect(page.getByText('部门列表第 1 次响应')).toBeVisible()
+    await search.click()
+    await expect(page.getByText('部门列表第 2 次响应')).toBeVisible()
+
+    await name.fill('财务部')
+    await search.click()
+    await expect(page.getByRole('row').filter({ hasText: '财务部' })).toContainText('部门列表第 3 次响应')
+    await search.click()
+    await expect(page.getByRole('row').filter({ hasText: '财务部' })).toContainText('部门列表第 4 次响应')
+})
+
+test('菜单查询在全部状态和相同状态下都刷新列表', async ({ page }) => {
+    await login(page)
+    await page.evaluate(async () => {
+        const moduleURL = '/src/mock/modules/auth.ts'
+        const { authMock } = await import(moduleURL)
+        const route = authMock.find((item: { pattern: RegExp }) => item.pattern.test('/v1/menu/list'))
+        let requestCount = 0
+        route.handler = ({ status }: { status?: number } = {}) => ({
+            result: [{ id: 1, pid: 0, type: 1, status: 1, title: `菜单 ${status ?? '全部'} 第 ${++requestCount} 次响应` }],
+        })
+    })
+    await navigate(page, '/permission/menu-list')
+
+    const search = page.getByRole('button', { name: '查询', exact: true })
+    await expect(page.getByText('菜单 全部 第 1 次响应')).toBeVisible()
+    await search.click()
+    await expect(page.getByText('菜单 全部 第 2 次响应')).toBeVisible()
+    await search.click()
+    await expect(page.getByText('菜单 全部 第 3 次响应')).toBeVisible()
+
+    await page.locator('.xl-search-form .el-select').click()
+    await page.getByRole('option', { name: '正常', exact: true }).click()
+    await search.click()
+    await expect(page.getByText('菜单 1 第 4 次响应')).toBeVisible()
+    await search.click()
+    await expect(page.getByText('菜单 1 第 5 次响应')).toBeVisible()
+})
+
+test('角色查询在空条件和相同名称下都刷新列表', async ({ page }) => {
+    await login(page)
+    await page.evaluate(async () => {
+        const moduleURL = '/src/mock/modules/auth.ts'
+        const { authMock } = await import(moduleURL)
+        const route = authMock.find((item: { pattern: RegExp }) => item.pattern.test('/v1/role/list'))
+        let requestCount = 0
+        route.handler = ({ name, page }: { name?: string; page?: number } = {}) => ({
+            total: 1,
+            current_page: page,
+            per_page: 10,
+            data: [{ id: 1, name: `角色 ${name || '全部'} 第 ${++requestCount} 次响应`, code: 'test-role', status: 1 }],
+        })
+    })
+    await navigate(page, '/permission/role-list')
+
+    const search = page.getByRole('button', { name: '查询', exact: true })
+    await expect(page.getByText('角色 全部 第 1 次响应')).toBeVisible()
+    await search.click()
+    await expect(page.getByText('角色 全部 第 2 次响应')).toBeVisible()
+
+    await page.getByPlaceholder('请输入角色名称').fill('财务')
+    await search.click()
+    await expect(page.getByText('角色 财务 第 3 次响应')).toBeVisible()
+    await search.click()
+    await expect(page.getByText('角色 财务 第 4 次响应')).toBeVisible()
+})
+
 test('编辑抽屉正确重置详情，关闭后键盘焦点返回原行', async ({ page }) => {
     await login(page)
     await page.evaluate(async () => {

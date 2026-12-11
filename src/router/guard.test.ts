@@ -153,4 +153,26 @@ describe('router/guard', () => {
         await expect(beforeNavigation(to)).resolves.toBeUndefined()
         expect(hoisted.ensureTokenValid).toHaveBeenCalledTimes(1)
     })
+
+    it.each([
+        { name: 'Profile', path: '/profile' },
+        { name: 'MyExports', path: '/my-exports' },
+        { name: 'NotFound', path: '/unavailable' },
+    ])('有效登录态没有动态菜单也能访问 $path', async ({ name, path }) => {
+        Object.assign(hoisted.authStore, { firstPath: '', routerData: [] })
+        hoisted.refreshUserInfo.mockResolvedValueOnce(undefined)
+        hoisted.checkDynamicRouteExists.mockReturnValue(false)
+        const to = { name, path, fullPath: path, query: {}, matched: [{ name, path, meta: {} }], meta: {} } as unknown as RouteLocationNormalized
+
+        await expect(beforeNavigation(to)).resolves.toBeUndefined()
+        expect(hoisted.ensureTokenValid).toHaveBeenCalledTimes(1)
+    })
+
+    it('仅能访问外链菜单时不应反复重定向同一静态页面', async () => {
+        hoisted.authStore.routerData = [{ path: 'https://example.test/docs', meta: { isExternalLinks: true } }]
+        hoisted.checkDynamicRouteExists.mockReturnValue(false)
+        const to = { name: 'Profile', path: '/profile', fullPath: '/profile', query: {}, matched: [], meta: {} } as unknown as RouteLocationNormalized
+
+        await expect(beforeNavigation(to)).resolves.toBeUndefined()
+    })
 })

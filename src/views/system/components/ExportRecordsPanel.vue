@@ -27,6 +27,12 @@
             </button>
         </div>
 
+        <div class="export-status-filters xl-m-bottom-16">
+            <el-button v-for="item in secondaryStatusFilters" :key="item.key" size="small" :type="activeFilterKey === item.key ? 'primary' : 'default'" :aria-pressed="activeFilterKey === item.key" @click="toggleExportFilter(item.key)">
+                {{ getExportStatusLabel(item.key) }} · {{ item.count ?? '-' }}
+            </el-button>
+        </div>
+
         <!-- 标准化 ProTable 数据表格与内建搜索 -->
         <xl-pro-table
             :search-model="searchModel"
@@ -54,12 +60,12 @@
                 <div v-else-if="item.prop === 'status_progress'" class="export-status-progress-cell">
                     <div class="cell-status-row">
                         <el-tag size="small" :type="getExportStatusTagType(row.status)">
-                            <el-icon v-if="row.status === 'running' || row.status === 'pending'" class="is-loading"><Loading /></el-icon>
-                            <el-icon v-else-if="row.status === 'success'"><CircleCheck /></el-icon>
-                            <el-icon v-else-if="row.status === 'failed'"><CircleClose /></el-icon>
+                            <el-icon v-if="isActiveExportRecordStatus(row.status)" class="is-loading"><Loading /></el-icon>
+                            <el-icon v-else-if="row.status === RunState.success"><CircleCheck /></el-icon>
+                            <el-icon v-else-if="isFailedRun(row.status)"><CircleClose /></el-icon>
                             <span>{{ getExportStatusLabel(row.status) }}</span>
                         </el-tag>
-                        <span class="cell-progress-num" :class="`is-${row.status}`"> {{ getExportRecordProgress(row) || 0 }}% </span>
+                        <span class="cell-progress-num" :class="`is-${enumKey(RunState, row.status)}`"> {{ getExportRecordProgress(row) || 0 }}% </span>
                     </div>
                     <div class="cell-progress-bar-wrap">
                         <el-progress
@@ -67,8 +73,8 @@
                             :status="getExportProgressStatus(row.status)"
                             :stroke-width="5"
                             :show-text="false"
-                            :striped="row.status === 'running'"
-                            :striped-flow="row.status === 'running'"
+                            :striped="row.status === RunState.running"
+                            :striped-flow="row.status === RunState.running"
                         />
                     </div>
                 </div>
@@ -86,7 +92,7 @@
                     <template v-if="row.file_name">
                         <div class="export-file-info">
                             <el-tag size="small" effect="plain" class="export-format-tag">
-                                {{ String(row.format || 'FILE').toUpperCase() }}
+                                {{ row.format === Format.csv ? 'CSV' : 'FILE' }}
                             </el-tag>
                             <span class="export-file-name" :title="row.file_name">{{ row.file_name }}</span>
                         </div>
@@ -95,7 +101,7 @@
                         </div>
                     </template>
                     <div v-else class="export-file-empty">
-                        <span class="empty-hint">{{ row.status === 'success' ? t('system.task.filePending') : '-' }}</span>
+                        <span class="empty-hint">{{ row.status === RunState.success ? t('system.task.filePending') : '-' }}</span>
                     </div>
                 </div>
 
@@ -115,154 +121,59 @@
             </template>
         </xl-pro-table>
 
-        <!-- 详情抽屉：现代化卡片式结构 -->
-        <el-drawer v-model="showExportDetailDrawer" :title="t('system.task.exportDetailTitle')" size="var(--xl-drawer-md)" destroy-on-close class="export-detail-drawer">
+        <el-drawer v-model="showExportDetailDrawer" :title="t('system.task.exportDetailTitle')" size="var(--xl-drawer-md)" destroy-on-close class="export-detail-drawer xl-detail-drawer">
             <template v-if="currentExportRecord">
-                <!-- 顶部状态看板 Hero 卡片 -->
-                <div class="export-detail-hero" :class="`is-${currentExportRecord.status}`">
-                    <div class="hero-top-row">
-                        <div class="hero-status-group">
-                            <el-tag :type="getExportStatusTagType(currentExportRecord.status)" size="default" effect="light" class="hero-status-tag">
-                                <el-icon v-if="currentExportRecord.status === 'running'" class="is-loading"><Loading /></el-icon>
-                                <el-icon v-else-if="currentExportRecord.status === 'success'"><CircleCheck /></el-icon>
-                                <el-icon v-else-if="currentExportRecord.status === 'failed'"><CircleClose /></el-icon>
-                                <el-icon v-else-if="currentExportRecord.status === 'pending'"><Clock /></el-icon>
-                                <el-icon v-else><Warning /></el-icon>
-                                <span>{{ getExportStatusLabel(currentExportRecord.status) }}</span>
-                            </el-tag>
-                            <span v-if="currentExportRecord.stage" class="hero-desc-text">
-                                {{ getExportProgressDescription(currentExportRecord) }}
-                            </span>
-                        </div>
-                        <div class="hero-progress-num" :class="`is-${currentExportRecord.status}`">{{ getExportRecordProgress(currentExportRecord) || 0 }}%</div>
+                <DetailHero :title="getExportCellValue('export_name', currentExportRecord)" :subtitle="getExportProgressDescription(currentExportRecord)">
+                    <template #icon>
+                        <el-icon><Document /></el-icon>
+                    </template>
+                    <template #status>
+                        <el-tag :type="getExportStatusTagType(currentExportRecord.status)">{{ getExportStatusLabel(currentExportRecord.status) }}</el-tag>
+                    </template>
+                </DetailHero>
+                <div class="export-detail-progress">
+                    <div class="export-progress-label">
+                        <span>{{ t('system.task.exportProgress') }}</span>
+                        <strong>{{ getExportRecordProgress(currentExportRecord) || 0 }}%</strong>
                     </div>
-
-                    <!-- 精致高质感进度条（全状态均优雅呈现，已完成为100%温润绿，进行中为条纹动态蓝） -->
-                    <div class="hero-progress-bar-wrap">
-                        <el-progress
-                            :percentage="getExportRecordProgress(currentExportRecord) || 0"
-                            :status="getExportProgressStatus(currentExportRecord.status)"
-                            :stroke-width="8"
-                            :show-text="false"
-                            :striped="currentExportRecord.status === 'running'"
-                            :striped-flow="currentExportRecord.status === 'running'"
-                        />
-                    </div>
-
-                    <!-- 进度刻度与完成时间说明 -->
-                    <div class="hero-meta-row">
-                        <span class="hero-meta-item">
-                            <el-icon><Tickets /></el-icon>
-                            <span>{{ t('system.task.exportTotalRows', { count: getExportCount(currentExportRecord) }) }}</span>
-                        </span>
-                        <span v-if="currentExportRecord.finished_at" class="hero-meta-item">
-                            <el-icon><Timer /></el-icon>
-                            <span>{{ t('system.task.exportFinishedAt', { time: currentExportRecord.finished_at }) }}</span>
-                        </span>
-                        <span v-else-if="currentExportRecord.status === 'running'" class="hero-meta-item">
-                            <el-icon class="is-loading"><Loading /></el-icon>
-                            <span>{{ t('system.task.exportProcessing') }}</span>
-                        </span>
-                    </div>
-
-                    <!-- 失败提示 -->
-                    <div v-if="currentExportRecord.status === 'failed'" class="hero-failed-notice">
-                        <el-icon><CircleClose /></el-icon>
-                        <span>{{ t('system.task.exportFailedHint') }}</span>
-                    </div>
+                    <el-progress :percentage="getExportRecordProgress(currentExportRecord) || 0" :status="getExportProgressStatus(currentExportRecord.status)" :stroke-width="5" :show-text="false" />
                 </div>
-
-                <!-- 任务基础信息 -->
-                <div class="drawer-section-header">
-                    <span class="section-accent-line"></span>
-                    <el-icon class="section-icon"><Tickets /></el-icon>
-                    <span class="section-title-text">{{ t('system.task.baseInfo') }}</span>
-                </div>
-                <DetailGrid class="xl-m-bottom-20">
-                    <DetailItem :label="t('system.task.exportName')" :span="2">
-                        <span class="detail-strong-title">{{ getExportCellValue('export_name', currentExportRecord) }}</span>
-                    </DetailItem>
-                    <DetailItem :label="t('system.task.exportPublicId')" :span="2">
-                        <div class="detail-id-box">
-                            <code class="detail-code-mono">{{ currentExportRecord.public_id }}</code>
-                            <el-tooltip :content="t('common.actions.copySuccess')" trigger="click" placement="top">
-                                <el-button link type="primary" size="small" :icon="CopyDocument" @click="handleCopyId(currentExportRecord.public_id)" />
-                            </el-tooltip>
-                        </div>
-                    </DetailItem>
-                    <DetailItem :label="t('system.task.exportScene')">
-                        <el-tag size="small" effect="plain">{{ getExportCellValue('scene', currentExportRecord) }}</el-tag>
-                    </DetailItem>
-                    <DetailItem :label="t('system.task.exportCount')">
-                        <span class="detail-count-text">{{ t('system.task.exportRowsValue', { count: getExportCount(currentExportRecord) }) }}</span>
-                    </DetailItem>
-                    <DetailItem :label="t('common.labels.createdAt')">
-                        {{ currentExportRecord.created_at || '-' }}
-                    </DetailItem>
-                    <DetailItem :label="t('system.task.finishedAt')">
-                        {{ currentExportRecord.finished_at || '-' }}
-                    </DetailItem>
+                <DetailMetrics
+                    :items="[
+                        { label: t('system.task.exportCount'), value: getExportCount(currentExportRecord) },
+                        { label: t('system.task.exportProcessedCount'), value: getProcessedCount(currentExportRecord) },
+                        { label: t('system.file.size'), value: formatFileSize(currentExportRecord.file_size) },
+                    ]"
+                />
+                <el-alert v-if="isFailedRun(currentExportRecord.status)" class="drawer-state-note" type="error" :closable="false" show-icon :title="t('system.task.exportFailedHint')" />
+                <DetailGrid variant="plain" :columns="1" :title="t('system.task.baseInfo')" class="drawer-section">
+                    <DetailItem :label="t('system.task.exportPublicId')"><CodeValue :value="currentExportRecord.public_id" :label="t('system.task.exportPublicId')" /></DetailItem>
+                    <DetailItem :label="t('system.task.exportScene')">{{ getExportCellValue('scene', currentExportRecord) }}</DetailItem>
+                    <DetailItem :label="t('common.labels.createdAt')">{{ currentExportRecord.created_at || '-' }}</DetailItem>
+                    <DetailItem :label="t('system.task.finishedAt')">{{ currentExportRecord.finished_at || '-' }}</DetailItem>
                 </DetailGrid>
-
-                <!-- 产物文件区域：高质感文件卡片 -->
-                <div class="drawer-section-header">
-                    <span class="section-accent-line"></span>
-                    <el-icon class="section-icon"><Document /></el-icon>
-                    <span class="section-title-text">{{ t('system.task.exportFile') }}</span>
-                </div>
-
-                <div v-if="currentExportRecord.file_name" class="export-artifact-card" :class="{ 'is-expired': isExportRecordExpired(currentExportRecord) }">
-                    <div class="artifact-card__icon-wrap">
-                        <el-icon :size="24" class="artifact-icon"><Document /></el-icon>
-                        <span class="artifact-format">{{ (currentExportRecord.format || 'FILE').toUpperCase() }}</span>
-                    </div>
-                    <div class="artifact-card__body">
-                        <div class="artifact-card__name-row">
-                            <span class="artifact-file-name" :title="currentExportRecord.file_name">
-                                {{ currentExportRecord.file_name }}
-                            </span>
-                            <el-tag v-if="isExportRecordExpired(currentExportRecord)" size="small" type="danger" effect="light">
-                                {{ t('system.task.fileExpired') }}
-                            </el-tag>
-                            <el-tag v-else-if="currentExportRecord.status === 'success'" size="small" type="success" effect="plain">
-                                {{ t('system.task.fileAvailable') }}
-                            </el-tag>
-                        </div>
-                        <div class="artifact-card__meta-row">
-                            <span class="meta-item">{{ formatFileSize(currentExportRecord.file_size) }}</span>
-                            <span class="meta-divider">·</span>
-                            <span class="meta-item">
-                                <el-icon><Timer /></el-icon>
-                                <span>{{ t('system.task.exportExpiresAt', { time: currentExportRecord.file_expires_at || '-' }) }}</span>
-                            </span>
+                <section class="drawer-section">
+                    <h3 class="drawer-section-title">{{ t('system.task.exportFile') }}</h3>
+                    <div v-if="currentExportRecord.file_name" class="export-result-file">
+                        <el-icon class="export-result-file__icon"><Document /></el-icon>
+                        <div class="export-result-file__info">
+                            <div class="export-result-file__name">{{ currentExportRecord.file_name }}</div>
+                            <p>{{ currentExportRecord.format === Format.csv ? 'CSV' : '-' }} · {{ formatFileSize(currentExportRecord.file_size) }}</p>
+                            <p>{{ t('system.task.exportExpiresAt', { time: currentExportRecord.file_expires_at || '-' }) }}</p>
+                            <el-tag v-if="isExportRecordExpired(currentExportRecord)" size="small" type="danger">{{ t('system.task.fileExpired') }}</el-tag>
+                            <el-tag v-else-if="canDownloadExportRecord(currentExportRecord)" size="small" type="success" effect="plain">{{ t('system.task.fileReady') }}</el-tag>
+                            <el-tag v-else size="small" type="info" effect="plain">{{ t('system.task.filePending') }}</el-tag>
                         </div>
                     </div>
-                    <div class="artifact-card__action">
-                        <el-tag v-if="isExportRecordExpired(currentExportRecord)" size="small" type="danger" effect="light">
-                            {{ t('system.task.fileExpired') }}
-                        </el-tag>
-                        <el-tag v-else-if="currentExportRecord.status === 'success'" size="small" type="success" effect="light" class="artifact-ready-tag">
-                            <el-icon><CircleCheck /></el-icon>
-                            <span>{{ t('system.task.fileReady') }}</span>
-                        </el-tag>
-                    </div>
-                </div>
-
-                <div v-else class="export-artifact-empty">
-                    <el-icon :size="28" class="empty-icon"><Document /></el-icon>
-                    <span class="empty-text">
-                        {{ currentExportRecord.status === 'failed' ? t('system.task.exportFailedHint') : t('system.task.filePending') }}
-                    </span>
-                </div>
+                    <el-empty v-else :description="isFailedRun(currentExportRecord.status) ? t('system.task.exportFailedHint') : t('system.task.filePending')" :image-size="64" />
+                </section>
             </template>
-
-            <!-- 底部标准抽屉操作栏 -->
             <template #footer>
                 <div class="drawer-footer-actions">
-                    <el-button @click="showExportDetailDrawer = false">{{ t('common.actions.cancel') }}</el-button>
-                    <el-button v-if="currentExportRecord && canDownloadExportRecord(currentExportRecord)" type="primary" :icon="Download" @click="handleExportDownload(currentExportRecord)">
-                        {{ t('system.task.download') }}
-                    </el-button>
+                    <el-button @click="showExportDetailDrawer = false">{{ t('common.actions.close') }}</el-button>
+                    <el-button v-if="currentExportRecord && canDownloadExportRecord(currentExportRecord)" type="primary" :icon="Download" @click="handleExportDownload(currentExportRecord)">{{
+                        t('system.task.download')
+                    }}</el-button>
                 </div>
             </template>
         </el-drawer>
@@ -270,12 +181,15 @@
 </template>
 
 <script setup lang="ts">
+import { RunState, ExportCategory, ExportStage, Format, enumKey, isFailedRun } from '@/constants/businessEnums'
+import DetailHero from '@/components/detailDrawer/DetailHero.vue'
+import DetailMetrics from '@/components/detailDrawer/DetailMetrics.vue'
+import CodeValue from '@/components/detailDrawer/CodeValue.vue'
 import DetailGrid from '@/components/detailGrid/index.vue'
 import DetailItem from '@/components/detailGrid/DetailItem.vue'
 import { computed, onMounted, onActivated, onDeactivated, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { Download, Document, CircleCheck, CircleClose, Clock, Loading, Tickets, Warning, CopyDocument, Timer } from '@element-plus/icons-vue'
+import { Download, Document, CircleCheck, CircleClose, Loading, Warning } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
-import { useClipboard } from '@/composables/useClipboard'
 import { useNotificationStore } from '@/stores/notification'
 import xlProTable from '@/components/proTable/index.vue'
 import xlActionButtons, { type ActionButtonConfig } from '@/components/actionButtons/index.vue'
@@ -293,6 +207,7 @@ import {
 } from '@/modules/exportCenter/model'
 import { fetchExportRecordDetail, fetchExportRecordListWithSummary } from '@/modules/exportCenter/service'
 import { downloadSystemFileBlob } from '@/modules/system/service'
+import { formatFileSize } from '@/utils/helper'
 import { Logger } from '@/utils/logger'
 import type { TableColumn } from '@/types/common'
 import type { ProTableSearchSchema } from '@/components/proTable/types'
@@ -302,57 +217,53 @@ const props = defineProps<{ active: boolean }>()
 let hasActivated = false
 
 const { t } = useI18n()
-const { copyText } = useClipboard()
 const notificationStore = useNotificationStore()
 
-const handleCopyId = async (id?: string) => {
-    if (!id) return
-    await copyText(id)
-}
-
 const exportStatusOptions = computed(() => [
-    { value: 'pending', label: t('system.task.exportStatusOptions.pending') },
-    { value: 'running', label: t('system.task.exportStatusOptions.running') },
-    { value: 'retrying', label: t('system.task.exportStatusOptions.retrying') },
-    { value: 'success', label: t('system.task.exportStatusOptions.success') },
-    { value: 'failed', label: t('system.task.exportStatusOptions.failed') },
-    { value: 'canceled', label: t('system.task.exportStatusOptions.canceled') },
+    { value: RunState.pending, label: t('system.task.exportStatusOptions.pending') },
+    { value: RunState.running, label: t('system.task.exportStatusOptions.running') },
+    { value: RunState.retrying, label: t('system.task.exportStatusOptions.retrying') },
+    { value: RunState.success, label: t('system.task.exportStatusOptions.success') },
+    { value: RunState.failed, label: t('system.task.exportStatusOptions.failed') },
+    { value: RunState.timeout, label: t('system.task.options.status.timeout') },
+    { value: RunState.interrupted, label: t('system.task.options.status.interrupted') },
+    { value: RunState.canceled, label: t('system.task.exportStatusOptions.canceled') },
 ])
 
 const exportQuery = reactive(createExportRecordQuery())
 const searchModel = reactive({
-    scene: '',
-    status: '',
+    scene: '' as '' | number,
+    status: '' as '' | number,
     public_id: '',
 })
 
-const activeFilterKey = ref('all')
+const activeFilterKey = ref<'all' | number>('all')
 const exportSummary = ref<ExportSummary | null>(null)
 
 const exportMetricCards = computed(() => [
     {
-        key: 'all',
+        key: 'all' as const,
         label: t('system.task.allTasks'),
         value: exportSummary.value?.total ?? '-',
         icon: Document,
         tone: 'primary',
     },
     {
-        key: 'running',
+        key: RunState.running,
         label: t('system.task.exportStatusOptions.running'),
         value: exportSummary.value?.running ?? '-',
         icon: Loading,
         tone: 'warning',
     },
     {
-        key: 'success',
+        key: RunState.success,
         label: t('system.task.exportStatusOptions.success'),
         value: exportSummary.value?.success ?? '-',
         icon: CircleCheck,
         tone: 'success',
     },
     {
-        key: 'failed',
+        key: RunState.failed,
         label: t('system.task.exportStatusOptions.failed'),
         value: exportSummary.value?.failed ?? '-',
         icon: Warning,
@@ -360,7 +271,15 @@ const exportMetricCards = computed(() => [
     },
 ])
 
-const toggleExportFilter = (key: string) => {
+const secondaryStatusFilters = computed(() => [
+    { key: RunState.pending, count: exportSummary.value?.pending },
+    { key: RunState.retrying, count: exportSummary.value?.retrying },
+    { key: RunState.canceled, count: exportSummary.value?.canceled },
+    { key: RunState.timeout, count: exportSummary.value?.timeout },
+    { key: RunState.interrupted, count: exportSummary.value?.interrupted },
+])
+
+const toggleExportFilter = (key: 'all' | number) => {
     if (activeFilterKey.value === key) {
         activeFilterKey.value = 'all'
         exportQuery.status = null
@@ -378,19 +297,21 @@ const toggleExportFilter = (key: string) => {
     rawHandleSearch()
 }
 
-const getExportStatusTagType = (status?: string): '' | 'primary' | 'success' | 'warning' | 'danger' | 'info' => {
+const getExportStatusTagType = (status?: number): '' | 'primary' | 'success' | 'warning' | 'danger' | 'info' => {
     switch (status) {
-        case 'pending':
+        case RunState.pending:
             return 'info'
-        case 'running':
+        case RunState.running:
             return 'warning'
-        case 'retrying':
+        case RunState.retrying:
             return 'warning'
-        case 'success':
+        case RunState.success:
             return 'success'
-        case 'failed':
+        case RunState.timeout:
+        case RunState.interrupted:
+        case RunState.failed:
             return 'danger'
-        case 'canceled':
+        case RunState.canceled:
             return 'info'
         default:
             return 'info'
@@ -443,7 +364,7 @@ const {
 })
 
 const onSearch = (model: Record<string, unknown>) => {
-    exportQuery.scene = (model.scene as string) || null
+    exportQuery.scene = (model.scene as ExportRecord['scene']) || null
     exportQuery.public_id = (model.public_id as string) || null
     exportQuery.status = (model.status as ExportRecordStatus) || null
     activeFilterKey.value = exportQuery.status || 'all'
@@ -485,28 +406,21 @@ const exportListPolling = useIntervalPolling(
     }
 )
 
-const formatFileSize = (size?: number) => {
-    const bytes = Number(size || 0)
-    if (!bytes) return '0 B'
-    const units = ['B', 'KB', 'MB', 'GB', 'TB']
-    const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
-    return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 2)} ${units[index]}`
-}
-
-const getExportStatusLabel = (status?: string) => {
+const getExportStatusLabel = (status?: number) => {
     return exportStatusOptions.value.find((item) => item.value === status)?.label || status || '-'
 }
 
-const getExportProgressStatus = (status?: string) => {
-    if (status === 'failed') return 'exception'
-    if (status === 'success') return 'success'
-    if (status === 'canceled') return 'warning'
+const getExportProgressStatus = (status?: number) => {
+    if (isFailedRun(status)) return 'exception'
+    if (status === RunState.success) return 'success'
+    if (status === RunState.canceled) return 'warning'
     return undefined
 }
 
 const getExportProgressDescription = (row: ExportRecord) => {
-    if (row.stage) return t(`system.task.exportStage.${row.stage}`)
-    if (row.status === 'pending') return '-'
+    const key = enumKey(ExportStage, row.stage)
+    if (key) return t(`system.task.exportStage.${key}`)
+    if (row.status === RunState.pending) return '-'
     return ''
 }
 
@@ -523,8 +437,8 @@ const getProcessedCount = (row: ExportRecord) => {
 const isExportRecordActive = (row: ExportRecord) => isActiveExportRecordStatus(row.status)
 
 const exportSceneNameMap = computed<Record<string, string>>(() => ({
-    request_log: t('system.task.exportSceneFallback.request_log'),
-    file_list: t('system.task.exportSceneFallback.file_list'),
+    [ExportCategory.request_log]: t('system.task.exportSceneFallback.request_log'),
+    [ExportCategory.file_list]: t('system.task.exportSceneFallback.file_list'),
 }))
 
 const getExportCellValue = (prop: string, row: ExportRecord): string => {
@@ -538,7 +452,7 @@ const getExportCellValue = (prop: string, row: ExportRecord): string => {
         case 'file_size':
             return row.file_name ? formatFileSize(row.file_size) : '-'
         case 'format':
-            return row.format ? String(row.format).toUpperCase() : '-'
+            return row.format === Format.csv ? 'CSV' : '-'
         case 'finished_at':
             return row.finished_at || '-'
         default:
@@ -585,7 +499,7 @@ const searchSchema = computed<ProTableSearchSchema>(() => [
         type: 'select',
         placeholder: t('system.task.exportScenePlaceholder'),
         options: Object.entries(exportSceneNameMap.value).map(([value, label]) => ({
-            value,
+            value: Number(value),
             label,
         })),
         span: 6,
@@ -645,10 +559,17 @@ watch(
     () => notificationStore.exportProgressEvent,
     (event) => {
         if (!event) return
+        const record = exportList.value.find((item) => item.public_id === event.public_id) ?? (currentExportRecord.value?.public_id === event.public_id ? currentExportRecord.value : undefined)
+        // 推送只含公共编号。重试前的迟到进度和新执行都可能出现，跨尝试或进度回退时重新读库。
+        const attemptChanged = record && (isFailedRun(record.status) || record.status === RunState.retrying || (event.progress != null && event.progress < (record.progress ?? 0)))
+        const statusChanged = event.status && (!isActiveExportRecordStatus(event.status) || event.status === RunState.retrying || (record && event.status !== record.status))
+        if (statusChanged || attemptChanged) {
+            void getExportList()
+            return
+        }
         exportList.value = applyExportProgressEvent(exportList.value, event)
         if (currentExportRecord.value && currentExportRecord.value.public_id === event.public_id) {
             currentExportRecord.value = applyExportProgressEvent([currentExportRecord.value], event)[0]
-            if (event.status && !isActiveExportRecordStatus(event.status)) void refreshExportDetail()
         }
     }
 )
@@ -681,6 +602,16 @@ onBeforeUnmount(() => {
 <style scoped lang="scss">
 .export-records-panel {
     width: 100%;
+}
+
+.export-status-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+
+    .el-button {
+        margin: 0;
+    }
 }
 
 .export-count-col {
@@ -879,7 +810,9 @@ onBeforeUnmount(() => {
         &.is-success {
             color: var(--el-color-success);
         }
-        &.is-failed {
+        &.is-failed,
+        &.is-timeout,
+        &.is-interrupted {
             color: var(--el-color-danger);
         }
     }
@@ -946,313 +879,43 @@ onBeforeUnmount(() => {
     color: var(--el-color-warning);
 }
 
-/* ================= 导出记录详情抽屉 ================= */
-.export-detail-drawer {
-    :deep(.el-drawer__body) {
-        padding: 20px 24px;
-    }
+.export-detail-progress {
+    margin-top: 24px;
 }
-
-/* 1. 顶部 Hero 看板卡片 */
-.export-detail-hero {
-    padding: 16px 18px;
-    background: var(--el-fill-color-light);
-    border: 1px solid var(--el-border-color-lighter);
-    border-radius: var(--xl-radius-md, 8px);
-    margin-bottom: 20px;
+.export-progress-label {
     display: flex;
-    flex-direction: column;
-    gap: 12px;
-    transition: all 0.2s ease;
-
-    &.is-running {
-        background: var(--el-color-primary-light-9);
-        border-color: var(--el-color-primary-light-7);
-    }
-
-    &.is-failed {
-        background: var(--el-color-danger-light-9);
-        border-color: var(--el-color-danger-light-7);
-    }
-
-    &.is-success {
-        background: var(--el-fill-color-light);
-        border-color: var(--el-border-color-lighter);
-    }
-}
-
-.hero-top-row {
-    display: flex;
-    align-items: center;
     justify-content: space-between;
-    gap: 12px;
-}
-
-.hero-status-group {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-}
-
-.hero-status-tag {
-    font-weight: 600;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-}
-
-.hero-desc-text {
-    font-size: 13px;
+    margin-bottom: 10px;
     color: var(--el-text-color-secondary);
-}
-
-.hero-progress-num {
-    font-size: 18px;
-    font-weight: 700;
-    color: var(--el-color-primary);
-    font-variant-numeric: tabular-nums;
-
-    &.is-running {
-        color: var(--el-color-primary);
-    }
-    &.is-success {
-        color: var(--el-color-success);
-    }
-    &.is-failed {
-        color: var(--el-color-danger);
-    }
-    &.is-pending {
-        color: var(--el-text-color-secondary);
-    }
-}
-
-.hero-progress-bar-wrap {
-    width: 100%;
-
-    :deep(.el-progress-bar__outer) {
-        background-color: var(--el-fill-color);
-        border-radius: 999px;
-        overflow: hidden;
-    }
-
-    :deep(.el-progress-bar__inner) {
-        border-radius: 999px;
-        transition: width 0.3s ease;
-    }
-}
-
-.hero-meta-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
     font-size: 12px;
-    color: var(--el-text-color-secondary);
-    padding-top: 2px;
-}
-
-.hero-meta-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-}
-
-.hero-failed-notice {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    color: var(--el-color-danger);
-}
-
-/* 2. 小节标题 */
-.drawer-section-header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 12px;
-
-    .section-accent-line {
-        width: 3px;
-        height: 14px;
-        border-radius: 2px;
-        background-color: var(--el-color-primary);
-    }
-
-    .section-icon {
-        font-size: 15px;
-        color: var(--el-color-primary);
-    }
-
-    .section-title-text {
-        font-size: 14px;
-        font-weight: 600;
+    strong {
         color: var(--el-text-color-primary);
     }
 }
-
-.detail-strong-title {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--el-text-color-primary);
-}
-
-.detail-id-box {
+.export-result-file {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-
-    .el-button {
-        flex-shrink: 0;
-    }
-}
-
-.detail-code-mono {
-    min-width: 0;
-    overflow-wrap: anywhere;
-    font-family: monospace;
-    font-size: 12px;
-    color: var(--el-text-color-regular);
-    background: var(--el-fill-color);
-    padding: 2px 6px;
-    border-radius: 4px;
-    border: 1px solid var(--el-border-color-lighter);
-}
-
-.detail-count-text {
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-}
-
-/* 4. 产物文件卡片 */
-.export-artifact-card {
-    display: flex;
-    align-items: center;
-    gap: 16px;
+    gap: 14px;
     padding: 16px;
-    background: var(--el-bg-color-overlay);
     border: 1px solid var(--el-border-color-lighter);
-    border-radius: var(--xl-radius-md, 8px);
-    transition: all 0.2s ease;
-
-    &:hover {
-        border-color: var(--el-border-color);
-        box-shadow: 0 2px 8px var(--xl-shadow-color, rgba(0, 0, 0, 0.04));
-    }
-
-    &.is-expired {
-        border-color: var(--el-color-danger-light-7);
-        background: var(--el-color-danger-light-9);
-    }
-}
-
-.artifact-card__icon-wrap {
-    width: 48px;
-    height: 48px;
     border-radius: 8px;
-    background: var(--el-color-primary-light-9);
+}
+.export-result-file__icon {
+    flex-shrink: 0;
+    font-size: 30px;
     color: var(--el-color-primary);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-
-    .artifact-icon {
-        margin-bottom: -2px;
-    }
-
-    .artifact-format {
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.5px;
-    }
 }
-
-.artifact-card__body {
-    flex: 1;
+.export-result-file__info {
     min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.artifact-card__name-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-
-    .artifact-file-name {
-        font-size: 14px;
-        font-weight: 600;
-        color: var(--el-text-color-primary);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-}
-
-.artifact-card__meta-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    color: var(--el-text-color-placeholder);
-
-    .meta-divider {
-        color: var(--el-border-color);
-    }
-
-    .meta-item {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-    }
-}
-
-.artifact-card__action {
-    flex-shrink: 0;
-
-    .artifact-ready-tag {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        font-weight: 500;
-    }
-}
-
-/* 未生成产物文件空状态 */
-.export-artifact-empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 32px 16px;
-    border: 1px dashed var(--el-border-color);
-    border-radius: var(--xl-radius-md, 8px);
-    background: var(--el-fill-color-blank);
-
-    .empty-icon {
-        color: var(--el-text-color-placeholder);
-    }
-
-    .empty-text {
-        font-size: 13px;
+    p {
         color: var(--el-text-color-secondary);
+        font-size: 12px;
+        margin: 8px 0;
     }
 }
-
-/* 5. 底部操作栏 */
-.drawer-footer-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 12px;
+.export-result-file__name {
+    font-size: 14px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
 }
 
 @media (max-width: 960px) {

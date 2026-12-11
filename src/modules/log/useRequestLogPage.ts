@@ -1,3 +1,4 @@
+import { AuditScope } from '@/constants/businessEnums'
 import { reactive, ref, unref, type MaybeRef } from 'vue'
 import { type FormInstance } from 'element-plus'
 import { useRouter } from 'vue-router'
@@ -41,7 +42,7 @@ export function useRequestLogPage({ mode = 'admin' }: { mode?: MaybeRef<RequestL
         if (unref(mode) !== 'self') return params
 
         const { page, per_page, order_by, operation_name, operation_status, ip, scope, start_time, end_time } = params
-        return { page, per_page, order_by, operation_name, operation_status, ip, scope: scope || 'regular', start_time, end_time }
+        return { page, per_page, order_by, operation_name, operation_status, ip, scope: scope || AuditScope.regular, start_time, end_time }
     }
 
     const buildOrderBy = (prop: string, order: SortOrder) => {

@@ -4,8 +4,11 @@ import { API_CACHE_PREFIX, buildApiCacheKey } from '@/utils/apiCacheKeys'
 import type { Department, DepartmentPayload } from '@/types/department'
 
 // 获取部门列表
-export function getDepartmentList(params?: Record<string, unknown>) {
+export function getDepartmentList(params?: Record<string, unknown>, refresh = false) {
     const key = buildApiCacheKey(API_CACHE_PREFIX.DEPARTMENT_LIST, params)
+    if (refresh) {
+        apiCache.delete(key)
+    }
     return apiCache.getOrSet(key, () => get<Department[]>('/v1/department/list', params))
 }
 

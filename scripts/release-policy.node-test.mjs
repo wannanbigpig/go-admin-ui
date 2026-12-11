@@ -90,3 +90,13 @@ test('a release cannot skip a newer tag on the same history', (t) => {
     write('0.10.2', 'v0.10.1', 'patch')
     assert.doesNotThrow(() => validateRelease(root))
 })
+
+test('a source archive builds with unknown identity and cannot pass tag verification', (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-archive-'))
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+    const info = createBuildInfo(root, '0.10.3')
+    assert.equal(info.channel, 'development')
+    assert.equal(info.commit, null)
+    assert.equal(info.dirty, null)
+    assert.throws(() => validateRelease(root, 'v0.10.3'))
+})

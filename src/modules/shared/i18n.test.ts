@@ -30,13 +30,13 @@ describe('modules/shared/i18n.ts', () => {
         expect(result).toEqual({ 'zh-CN': '字典名', 'en-US': 'Dict' })
     })
 
-    it('_i18n 缺主语言时用 fallbackKey 兜底', () => {
+    it('_i18n 缺主语言时保留空翻译，不把展示名写入其它语言', () => {
         const detail = {
             type_name: '字典类型',
             type_name_i18n: { 'zh-CN': '', 'en-US': 'Dict' },
         }
         const result = mergeI18nField(detail, 'type_name_i18n')
-        expect(result['zh-CN']).toBe('字典类型')
+        expect(result['zh-CN']).toBe('')
         expect(result['en-US']).toBe('Dict')
     })
 
@@ -46,7 +46,7 @@ describe('modules/shared/i18n.ts', () => {
     })
 
     it('支持自定义 fallbackKey', () => {
-        const detail = { display_name: 'Display', label_i18n: { 'zh-CN': '' } }
+        const detail = { display_name: 'Display' }
         const result = mergeI18nField(detail, 'label_i18n', 'display_name')
         expect(result['zh-CN']).toBe('Display')
     })

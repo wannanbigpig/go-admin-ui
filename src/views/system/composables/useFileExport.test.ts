@@ -15,7 +15,7 @@ describe('file list and export filter agreement', () => {
         ['image', null, '', undefined, 1],
         ['image', 12, '', 12, 1],
     ] as const)('exports current %s folder %s with matching recursion', async (category, folder, search, expectedFolder, recursion) => {
-        const query = { page: 3, per_page: 10, origin_name: search, file_type: 'image', start_time: 'old', end_time: 'old' }
+        const query = { page: 3, per_page: 10, origin_name: search, file_type: 1, start_time: 'old', end_time: 'old' }
         const expected = buildFileQueryParams(query, category, folder, [])
         const exporter = useFileExport({ queryWhere: query, selectedCategory: ref(category), selectedFolderId: ref(folder), dateRange: ref([]) })
         await exporter.handleExportList()

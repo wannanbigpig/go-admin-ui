@@ -1,8 +1,10 @@
+import { TaskKind, TaskSource, ExportState, SmsScene, enumKey } from '@/constants/businessEnums'
+import type { DictOption } from '@/types/system'
 import type { MockRoute } from '../index'
 import type { ExportRecord, ExportSummary } from '@/types/exportCenter'
 
 // 模拟系统字典选项
-const dictOptionsMap: Record<string, unknown[]> = {
+const dictOptionsMap: Record<string, DictOption[]> = {
     common_status: [
         { label: '正常', value: 1, tag_type: 'success' },
         { label: '禁用', value: 0, tag_type: 'danger' },
@@ -12,12 +14,13 @@ const dictOptionsMap: Record<string, unknown[]> = {
         { label: '否', value: 0, tag_type: 'info' },
     ],
     task_kind: [
-        { label: 'Cron', value: 'cron' },
-        { label: 'Delay', value: 'delay' },
+        { label: '异步任务', value: TaskKind.async },
+        { label: '定时任务', value: TaskKind.cron },
     ],
     task_source: [
-        { label: 'System', value: 'system' },
-        { label: 'Manual', value: 'manual' },
+        { label: '队列', value: TaskSource.queue },
+        { label: '定时调度', value: TaskSource.cron },
+        { label: '手动触发', value: TaskSource.manual },
     ],
 }
 
@@ -55,11 +58,11 @@ const smsConfig = {
         },
     },
     routes: {
-        login_otp: {
+        [SmsScene.login_otp]: {
             provider: 'aliyun',
             template: 'login_otp',
         },
-        todo_due: {
+        [SmsScene.todo_due]: {
             provider: 'aliyun',
             template: 'todo_due',
         },
@@ -98,12 +101,12 @@ let mockFiles = [
         ext: 'png',
         hash: 'hash1',
         mime_type: 'image/png',
-        file_type: 'image',
+        file_type: 1,
         is_public: 1,
         url: 'https://placehold.co/200x200.png',
         thumbnail_url: 'https://placehold.co/200x200.png',
         storage_driver: 'local',
-        storage_status: 'stored',
+        storage_status: 3,
         storage_status_name: '已存储',
         reference_count: 2,
         created_at: new Date().toISOString(),
@@ -124,12 +127,12 @@ let mockFiles = [
         ext: 'jpg',
         hash: 'hash2',
         mime_type: 'image/jpeg',
-        file_type: 'image',
+        file_type: 1,
         is_public: 1,
         url: 'https://placehold.co/800x600.jpg',
         thumbnail_url: 'https://placehold.co/800x600.jpg',
         storage_driver: 'local',
-        storage_status: 'stored',
+        storage_status: 3,
         storage_status_name: '已存储',
         reference_count: 0,
         created_at: new Date().toISOString(),
@@ -150,12 +153,12 @@ let mockFiles = [
         ext: 'pdf',
         hash: 'hash3',
         mime_type: 'application/pdf',
-        file_type: 'pdf',
+        file_type: 2,
         is_public: 1,
         url: 'https://placehold.co/pdf',
         thumbnail_url: '',
         storage_driver: 'local',
-        storage_status: 'stored',
+        storage_status: 3,
         storage_status_name: '已存储',
         reference_count: 5,
         created_at: new Date().toISOString(),
@@ -176,12 +179,12 @@ let mockFiles = [
         ext: 'docx',
         hash: 'hash4',
         mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        file_type: 'word',
+        file_type: 3,
         is_public: 1,
         url: '',
         thumbnail_url: '',
         storage_driver: 'local',
-        storage_status: 'stored',
+        storage_status: 3,
         storage_status_name: '已存储',
         reference_count: 1,
         created_at: new Date().toISOString(),
@@ -202,12 +205,12 @@ let mockFiles = [
         ext: 'xlsx',
         hash: 'hash5',
         mime_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        file_type: 'excel',
+        file_type: 4,
         is_public: 1,
         url: '',
         thumbnail_url: '',
         storage_driver: 'local',
-        storage_status: 'stored',
+        storage_status: 3,
         storage_status_name: '已存储',
         reference_count: 0,
         created_at: new Date().toISOString(),
@@ -228,12 +231,12 @@ let mockFiles = [
         ext: 'mp4',
         hash: 'hash6',
         mime_type: 'video/mp4',
-        file_type: 'video',
+        file_type: 9,
         is_public: 1,
         url: '',
         thumbnail_url: '',
         storage_driver: 'aliyun_oss',
-        storage_status: 'stored',
+        storage_status: 3,
         storage_status_name: '已存储',
         reference_count: 0,
         created_at: new Date().toISOString(),
@@ -254,12 +257,12 @@ let mockFiles = [
         ext: 'mp3',
         hash: 'hash7',
         mime_type: 'audio/mpeg',
-        file_type: 'audio',
+        file_type: 8,
         is_public: 0,
         url: '',
         thumbnail_url: '',
         storage_driver: 'local',
-        storage_status: 'stored',
+        storage_status: 3,
         storage_status_name: '已存储',
         reference_count: 0,
         created_at: new Date().toISOString(),
@@ -280,12 +283,12 @@ let mockFiles = [
         ext: 'txt',
         hash: 'hash8',
         mime_type: 'text/plain',
-        file_type: 'text',
+        file_type: 7,
         is_public: 1,
         url: '',
         thumbnail_url: '',
         storage_driver: 'local',
-        storage_status: 'stored',
+        storage_status: 3,
         storage_status_name: '已存储',
         reference_count: 1,
         created_at: new Date().toISOString(),
@@ -305,6 +308,13 @@ const toParams = (params: unknown): Record<string, unknown> => {
     return params && typeof params === 'object' && !Array.isArray(params) ? (params as Record<string, unknown>) : {}
 }
 
+// 列表和回收站使用相同的数字分类与存储状态筛选。
+function filterFileEnums<T extends MockFile>(files: T[], params: Record<string, unknown>): T[] {
+    const types = params.file_type ? String(params.file_type).split(',').map(Number) : []
+    const status = Number(params.storage_status || 0)
+    return files.filter((file) => (!types.length || types.includes(file.file_type)) && (!status || file.storage_status === status))
+}
+
 // 模拟回收站文件
 let mockTrashFiles: MockTrashFile[] = [
     {
@@ -322,12 +332,12 @@ let mockTrashFiles: MockTrashFile[] = [
         ext: 'pdf',
         hash: 'hash99',
         mime_type: 'application/pdf',
-        file_type: 'pdf',
+        file_type: 2,
         is_public: 0,
         url: 'https://placehold.co/pdf',
         thumbnail_url: '',
         storage_driver: 'local',
-        storage_status: 'stored',
+        storage_status: 3,
         storage_status_name: '已存储',
         reference_count: 0,
         deleted_at: new Date().toISOString(),
@@ -345,9 +355,9 @@ const exportRecords: ExportRecord[] = [
     {
         public_id: 'cf70a3fa-d3f6-4a76-ac5c-f9ae04272001',
         export_name: '请求日志',
-        scene: 'request_log',
-        status: 'failed',
-        stage: 'failed',
+        scene: 1,
+        status: 4,
+        stage: 4,
         progress: 0,
         total_count: 0,
         processed_count: 0,
@@ -355,16 +365,16 @@ const exportRecords: ExportRecord[] = [
         file_name: '',
         file_size: 0,
         download_ready: false,
-        format: 'csv',
+        format: 1,
         finished_at: '2026-06-10 16:56:54',
         created_at: '2026-06-10 16:56:54',
     },
     {
         public_id: 'cf70a3fa-d3f6-4a76-ac5c-f9ae04272002',
         export_name: '请求日志',
-        scene: 'request_log',
-        status: 'success',
-        stage: 'download_ready',
+        scene: 1,
+        status: 3,
+        stage: 10,
         progress: 100,
         total_count: 10,
         processed_count: 10,
@@ -372,32 +382,33 @@ const exportRecords: ExportRecord[] = [
         file_name: 'request_logs_20260610113047.csv',
         file_size: 3383,
         download_ready: true,
-        format: 'csv',
+        format: 1,
         finished_at: '2026-06-10 11:30:47',
         created_at: '2026-06-10 11:16:00',
     },
-    ...(['pending', 'running', 'retrying', 'canceled'] as const).map((status, index) => ({
+    ...([1, 2, 6, 5, 7, 8] as const).map((status, index) => ({
         public_id: `cf70a3fa-d3f6-4a76-ac5c-f9ae0427200${index + 3}`,
         export_name: '文件资源',
-        scene: 'file_list' as const,
+        scene: 2 as const,
         status,
-        stage: status === 'running' ? 'processing' : status === 'canceled' ? 'canceled' : 'queued',
-        progress: status === 'running' ? 25 : 0,
+        stage: status,
+        progress: status === 2 ? 25 : 0,
         total_count: 20,
-        processed_count: status === 'running' ? 5 : 0,
+        processed_count: status === 2 ? 5 : 0,
         file_uuid: '',
         file_name: '',
         file_size: 0,
         download_ready: false,
-        format: 'csv',
+        format: 1,
         created_at: '2026-10-21 10:00:00',
     })),
 ]
 
 const exportSummary = (): ExportSummary => {
-    const result: ExportSummary = { total: exportRecords.length, pending: 0, running: 0, retrying: 0, success: 0, failed: 0, canceled: 0 }
+    const result: ExportSummary = { total: exportRecords.length, pending: 0, running: 0, retrying: 0, success: 0, failed: 0, canceled: 0, timeout: 0, interrupted: 0 }
     for (const record of exportRecords) {
-        if (record.status) result[record.status]++
+        const key = enumKey(ExportState, record.status)
+        if (key) result[key]++
     }
     return result
 }
@@ -500,7 +511,7 @@ export const systemMock: MockRoute[] = [
                     config_key: 'sys.name',
                     config_name: '系统名称',
                     config_value: 'X-L-Admin (Mock)',
-                    value_type: 'string',
+                    value_type: 1,
                     group_code: 'sys',
                     is_sensitive: 0,
                     status: 1,
@@ -512,7 +523,7 @@ export const systemMock: MockRoute[] = [
                     config_key: 'sys.storage.active',
                     config_name: '当前存储驱动',
                     config_value: 'local',
-                    value_type: 'string',
+                    value_type: 1,
                     group_code: 'storage',
                     is_sensitive: 0,
                     status: 1,
@@ -568,8 +579,8 @@ export const systemMock: MockRoute[] = [
         method: 'GET',
         handler: () => ({
             list: [
-                { id: 1, name: '演示数据备份', kind: 'cron', spec: '0 0 2 * * ?', payload: '{"backup":true}', status: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
-                { id: 2, name: '定期清理临时文件', kind: 'cron', spec: '0 0/30 * * * ?', payload: '{"days":7}', status: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+                { id: 1, name: '演示数据备份', kind: 2, spec: '0 0 2 * * ?', payload: '{"backup":true}', status: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+                { id: 2, name: '定期清理临时文件', kind: 2, spec: '0 0/30 * * * ?', payload: '{"days":7}', status: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
             ],
             total: 2,
         }),
@@ -607,14 +618,7 @@ export const systemMock: MockRoute[] = [
             const page = Number(p.page || 1)
             const perPage = Number(p.per_page || 10)
 
-            let filtered = [...mockFiles]
-
-            // 1. 按文件类型过滤
-            const fileType = p.file_type
-            if (fileType) {
-                const types = String(fileType).split(',')
-                filtered = filtered.filter((f) => types.includes(f.file_type))
-            }
+            let filtered = filterFileEnums(mockFiles, p)
 
             // 2. 按文件夹过滤
             const folderId = p.folder_id !== undefined ? (p.folder_id === null ? null : Number(p.folder_id)) : undefined
@@ -793,10 +797,10 @@ export const systemMock: MockRoute[] = [
         method: 'GET',
         handler: () => ({
             metrics: [
-                { key: 'users', title: '活跃用户', value: 5, compare: '较昨日', change: '+20.0%', type: 'success' },
-                { key: 'requests', title: '请求总量', value: 1234, compare: '较昨日', change: '+15.5%', type: 'success' },
-                { key: 'errors', title: '异常告警', value: 3, compare: '较昨日', change: '-10.0%', type: 'success' },
-                { key: 'tasks', title: '任务完成率', value: 98.5, suffix: '%', compare: '计划完成', change: '+0.0%', type: 'primary' },
+                { key: 1, title: '活跃用户', value: 5, compare: '较昨日', change: '+20.0%', type: 'success' },
+                { key: 2, title: '请求总量', value: 1234, compare: '较昨日', change: '+15.5%', type: 'success' },
+                { key: 3, title: '异常告警', value: 3, compare: '较昨日', change: '-10.0%', type: 'success' },
+                { key: 4, title: '任务完成率', value: 98.5, suffix: '%', compare: '计划完成', change: '+0.0%', type: 'primary' },
             ],
             activities: [
                 {
@@ -879,8 +883,8 @@ export const systemMock: MockRoute[] = [
                 total_count: 120,
                 total_size_bytes: 45000000,
                 by_type: [
-                    { file_type: 'image', count: 80, size_bytes: 15000000 },
-                    { file_type: 'document', count: 40, size_bytes: 30000000 },
+                    { file_type: 1, count: 80, size_bytes: 15000000 },
+                    { file_type: 2, count: 40, size_bytes: 30000000 },
                 ],
             },
         }),
@@ -972,9 +976,9 @@ export const systemMock: MockRoute[] = [
             errors: {
                 total: 15,
                 categories: [
-                    { key: 'http_4xx', title: 'HTTP 4xx', count: 10 },
-                    { key: 'http_5xx', title: 'HTTP 5xx', count: 2 },
-                    { key: 'biz_failure', title: '业务失败', count: 3 },
+                    { key: 1, title: 'HTTP 4xx', count: 10 },
+                    { key: 2, title: 'HTTP 5xx', count: 2 },
+                    { key: 3, title: '业务失败', count: 3 },
                 ],
                 status_codes: [
                     { status_code: 400, count: 8 },
@@ -990,9 +994,9 @@ export const systemMock: MockRoute[] = [
                 total_count: 120,
                 total_size_bytes: 45000000,
                 by_type: [
-                    { file_type: 'image', count: 80, size_bytes: 15000000 },
-                    { file_type: 'video', count: 10, size_bytes: 25000000 },
-                    { file_type: 'document', count: 30, size_bytes: 5000000 },
+                    { file_type: 1, count: 80, size_bytes: 15000000 },
+                    { file_type: 9, count: 10, size_bytes: 25000000 },
+                    { file_type: 2, count: 30, size_bytes: 5000000 },
                 ],
             },
         }),
@@ -1036,23 +1040,21 @@ export const systemMock: MockRoute[] = [
         method: 'GET',
         handler: (params: unknown) => {
             const p = (params || {}) as Record<string, unknown>
-            const typeCode = p['type_code'] || 'common_status'
-            return {
-                list: [
-                    { id: 1, type_code: typeCode, label: '正常/是/Cron', value: '1', sort: 10, status: 1, created_at: new Date().toISOString() },
-                    { id: 2, type_code: typeCode, label: '禁用/否/Delay', value: '0', sort: 20, status: 1, created_at: new Date().toISOString() },
-                ],
-                total: 2,
-            }
+            const typeCode = String(p.type_code || 'common_status')
+            const list = (dictOptionsMap[typeCode] || []).map((option, index) => ({
+                ...option, id: index + 1, type_code: typeCode, sort: (index + 1) * 10,
+                is_system: 1, is_default: 0, status: 1, created_at: new Date().toISOString(),
+            }))
+            return { list, total: list.length }
         },
     },
     {
         pattern: /^\/v1\/system\/file\/trash\/list$/,
         method: 'GET',
-        handler: () => ({
-            list: mockTrashFiles,
-            total: mockTrashFiles.length,
-        }),
+        handler: (params: unknown) => {
+            const list = filterFileEnums(mockTrashFiles, toParams(params))
+            return { list, total: list.length }
+        },
     },
     {
         pattern: /^\/v1\/system\/file\/trash\/restore$/,
@@ -1154,7 +1156,7 @@ export const systemMock: MockRoute[] = [
                 {
                     id: 4,
                     request_id: 'mock-request-4',
-                    request_kind: 'http',
+                    request_kind: 1,
                     operator_id: 1,
                     operation_name: '更新个人资料',
                     method: 'POST',
@@ -1166,14 +1168,14 @@ export const systemMock: MockRoute[] = [
                     operator_name: '超级管理员',
                     ip: '127.0.0.1',
                     execution_time_us: 18500,
-                    execution_time_scope: 'request',
+                    execution_time_scope: 1,
                     response_status: 200,
                     created_at: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
                     change_summary: {
                         has_changes: true,
                         items: [
-                            { label: '昵称', change_type: 'updated', before_text: '管理员', after_text: '超级管理员' },
-                            { label: '密码', change_type: 'changed' },
+                            { label: '昵称', change_type: 2, before_text: '管理员', after_text: '超级管理员' },
+                            { label: '密码', change_type: 4 },
                         ],
                         omitted_count: 0,
                     },
@@ -1181,7 +1183,7 @@ export const systemMock: MockRoute[] = [
                 {
                     id: 3,
                     request_id: 'mock-request-3',
-                    request_kind: 'http',
+                    request_kind: 1,
                     operator_id: 1,
                     operation_name: '查看产品示例',
                     method: 'GET',
@@ -1193,7 +1195,7 @@ export const systemMock: MockRoute[] = [
                     operator_name: '超级管理员',
                     ip: '127.0.0.1',
                     execution_time_us: 9200,
-                    execution_time_scope: 'request',
+                    execution_time_scope: 1,
                     response_status: 200,
                     created_at: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
                 },
@@ -1212,7 +1214,7 @@ export const systemMock: MockRoute[] = [
             return {
                 id,
                 request_id: `mock-request-${id}`,
-                request_kind: 'http',
+                request_kind: 1,
                 operator_id: 1,
                 operation_name: id === 4 ? '更新个人资料' : '查看产品示例',
                 operator_account: 'super_admin',
@@ -1228,15 +1230,15 @@ export const systemMock: MockRoute[] = [
                 os: 'macOS',
                 user_agent: 'Mozilla/5.0 (Mock)',
                 execution_time_us: id === 4 ? 18500 : 9200,
-                execution_time_scope: 'request',
+                execution_time_scope: 1,
                 created_at: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
                 change_summary:
                     id === 4
                         ? {
                               has_changes: true,
                               items: [
-                                  { label: '昵称', change_type: 'updated', before_text: '管理员', after_text: '超级管理员' },
-                                  { label: '密码', change_type: 'changed' },
+                                  { label: '昵称', change_type: 2, before_text: '管理员', after_text: '超级管理员' },
+                                  { label: '密码', change_type: 4 },
                               ],
                               omitted_count: 0,
                           }
@@ -1325,6 +1327,11 @@ export const systemMock: MockRoute[] = [
         }),
     },
     {
+        pattern: /^\/v1\/task\/cron\/incidents$/,
+        method: 'GET',
+        handler: () => ({ available: true, incidents: { start_count: 0, finish_count: 0, total: 0, page: 1, per_page: 10, items: [] } }),
+    },
+    {
         pattern: /^\/v1\/task\/run\/list$/,
         method: 'GET',
         handler: () => ({
@@ -1336,11 +1343,11 @@ export const systemMock: MockRoute[] = [
                 {
                     id: 3867,
                     task_code: 'cron:demo',
-                    kind: 'cron',
-                    source: 'cron',
+                    kind: 2,
+                    source: 2,
                     source_id: 'demo',
                     queue: '',
-                    status: 'success',
+                    status: 3,
                     attempt: 0,
                     max_retry: 0,
                     retry_of_run_id: 0,
@@ -1353,12 +1360,12 @@ export const systemMock: MockRoute[] = [
                     created_at: new Date().toISOString(),
                     trigger_user_id: 0,
                     trigger_account: '',
-                    detail_record_mode: 'all',
+                    detail_record_mode: 1,
                     can_retry: false,
                     retry_block_reason: '仅失败、超时或中断任务允许重试',
                     retry_count: 0,
                     latest_retry_run_id: 0,
-                    latest_retry_status: '',
+                    latest_retry_status: 0,
                 },
             ],
         }),
@@ -1368,9 +1375,9 @@ export const systemMock: MockRoute[] = [
         method: 'GET',
         handler: () => ({
             task_code: '',
-            kind: '',
-            source: '',
-            detail_time_basis: 'finished_at',
+            kind: 0,
+            source: 0,
+            detail_time_basis: 2,
             detail_start_time: '2026-06-09 00:00:00',
             detail_end_time: '2026-06-10 23:59:59',
             total_count: 100,
@@ -1393,7 +1400,7 @@ export const systemMock: MockRoute[] = [
             result: [
                 {
                     window_start: '2026-06-09 00:00:00',
-                    window_size: 'day',
+                    window_size: 2,
                     total_count: 50,
                     success_count: 49,
                     failed_count: 1,
@@ -1406,7 +1413,7 @@ export const systemMock: MockRoute[] = [
                 },
                 {
                     window_start: '2026-06-10 00:00:00',
-                    window_size: 'day',
+                    window_size: 2,
                     total_count: 50,
                     success_count: 49,
                     failed_count: 1,

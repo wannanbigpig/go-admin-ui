@@ -18,6 +18,11 @@
                     <CronStatePanel v-if="activeTab === 'cron'" key="cron" />
                 </KeepAlive>
             </el-tab-pane>
+            <el-tab-pane :label="t('system.task.incidents.title')" name="incidents">
+                <KeepAlive>
+                    <CronRecordIncidentPanel v-if="activeTab === 'incidents'" key="incidents" />
+                </KeepAlive>
+            </el-tab-pane>
         </el-tabs>
     </div>
 </template>
@@ -30,11 +35,12 @@ import { useI18n } from 'vue-i18n'
 import TaskDefinitionPanel from '../components/TaskDefinitionPanel.vue'
 import TaskRunPanel from '../components/TaskRunPanel.vue'
 import CronStatePanel from '../components/CronStatePanel.vue'
+import CronRecordIncidentPanel from '../components/CronRecordIncidentPanel.vue'
 
-type TaskTab = 'definition' | 'run' | 'cron'
+type TaskTab = 'definition' | 'run' | 'cron' | 'incidents'
 
 const DEFAULT_TASK_TAB: TaskTab = 'definition'
-const TASK_TABS: TaskTab[] = ['definition', 'run', 'cron']
+const TASK_TABS: TaskTab[] = ['definition', 'run', 'cron', 'incidents']
 
 const { t } = useI18n()
 const route = useRoute()
@@ -51,9 +57,17 @@ const activeTabDescription = computed(() => t(`system.task.tabDescriptions.${act
 
 const syncTabToRoute = (tab: TaskTab) => {
     if (route.query.tab === tab) return
+    const query = { ...route.query }
+    if (route.query.tab === 'incidents') {
+        delete query.phase
+        delete query.start_time
+        delete query.end_time
+        delete query.task_code
+    }
+    if (tab !== 'run') delete query.run_id
     void router.replace({
         query: {
-            ...route.query,
+            ...query,
             tab,
         },
     })

@@ -1,14 +1,15 @@
+import { TodoState, Priority } from '@/constants/businessEnums'
 import * as todoApi from '@/api/todo'
 import { normalizeDetailData, normalizeListData } from '@/modules/shared/response'
 import { Logger } from '@/utils/logger'
 import type { TodoGroup, TodoItem, TodoListQuery, TodoPriority, TodoReminderPreference, TodoReminderPreferencePayload, TodoStatus, TodoSummary, TodoWritePayload } from '@/types/todo'
 
 const EMPTY_SUMMARY: TodoSummary = { total: 0, pending: 0, processing: 0, completed: 0, canceled: 0, overdue: 0, due_today: 0 }
-const knownPriorities = new Set<TodoPriority>(['low', 'normal', 'high', 'urgent'])
-const knownStatuses = new Set<TodoStatus>(['pending', 'processing', 'completed', 'canceled'])
+const knownPriorities = new Set<TodoPriority>(Object.values(Priority))
+const knownStatuses = new Set<TodoStatus>(Object.values(TodoState))
 
-export const isTodoPriority = (value: unknown): value is TodoPriority => typeof value === 'string' && knownPriorities.has(value as TodoPriority)
-export const isTodoStatus = (value: unknown): value is TodoStatus => typeof value === 'string' && knownStatuses.has(value as TodoStatus)
+export const isTodoPriority = (value: unknown): value is TodoPriority => typeof value === 'number' && knownPriorities.has(value as TodoPriority)
+export const isTodoStatus = (value: unknown): value is TodoStatus => typeof value === 'number' && knownStatuses.has(value as TodoStatus)
 
 export const fetchTodoList = async (params?: TodoListQuery) => {
     const response = await todoApi.getTodoList(params)
@@ -49,16 +50,15 @@ export const isManualTodo = (todo: Pick<TodoItem, 'source' | 'source_type'>) => 
 export const isTodoOverdue = (todo: Pick<TodoItem, 'status' | 'due_at' | 'is_overdue'>) => {
     if (typeof todo.is_overdue === 'boolean') return todo.is_overdue
     const dueTime = todo.due_at ? new Date(todo.due_at.replace(' ', 'T')).getTime() : Number.NaN
-    return Boolean((todo.status === 'pending' || todo.status === 'processing') && Number.isFinite(dueTime) && dueTime < Date.now())
+    return Boolean((todo.status === TodoState.pending || todo.status === TodoState.processing) && Number.isFinite(dueTime) && dueTime < Date.now())
 }
 
 export const sortActiveTodos = (items: TodoItem[]) =>
     items
-        .filter((item) => item.status === 'pending' || item.status === 'processing')
+        .filter((item) => item.status === TodoState.pending || item.status === TodoState.processing)
         .sort((left, right) => {
             if (isTodoOverdue(left) !== isTodoOverdue(right)) return isTodoOverdue(left) ? -1 : 1
-            const priorityWeight = { urgent: 0, high: 1, normal: 2, low: 3 }
-            const priorityResult = priorityWeight[left.priority] - priorityWeight[right.priority]
+            const priorityResult = right.priority - left.priority
             if (priorityResult !== 0) return priorityResult
             const leftTime = left.due_at ? new Date(left.due_at.replace(' ', 'T')).getTime() : Number.POSITIVE_INFINITY
             const rightTime = right.due_at ? new Date(right.due_at.replace(' ', 'T')).getTime() : Number.POSITIVE_INFINITY

@@ -8,7 +8,7 @@ export default {
     dropUploadTitle: 'Drop files here to upload',
     dropUploadTip: 'Supports parallel uploads with an individual progress bar for each file',
     dropUploadImageTitle: 'Drop images here to upload',
-    dropUploadImageTip: 'This dialog is for avatar selection, so only one uploaded image will be used this time',
+    dropUploadImageTip: 'Select or upload one image.',
     dropUploadSingleFileTip: 'This dialog only supports a single file, so only one uploaded file will be used this time',
     singleImageOnlyNotice: 'Only one image can be selected here. The first valid image will be used.',
     singleFileOnlyNotice: 'Only one file can be selected here. The first valid file will be used.',

@@ -95,7 +95,7 @@
                 <!-- 优先级标准 Tag -->
                 <div v-else-if="item.prop === 'priority'" class="todo-priority-cell">
                     <el-tag v-if="isTodoPriority(row.priority)" size="small" :type="getPriorityTagType(row.priority)">
-                        {{ t(`todo.priorities.${row.priority}`) }}
+                        {{ t(`todo.priorities.${enumKey(Priority, row.priority)}`) }}
                     </el-tag>
                     <span v-else>-</span>
                 </div>
@@ -103,31 +103,26 @@
                 <!-- 状态标准 Tag（可快捷切换） -->
                 <div v-else-if="item.prop === 'status'" class="todo-status-cell">
                     <el-dropdown
-                        v-if="isTodoStatus(row.status) && (row.can_update_status ?? isManualTodo(row)) && row.status !== 'completed' && row.status !== 'canceled'"
+                        v-if="isTodoStatus(row.status) && (row.can_update_status ?? isManualTodo(row)) && row.status !== TodoState.completed && row.status !== TodoState.canceled"
                         trigger="click"
                         @command="(val: TodoStatus) => changeStatus(row, val)"
                     >
                         <el-tag size="small" class="xl-cursor-pointer" :type="getStatusTagType(row.status)">
-                            {{ t(`todo.statuses.${row.status}`) }}
+                            {{ t(`todo.statuses.${enumKey(TodoState, row.status)}`) }}
                             <el-icon class="el-icon--right"><ArrowDown /></el-icon>
                         </el-tag>
                         <template #dropdown>
                             <el-dropdown-menu>
-                                <el-dropdown-item
-                                    v-for="st in statuses"
-                                    :key="st"
-                                    :command="st"
-                                    :disabled="st === row.status"
-                                >
+                                <el-dropdown-item v-for="st in statuses" :key="st" :command="st" :disabled="changingStatus || st === row.status">
                                     <el-tag size="small" :type="getStatusTagType(st)">
-                                        {{ t(`todo.statuses.${st}`) }}
+                                        {{ t(`todo.statuses.${enumKey(TodoState, st)}`) }}
                                     </el-tag>
                                 </el-dropdown-item>
                             </el-dropdown-menu>
                         </template>
                     </el-dropdown>
                     <el-tag v-else-if="isTodoStatus(row.status)" size="small" :type="getStatusTagType(row.status)">
-                        {{ t(`todo.statuses.${row.status}`) }}
+                        {{ t(`todo.statuses.${enumKey(TodoState, row.status)}`) }}
                     </el-tag>
                     <span v-else>-</span>
                 </div>
@@ -155,7 +150,7 @@
                     <el-empty :image-size="90" :description="t('todo.empty')">
                         <template #default>
                             <el-button
-                                v-if="queryWhere.keyword || queryWhere.status || queryWhere.group_id !== '' || (queryWhere.due_scope && queryWhere.due_scope !== 'all')"
+                                v-if="queryWhere.keyword || queryWhere.status || queryWhere.group_id !== '' || queryWhere.due_scope"
                                 type="primary"
                                 plain
                                 size="small"
@@ -194,10 +189,10 @@
                 </el-form-item>
                 <el-form-item :label="t('todo.priority')" prop="priority">
                     <el-select v-model="form.priority">
-                        <el-option v-for="priority in priorities" :key="priority" :label="t(`todo.priorities.${priority}`)" :value="priority">
-                            <span class="priority-pill" :class="`priority-${priority}`">
+                        <el-option v-for="priority in priorities" :key="priority" :label="t(`todo.priorities.${enumKey(Priority, priority)}`)" :value="priority">
+                            <span class="priority-pill" :class="`priority-${enumKey(Priority, priority)}`">
                                 <span class="priority-indicator"></span>
-                                {{ t(`todo.priorities.${priority}`) }}
+                                {{ t(`todo.priorities.${enumKey(Priority, priority)}`) }}
                             </span>
                         </el-option>
                     </el-select>
@@ -225,6 +220,7 @@
 </template>
 
 <script setup lang="ts">
+import { TodoState, Priority, DueScope, enumKey } from '@/constants/businessEnums'
 import PageHeading from '@/components/pageHeading/index.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
@@ -235,6 +231,8 @@ import xlProTable from '@/components/proTable/index.vue'
 import xlDrawer from '@/components/drawer/index.vue'
 import xlActionButtons, { type ActionButtonConfig } from '@/components/actionButtons/index.vue'
 import { useListPage } from '@/composables/useListPage'
+import { useSubmitLock } from '@/composables/useSubmitLock'
+import { validateFormSafely } from '@/modules/shared/form'
 import {
     fetchTodoListWithSummary,
     fetchTodoGroups,
@@ -259,21 +257,23 @@ import type { ProTableColumns, ProTableSearchSchema } from '@/components/proTabl
 
 const { t } = useI18n()
 const router = useRouter()
-const priorities: TodoPriority[] = ['low', 'normal', 'high', 'urgent']
-const statuses: TodoStatus[] = ['pending', 'processing', 'completed', 'canceled']
-const dueScopes: TodoDueScope[] = ['all', 'overdue', 'today', 'upcoming', 'no_due']
+const priorities: TodoPriority[] = Object.values(Priority)
+const statuses: TodoStatus[] = Object.values(TodoState)
+const dueScopes: TodoDueScope[] = Object.values(DueScope)
 
 const failed = ref(false)
 const summaryFailed = ref(false)
 const groupsFailed = ref(false)
 const groups = ref<TodoGroup[]>([])
-const saving = ref(false)
+const { isSubmitting: saving, runWithSubmitLock: runSave } = useSubmitLock()
+const { isSubmitting: changingStatus, runWithSubmitLock: runStatusChange } = useSubmitLock()
+const { isSubmitting: removing, runWithSubmitLock: runRemove } = useSubmitLock()
 const summary = ref<TodoSummary>({ total: 0, pending: 0, processing: 0, completed: 0, canceled: 0, overdue: 0, due_today: 0 })
 const drawerVisible = ref(false)
 const reminderDialogVisible = ref(false)
 const editingId = ref<number | string | null>(null)
 const formRef = ref<FormInstance>()
-const form = reactive<TodoWritePayload>({ title: '', description: '', priority: 'normal', due_at: '', group_id: 0 })
+const form = reactive<TodoWritePayload>({ title: '', description: '', priority: Priority.normal, due_at: '', group_id: 0 })
 const moveDialogVisible = ref(false)
 const moving = ref(false)
 const movingTodoID = ref<number | string | null>(null)
@@ -323,18 +323,18 @@ const toggleMetricFilter = async (key: string) => {
     if (activeMetricKey.value === key) {
         activeMetricKey.value = ''
         queryWhere.status = ''
-        queryWhere.due_scope = 'all'
+        queryWhere.due_scope = DueScope.all
     } else {
         activeMetricKey.value = key
         if (key === 'pending' || key === 'processing') {
-            queryWhere.status = key
-            queryWhere.due_scope = 'all'
+            queryWhere.status = TodoState[key]
+            queryWhere.due_scope = DueScope.all
         } else if (key === 'overdue') {
             queryWhere.status = ''
-            queryWhere.due_scope = 'overdue'
+            queryWhere.due_scope = DueScope.overdue
         } else if (key === 'dueToday') {
             queryWhere.status = ''
-            queryWhere.due_scope = 'today'
+            queryWhere.due_scope = DueScope.today
         }
     }
     await handleSearch()
@@ -342,20 +342,20 @@ const toggleMetricFilter = async (key: string) => {
 
 const getPriorityTagType = (priority: TodoPriority): '' | 'primary' | 'success' | 'warning' | 'danger' | 'info' => {
     switch (priority) {
-        case 'urgent': return 'danger'
-        case 'high': return 'warning'
-        case 'normal': return 'primary'
-        case 'low': return 'info'
+        case Priority.urgent: return 'danger'
+        case Priority.high: return 'warning'
+        case Priority.normal: return 'primary'
+        case Priority.low: return 'info'
         default: return 'info'
     }
 }
 
 const getStatusTagType = (status: TodoStatus): '' | 'primary' | 'success' | 'warning' | 'danger' | 'info' => {
     switch (status) {
-        case 'pending': return 'info'
-        case 'processing': return 'warning'
-        case 'completed': return 'success'
-        case 'canceled': return 'info'
+        case TodoState.pending: return 'info'
+        case TodoState.processing: return 'warning'
+        case TodoState.completed: return 'success'
+        case TodoState.canceled: return 'info'
         default: return 'info'
     }
 }
@@ -363,7 +363,7 @@ const getStatusTagType = (status: TodoStatus): '' | 'primary' | 'success' | 'war
 const defaultQuery = {
     keyword: '',
     status: '' as TodoStatus | '',
-    due_scope: 'all' as TodoDueScope,
+    due_scope: DueScope.all as TodoDueScope,
     group_id: '' as number | '',
 }
 
@@ -390,7 +390,7 @@ const {
             ...params,
             keyword: params.keyword.trim() || undefined,
             status: params.status || undefined,
-            due_scope: params.due_scope === 'all' || !params.due_scope ? undefined : params.due_scope,
+            due_scope: params.due_scope === DueScope.all || !params.due_scope ? undefined : params.due_scope,
             group_id: params.group_id === '' ? undefined : params.group_id,
         }
         return fetchTodoListWithSummary(queryParams)
@@ -407,11 +407,12 @@ const {
 })
 
 const getDueHint = (row: TodoItem) => {
-    if (row.status === 'completed' || row.status === 'canceled') return ''
+    if (row.status === TodoState.completed || row.status === TodoState.canceled) return ''
     if (!row.due_at) return ''
-    const dueTime = new Date(row.due_at).getTime()
+    const dueTime = new Date(row.due_at.replace(' ', 'T')).getTime()
     if (Number.isNaN(dueTime)) return ''
-    const diffDays = Math.ceil((dueTime - Date.now()) / (1000 * 60 * 60 * 24))
+    const calendarDay = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
+    const diffDays = calendarDay(new Date(dueTime)) - calendarDay(new Date())
     if (diffDays === 0) return t('todo.summary.dueToday')
     if (diffDays === 1) return t('todo.dueTomorrow')
     if (diffDays > 1 && diffDays <= 3) return t('todo.dueInDays', { days: diffDays })
@@ -443,7 +444,7 @@ const searchSchema = computed<ProTableSearchSchema>(() => [
         options: [
             { label: t('todo.summary.all'), value: '' },
             ...statuses.map((st) => ({
-                label: t(`todo.statuses.${st}`),
+                label: t(`todo.statuses.${enumKey(TodoState, st)}`),
                 value: st,
             })),
         ],
@@ -455,7 +456,7 @@ const searchSchema = computed<ProTableSearchSchema>(() => [
         type: 'select',
         placeholder: t('todo.dueScope'),
         options: dueScopes.map((scope) => ({
-            label: t(`todo.dueScopes.${scope}`),
+            label: t(`todo.dueScopes.${enumKey(DueScope, scope)}`),
             value: scope,
         })),
         span: 6,
@@ -464,13 +465,13 @@ const searchSchema = computed<ProTableSearchSchema>(() => [
 
 const onSearch = async (model: Record<string, unknown>) => {
     Object.assign(queryWhere, model)
-    if (queryWhere.due_scope === 'overdue') {
+    if (queryWhere.due_scope === DueScope.overdue) {
         activeMetricKey.value = 'overdue'
-    } else if (queryWhere.due_scope === 'today') {
+    } else if (queryWhere.due_scope === DueScope.today) {
         activeMetricKey.value = 'dueToday'
-    } else if (queryWhere.status === 'pending') {
+    } else if (queryWhere.status === TodoState.pending) {
         activeMetricKey.value = 'pending'
-    } else if (queryWhere.status === 'processing') {
+    } else if (queryWhere.status === TodoState.processing) {
         activeMetricKey.value = 'processing'
     } else {
         activeMetricKey.value = ''
@@ -541,7 +542,7 @@ const deleteGroup = async () => {
 }
 
 const resetForm = () => {
-    Object.assign(form, { title: '', description: '', priority: 'normal', due_at: '', group_id: typeof queryWhere.group_id === 'number' ? queryWhere.group_id : 0 })
+    Object.assign(form, { title: '', description: '', priority: Priority.normal, due_at: '', group_id: typeof queryWhere.group_id === 'number' ? queryWhere.group_id : 0 })
 }
 
 const openCreate = () => {
@@ -564,28 +565,34 @@ const openEdit = (item: TodoItem) => {
 }
 
 const save = async () => {
-    if (!(await formRef.value?.validate().catch(() => false))) return
-    saving.value = true
-    try {
-        if (editingId.value !== null) {
-            await submitTodoUpdate({ ...form, id: editingId.value })
-        } else {
-            await submitTodoCreate({ ...form })
+    await runSave(async () => {
+        if (!(await validateFormSafely(formRef.value, 'Todo'))) return
+        try {
+            if (editingId.value !== null) {
+                await submitTodoUpdate({ ...form, id: editingId.value })
+            } else {
+                await submitTodoCreate({ ...form })
+            }
+            ElMessage.success(t('todo.saveSuccess'))
+            drawerVisible.value = false
+            await getList()
+        } catch (error) {
+            Logger.error('保存待办失败:', error)
         }
-        ElMessage.success(t('todo.saveSuccess'))
-        drawerVisible.value = false
-        await getList()
-    } finally {
-        saving.value = false
-    }
+    })
 }
 
 const changeStatus = async (item: TodoItem, status: TodoStatus) => {
-    if (!(item.can_update_status ?? isManualTodo(item))) return
-    if (status === item.status) return
-    await submitTodoStatus(item.id, status)
-    ElMessage.success(t('todo.statusSuccess'))
-    await getList()
+    if (!(item.can_update_status ?? isManualTodo(item)) || status === item.status) return
+    await runStatusChange(async () => {
+        try {
+            await submitTodoStatus(item.id, status)
+            ElMessage.success(t('todo.statusSuccess'))
+            await getList()
+        } catch (error) {
+            Logger.error('更新待办状态失败:', error)
+        }
+    })
 }
 
 const openMoveGroup = (item: TodoItem) => {
@@ -608,21 +615,32 @@ const saveMoveGroup = async () => {
 }
 
 const remove = async (item: TodoItem) => {
-    if (!isManualTodo(item)) return
-    try {
-        await ElMessageBox.confirm(t('todo.deleteConfirm'), t('common.confirm.title'), { type: 'warning' })
-    } catch {
-        return
-    }
-    await submitTodoDelete(item.id)
-    ElMessage.success(t('todo.deleteSuccess'))
-    await getList()
+    if (!(item.can_delete ?? isManualTodo(item))) return
+    await runRemove(async () => {
+        try {
+            await ElMessageBox.confirm(t('todo.deleteConfirm'), t('common.confirm.title'), { type: 'warning' })
+        } catch {
+            return
+        }
+        try {
+            await submitTodoDelete(item.id)
+            ElMessage.success(t('todo.deleteSuccess'))
+            await getList()
+        } catch (error) {
+            Logger.error('删除待办失败:', error)
+        }
+    })
 }
 
 const todoActionTarget = (item: TodoItem) => normalizeInternalActionUrl(item.action_url)
-const openAction = (item: TodoItem) => {
+const openAction = async (item: TodoItem) => {
     const target = todoActionTarget(item)
-    if (target) router.push(target)
+    if (!target) return
+    try {
+        await router.push(target)
+    } catch (error) {
+        Logger.error('打开待办关联页面失败:', error)
+    }
 }
 
 const todoActionButtons = computed<ActionButtonConfig<TodoItem>[]>(() => [
@@ -652,6 +670,7 @@ const todoActionButtons = computed<ActionButtonConfig<TodoItem>[]>(() => [
         showIcon: false,
         type: 'danger',
         visible: (row) => row.can_delete ?? isManualTodo(row),
+        disabled: () => removing.value,
         click: remove,
     },
 ])
