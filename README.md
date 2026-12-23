@@ -3,41 +3,55 @@
 <div align="center">
 
 ![Vue 3](https://img.shields.io/badge/Vue-3.5.42-4FC08D?style=flat-square&logo=vue.js)
-![Vite](https://img.shields.io/badge/Vite-8.3.0-646CFF?style=flat-square&logo=vite)
+![Vite](https://img.shields.io/badge/Vite-8.3.7-646CFF?style=flat-square&logo=vite)
 ![Element Plus](https://img.shields.io/badge/Element%20Plus-2.14.5-409EFF?style=flat-square&logo=element)
-![Vitest](https://img.shields.io/badge/Vitest-5.0.0-6E9F18?style=flat-square&logo=vitest)
+![Vitest](https://img.shields.io/badge/Vitest-5.0.3-6E9F18?style=flat-square&logo=vitest)
 
-基于 Vue 3 + Vite + Element Plus 的后台管理系统前端。
+基于 Vue 3、Vite 和 Element Plus 的管理端，内置个人工作台、权限管理、工单审批和可视化流程设计器。
 
-[在线演示](https://x-l-admin.wannanbigpig.com/) · [后端项目](https://github.com/wannanbigpig/gin-layout) · [API 文档](https://wannanbigpig.apifox.cn/)
+[下载 v0.12.0](https://github.com/wannanbigpig/go-admin-ui/releases/tag/v0.12.0) · [在线演示](https://x-l-admin.wannanbigpig.com/) · [后端项目](https://github.com/wannanbigpig/gin-layout) · [API 文档](https://wannanbigpig.apifox.cn/)
 
 </div>
 
-![首页预览](docs/images/home.png)
+![工作台示例，展示今日概览、访问趋势、待办和请求诊断](docs/images/home.png)
 
-## 项目简介
+> **版本配套**　管理端和 [gin-layout 后端](https://github.com/wannanbigpig/gin-layout/releases/tag/v0.12.0) 的兼容范围均为 `>=0.12.0 <0.13.0`。本版后端需要空库初始化，已有 v0.11.x 数据库无法原地升级。部署前请阅读[升级与回滚说明](docs/upgrades/0.12.0.md)。
 
-当前仓库以“动态菜单驱动的后台管理前端”为核心，围绕认证、权限、个人工作台、系统配置、文件中心、任务中心、日志审计和通知中心组织代码。前端通过后端返回的菜单树动态生成业务路由，并在本地统一处理：
+## 可视化审批流程
 
-- 登录、验证码与 token 静默刷新；
-- 菜单路由与按钮权限；
-- 中英文切换与主题切换；
-- 请求封装、开发期 Mock、全局错误处理；
-- WebSocket 通知、导出任务联动；
-- 通用列表、表单、上传和字典加载能力。
+在「工单管理 → 流程管理」新建流程，依次完成**流程配置、申请表单、流程设计**。表单字段可拖动排序。保存草稿后，选择申请部门预览每个节点的候选经办人，确认后发布。
+
+下图以费用报销为例。绿色实线表示通过，红色虚线表示拒绝。财务复核拒绝时回到部门主管审批，主管拒绝时回到申请表单补充材料。
+
+![费用报销流程设计，右侧显示财务复核的通过和拒绝去向](docs/images/workflow.png)
+
+| 操作 | 使用方式 |
+| --- | --- |
+| 移动节点 | 拖动节点内部，或点击「自动排列」重新布局。 |
+| 创建连线 | 从审批节点任意一条边拖向目标，出现吸附提示后松开，选择「通过」或「拒绝」。 |
+| 调整去向 | 在节点属性中选择目标，或重新拉线替换同一用途的连线。拒绝连到「结束」或不连线时，工单以拒绝状态办结。 |
+| 删除与撤销 | 选中连线按 <kbd>Delete</kbd> 或 <kbd>Backspace</kbd> 删除。按 <kbd>Ctrl</kbd> + <kbd>Z</kbd> 撤销连线操作，macOS 也支持 <kbd>⌘</kbd> + <kbd>Z</kbd>。 |
+
+系统预置的请假、报销、采购和通用协作流程不可删除。拥有 `workFlow:delete` 权限的用户可以删除没有流转中或退回补充工单的自建流程。已办结工单仍可查看。
+
+两张截图均来自本版管理端，使用模拟数据。实际菜单、按钮和可见数据由后端授权决定。
 
 ## 当前功能范围
 
-基于当前 `src/views`、`src/modules` 和 `src/router/componentMap.ts`，项目已包含以下主要页面与模块：
+管理端根据后端返回的菜单树生成业务路由，并按权限显示操作按钮。登录支持验证码和令牌静默刷新。用户可切换中英文和明暗主题。
 
-- 首页 / 仪表盘、我的待办、关于页、个人中心；
-- 权限管理：管理员、部门、角色、菜单、API 权限；
-- 日志中心：登录日志、请求日志、在线会话；
-- 系统中心：系统参数、字典、文件中心、通知发送、任务中心、任务统计；个人导出记录由顶部入口进入“我的导出”；
-- 业务示例：可替换的产品参考模块（仅用于演示 DataScope 与标准 CRUD，不是完整商品中心）；
-- 静态辅助页：登录、404、iframe、refresh。
+- 个人工作台提供首页仪表盘、我的待办、关于页和个人中心。
+- 权限管理涵盖管理员、部门、岗位、角色、菜单和 API 授权。
+- 工单中心支持发起申请、认领、指派、转派、审批、补充材料及查看办理历史。
+- 文章管理支持分类、标签、写作、审核、发布和站内阅读。
+- 日志中心提供登录日志、请求日志和在线会话查询。
+- 系统中心管理系统参数、字典、文件、通知和任务，并提供任务统计。点击顶部的「我的导出」可查看个人导出记录。
+- 产品示例演示 DataScope 和标准 CRUD，可替换为自己的业务模块。
+- 静态辅助页包括登录、404、iframe 和 refresh。
 
-其中几个关键模块的当前实现特点如下：
+开发时可复用请求封装、Mock 数据、全局错误处理，以及列表、表单、上传和字典加载组件。
+
+### 工作台与日常操作
 
 - 文件中心支持目录树、分类筛选、网格/表格双视图、文件上传、目录上传、拖拽移动、批量操作、回收站、引用明细和导出。
 - 任务中心通过 `definition`、`run`、`cron` 三个 Tab 管理任务定义、运行记录和 Cron 状态；“我的导出”独立展示当前登录用户的导出记录和下载入口，不展示任务运行 ID、队列及原始执行错误。
@@ -53,7 +67,7 @@
 - `Vite 8` + Rolldown / Oxc
 - `Vue Router 5`
 - `Pinia 4` + `pinia-plugin-persistedstate 4`
-- `Element Plus 2.14`
+- `Element Plus 2.14` + `@vue-flow/core 1.48`
 - `Axios 1.20`
 - `Vue I18n 11`
 - `Vitest 5` + `jsdom 30`
@@ -97,6 +111,8 @@ src
 # Node.js 25 起不附带 Corepack，首次使用时安装
 command -v corepack >/dev/null || npm install -g corepack
 corepack pnpm install --frozen-lockfile
+# 首次启动时创建本地配置，保留已有设置
+test -f .env || cp .env.example .env
 ```
 
 ### 2. 启动开发环境
@@ -180,21 +196,10 @@ Vite 开发服务器会在启动期预构建当前 Element Plus 的组件样式�
 - [变更记录](CHANGELOG.md)
 - [路线图](ROADMAP.md)
 
-## 验证命令
+## 版本与发布
 
-文档更新后，建议至少执行：
-
-```bash
-corepack pnpm run lint
-corepack pnpm run type-check
-corepack pnpm run test:coverage
-corepack pnpm run build:production
-```
+版本号在 `package.json` 维护，兼容范围和升级指南入口见 [docs/release.json](docs/release.json)。发布前运行 `corepack pnpm run check:release` 和 `corepack pnpm run test:release`。正式构建生成的 `build-info.json` 可用于核对部署版本和提交。
 
 ## 许可证
 
 [MIT](LICENSE)
-
-管理端 v0.12.0 与后端 v0.12.0 配套。双方要求对端版本 `>=0.12.0 <0.13.0`。后端需要空库初始化，需保留原库的部署继续使用原版本组合。[v0.12.0 升级与回滚说明](docs/upgrades/0.12.0.md)
-
-版本仅在 `package.json` 手工维护，兼容范围和升级说明入口在 `docs/release.json`。发布前运行 `pnpm run check:release`、`pnpm run test:release`；构建输出 `build-info.json`。后台与后端独立发布；官网不维护独立版本，API 文档可切换后端正式 Release，自动发现并核对配套后台 Tag，在线阅读对应资料；已发布版本与实际部署版本分别核对，详见 [版本与升级策略](docs/compatibility.md)。
