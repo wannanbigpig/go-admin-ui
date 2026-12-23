@@ -195,6 +195,6 @@ corepack pnpm run build:production
 
 [MIT](LICENSE)
 
-管理端 v0.11.0 与后端 v0.11.0 配套。双方要求对端版本 `>=0.11.0 <0.12.0`。需要保留旧业务库的 v0.10.x 部署应继续使用相匹配的前后端。[v0.11.0 升级与回滚说明](docs/upgrades/0.11.0.md)
+管理端 v0.12.0 与后端 v0.12.0 配套。双方要求对端版本 `>=0.12.0 <0.13.0`。后端需要空库初始化，需保留原库的部署继续使用原版本组合。[v0.12.0 升级与回滚说明](docs/upgrades/0.12.0.md)
 
 版本仅在 `package.json` 手工维护，兼容范围和升级说明入口在 `docs/release.json`。发布前运行 `pnpm run check:release`、`pnpm run test:release`；构建输出 `build-info.json`。后台与后端独立发布；官网不维护独立版本，API 文档可切换后端正式 Release，自动发现并核对配套后台 Tag，在线阅读对应资料；已发布版本与实际部署版本分别核对，详见 [版本与升级策略](docs/compatibility.md)。

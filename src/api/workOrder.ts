@@ -57,6 +57,8 @@ export interface OrderEvent {
     created_at: string
 }
 export interface OrderDetail extends OrderRow {
+    reject_to_applicant?: boolean
+    reject_to_node?: string
     form_data: WorkValues
     fields: FlowField[]
     attachments: WorkFile[]

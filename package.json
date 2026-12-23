@@ -1,6 +1,6 @@
 {
     "name": "x-l-admin-vue3",
-    "version": "0.11.0",
+    "version": "0.12.0",
     "private": true,
     "type": "module",
     "packageManager": "pnpm@12.10.0",
@@ -44,6 +44,7 @@
         "@tiptap/markdown": "3.35.1",
         "@tiptap/starter-kit": "3.35.1",
         "@tiptap/vue-3": "3.35.1",
+        "@vue-flow/core": "1.48.1",
         "animate.css": "^4.1.1",
         "axios": "^1.21.0",
         "dayjs": "^1.11.23",

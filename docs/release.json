@@ -1,6 +1,6 @@
 {
-    "previousTag": "v0.10.3",
+    "previousTag": "v0.11.0",
     "changeType": "breaking",
-    "compatibleBackend": { "min": "0.11.0", "maxExclusive": "0.12.0" },
-    "upgradeGuide": "docs/upgrades/0.11.0.md"
+    "compatibleBackend": { "min": "0.12.0", "maxExclusive": "0.13.0" },
+    "upgradeGuide": "docs/upgrades/0.12.0.md"
 }

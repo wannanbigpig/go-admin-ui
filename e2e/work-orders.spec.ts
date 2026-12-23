@@ -25,6 +25,7 @@ async function setup(page: Page, { applicationReady = true, allowTransfer = fals
     const flow: FlowRow = {
         id: 3,
         version: 1,
+        is_preset: false,
         published_version_id: 0,
         enabled: false,
         code: 'testing_expense',
@@ -108,7 +109,17 @@ async function setup(page: Page, { applicationReady = true, allowTransfer = fals
                     is_show: 1,
                     children: buttons('workOrder', ['list', 'submit', 'department', 'approve', 'assign', 'reject', 'return', 'claim', ...(allowTransfer ? ['transfer'] : [])], 3),
                 },
-                { id: 4, pid: 2, type: 2, name: 'Workflows', path: 'flows', title: '流程管理', component_key: 'work:flows', is_show: 1, children: buttons('workFlow', ['list', 'save', 'publish', 'disable'], 4) },
+                {
+                    id: 4,
+                    pid: 2,
+                    type: 2,
+                    name: 'Workflows',
+                    path: 'flows',
+                    title: '流程管理',
+                    component_key: 'work:flows',
+                    is_show: 1,
+                    children: buttons('workFlow', ['list', 'save', 'publish', 'disable', 'delete'], 4),
+                },
             ],
         },
     ]
@@ -125,7 +136,10 @@ async function setup(page: Page, { applicationReady = true, allowTransfer = fals
         if (path === 'admin-user/get') return ok({ id: 5, username: 'processor', nickname: '陈平', is_super_admin: 0 })
         if (path === 'admin-user/user-menu-info') return ok({ result: menus })
         if (path === 'common/ws-ticket') return ok({ ticket: 'ticket' })
-        if (path === 'workflow/list') return list([flow])
+        if (path === 'workflow/list') {
+            const preset = { ...flow, id: 1, is_preset: true, name: '请假申请', code: 'leave' }
+            return list(reports.some((r) => r.path === 'workflow/delete') ? [preset] : [preset, flow])
+        }
         if (path === 'workflow/detail') return ok(flow)
         if (path === 'workflow/options') return ok(options)
         if (path === 'workflow/preview')
@@ -213,6 +227,7 @@ test('配置岗位、预览办理路径后发布流程', async ({ page }) => {
         .locator('.el-select__wrapper')
         .click()
     await page.getByRole('option', { name: '审核岗', exact: true }).click()
+    await d.locator('[data-step="n2"]').click()
     const backup = d.getByRole('combobox', { name: '备用岗位（可选）' })
     await backup.click()
     const listId = await backup.getAttribute('aria-controls')
@@ -419,4 +434,164 @@ test('工单办理提交期间禁用整个编辑区，完成后恢复', async ({
     pending.resolve()
     await expect(comment).toHaveCount(0)
     await expect(detail.locator('fieldset.drawer-content')).not.toHaveAttribute('inert', '')
+})
+
+test('删除自建流程时确认并携带版本，预置流程无删除入口', async ({ page }) => {
+    const { reports } = await setup(page)
+    await go(page, '/work/flows')
+    const preset = page.getByRole('row').filter({ hasText: '请假申请' })
+    const custom = page.getByRole('row').filter({ hasText: '费用报销' })
+    await expect(preset).toBeVisible()
+    await expect(preset.getByRole('button', { name: '删除' })).toHaveCount(0)
+    await custom.getByRole('button', { name: '删除' }).click()
+    const dialog = page.getByRole('dialog', { name: '删除' })
+    await expect(dialog).toContainText('删除后仍可查看历史工单')
+    await dialog.getByRole('button', { name: '删除' }).click()
+    await expect(custom).toHaveCount(0)
+    expect(reports.find((r) => r.path === 'workflow/delete')).toEqual({ path: 'workflow/delete', id: 3, version: 1 })
+    await expect(preset).toBeVisible()
+})
+
+test('拖动审批节点和拒绝连线，保存后还原位置和去向', async ({ page }) => {
+    const { flow } = await setup(page)
+    await go(page, '/work/flows')
+    const open = page.getByRole('row').filter({ hasText: '费用报销' }).getByRole('button', { name: '详情' })
+    await open.click()
+    const d = page.getByRole('dialog', { name: '费用报销' })
+    const first = d.locator('[data-step="n1"]')
+    const second = d.locator('[data-step="n2"]')
+    await expect(second).toBeVisible()
+    await second.click()
+    const rect = (await second.boundingBox())!
+    await page.mouse.move(rect.x + 30, rect.y + 24)
+    await page.mouse.down()
+    await page.mouse.move(rect.x - 55, rect.y + 24, { steps: 12 })
+    await page.mouse.up()
+    await expect.poll(async () => (await second.boundingBox())!.x).toBeLessThan(rect.x - 45)
+    const draw = async (target: typeof first, side = 'left') => {
+        await second.locator('.rim.' + side).dragTo(target, { targetPosition: { x: 2, y: 14 } })
+        await expect(d.locator('.choice')).toBeVisible()
+    }
+    await second.hover()
+    await expect(second.locator('.vue-flow__handle')).toHaveCount(0)
+    await draw(first)
+    await d.locator('.choice').getByRole('button', { name: '拒绝' }).click()
+    const edges = d.locator('.vue-flow__edge')
+    await expect(edges).toHaveCount(4)
+    for (const key of ['Delete', 'Backspace']) {
+        const point = await d.locator('[data-id="n2-reject"] .vue-flow__edge-path').evaluate((el: SVGPathElement) => {
+            const pt = el.getPointAtLength(el.getTotalLength() * 0.4).matrixTransform(el.getScreenCTM()!)
+            return { x: pt.x, y: pt.y }
+        })
+        await page.mouse.click(point.x, point.y)
+        await expect(d.getByRole('button', { name: '删除连线' })).toBeVisible()
+        await page.keyboard.press(key)
+        await expect(edges).toHaveCount(3)
+        await page.keyboard.press('Control+z')
+        await expect(edges).toHaveCount(4)
+    }
+    await draw(d.locator('[data-step="end"]'), 'bottom')
+    await d.locator('.choice').getByRole('button', { name: /拒绝/ }).click()
+    await page.keyboard.press('Meta+z')
+    await draw(d.locator('[data-step="end"]'), 'right')
+    await d.locator('.choice').getByRole('button', { name: /通过/ }).click()
+    await d.getByRole('button', { name: '保存草稿' }).click()
+    await expect
+        .poll(() => flow.draft.graph?.edges)
+        .toContainEqual(expect.objectContaining({ source: 'n2', target: 'n1', action: 'reject', source_anchor: expect.objectContaining({ side: 'left' }), target_anchor: expect.objectContaining({ side: 'left' }) }))
+    expect(flow.draft.graph!.edges.find((e) => e.source === 'n2' && e.action === 'approve')).toMatchObject({ target: 'end', source_anchor: { side: 'right' } })
+    expect(flow.draft.graph!.positions!.n2.x).toBeLessThan(0)
+    await d.getByRole('button', { name: '关闭', exact: true }).last().click()
+    await open.click()
+    await second.click()
+    await expect(d.locator('aside')).toContainText('报销审核')
+    await expect(d.locator('.vue-flow__edge')).toHaveCount(4)
+    await expect(page.locator('.el-message')).toHaveCount(0)
+    await page.screenshot({ path: test.info().outputPath('flow-designer.png') })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.evaluate(() => document.documentElement.classList.add('dark'))
+    await d.getByRole('button', { name: '适应画布' }).click()
+    await expect(first).toBeInViewport()
+    await page.screenshot({ path: test.info().outputPath('flow-narrow.png'), animations: 'disabled' })
+    await draw(d.locator('[data-step="apply"]'), 'right')
+    await d.locator('.choice').getByRole('button', { name: /拒绝/ }).click()
+    await expect(d.locator('aside')).toContainText('申请表单')
+    await d.getByRole('button', { name: '保存草稿' }).click()
+    await expect.poll(() => flow.draft.graph?.edges).toContainEqual(expect.objectContaining({ source: 'n2', target: 'apply', action: 'reject' }))
+    await draw(d.locator('[data-step="end"]'), 'right')
+    await d.locator('.choice').getByRole('button', { name: /拒绝/ }).click()
+    await d.getByRole('button', { name: '保存草稿' }).click()
+    await expect.poll(() => flow.draft.graph?.edges).toContainEqual(expect.objectContaining({ source: 'n2', target: 'end', action: 'reject' }))
+    await d
+        .locator('.el-form-item')
+        .filter({ has: page.getByText('拒绝后', { exact: true }) })
+        .locator('.el-select__wrapper')
+        .click()
+    await page.getByRole('option', { name: '不连线（拒绝后结束）' }).click()
+    await expect(d.locator('.vue-flow__edge')).toHaveCount(3)
+    await d.getByRole('button', { name: '保存草稿' }).click()
+    await expect.poll(() => flow.draft.graph?.edges.some((e) => e.action === 'reject')).toBe(false)
+})
+
+test('新建流程拖入审批节点，申请表单可拖动排序', async ({ page }) => {
+    const { reports } = await setup(page)
+    await go(page, '/work/flows')
+    const warnings: string[] = []
+    page.on('console', (message) => {
+        if (message.text().includes('Viewport not initialized')) warnings.push(message.text())
+    })
+    await page.getByRole('button', { name: '新建流程' }).click()
+    const d = page.getByRole('dialog', { name: '新建流程' })
+    await d.getByLabel('流程名称').fill('差旅申请')
+    await d.getByLabel('流程编码').fill('travel')
+    const next = d.getByRole('button', { name: '下一步' })
+    await expect(d.getByRole('button', { name: '保存草稿' })).toHaveCount(0)
+    await next.click()
+    await expect(d.getByRole('button', { name: '添加字段' })).toBeVisible()
+    await d.getByRole('button', { name: '上一步' }).click()
+    await expect(d.getByLabel('流程名称')).toHaveValue('差旅申请')
+    await next.click()
+    await next.click()
+    await d.getByRole('button', { name: '+ 审批节点' }).dragTo(d.locator('.stage'), { targetPosition: { x: 140, y: 170 } })
+    await expect(d.locator('[data-step="n1"]')).toBeVisible()
+    expect(warnings).toEqual([])
+    await d.getByLabel('节点名称').fill('部门主管')
+    await d.locator('[data-step="apply"]').click()
+    await d.getByRole('button', { name: '编辑申请表单' }).click()
+    for (const [name, key] of [
+        ['目的地', 'destination'],
+        ['事由', 'reason'],
+    ]) {
+        await d.getByRole('button', { name: '添加字段' }).click()
+        await d.getByLabel('字段名称').last().fill(name)
+        await d.getByLabel('字段编码').last().fill(key)
+    }
+    await d.locator('.field-grip').last().dragTo(d.locator('.field-grip').first())
+    await expect(d.getByLabel('字段名称').first()).toHaveValue('事由')
+    await next.click()
+    await expect(d.getByLabel('节点名称')).toHaveValue('部门主管')
+    await d.getByRole('button', { name: '保存草稿' }).click()
+    await expect
+        .poll(() => reports.find((r) => r.path === 'workflow/save'))
+        .toMatchObject({
+            draft: {
+                fields: [{ key: 'reason' }, { key: 'destination' }],
+                nodes: [{ key: 'n1', name: '部门主管' }],
+                graph: {
+                    edges: [
+                        { source: 'apply', target: 'n1', action: 'approve' },
+                        { source: 'n1', target: 'end', action: 'approve' },
+                    ],
+                },
+            },
+        })
+})
+
+test('拒绝确认展示固定版本中的重审目标', async ({ page }) => {
+    const { order } = await setup(page)
+    order.reject_to_node = '主管审批'
+    await go(page, '/work/orders?id=21')
+    const detail = page.getByRole('dialog', { name: '工单详情' })
+    await detail.getByRole('button', { name: '拒绝', exact: true }).click()
+    await expect(detail.getByText('拒绝后返回「主管审批」重新审批')).toBeVisible()
 })

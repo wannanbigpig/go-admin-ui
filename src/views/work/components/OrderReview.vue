@@ -51,6 +51,7 @@
                 ></el-tabs>
                 <section v-if="choice" ref="panelEnd" class="decision">
                     <h3>{{ t(`work.action.${choice}`) }}</h3>
+                    <p v-if="choice === 'reject'">{{ row.reject_to_applicant ? t('work.rejectApply') : row.reject_to_node ? t('work.rejectNode', { name: row.reject_to_node }) : t('work.rejectEnd') }}</p>
                     <el-form label-position="top"
                         ><el-form-item v-if="candidateRequired" :label="t(choice === 'transfer' ? 'work.responsible' : 'work.handler')" required
                             ><el-select v-model="assignee" :disabled="sending" :loading="peopleLoading" :placeholder="t(choice === 'transfer' ? 'work.chooseResponsible' : 'work.chooseHandler')" :no-data-text="t('work.noCandidates')" filterable

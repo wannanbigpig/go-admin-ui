@@ -47,6 +47,7 @@ async function mountEditor(users: UserOption[], nodes: FlowNode[], realDrawer = 
         code: 'test_flow',
         enabled: false,
         version: 1,
+        is_preset: false,
         published_version_id: 0,
         draft: { department_ids: [], fields: [], nodes },
     }
@@ -59,6 +60,8 @@ async function mountEditor(users: UserOption[], nodes: FlowNode[], realDrawer = 
             components: { ElDrawer },
             stubs: {
                 XlDrawer: realDrawer ? false : { template: '<div><slot /><slot name="footer" /></div>' },
+                VueFlow: true,
+                ElIcon: true,
                 ElTabs: Slots,
                 ElTabPane: Slots,
                 ElForm: Slots,
