@@ -85,7 +85,7 @@ src
 ## 环境要求
 
 - `Node.js ^22.22.2、^24.15.0 或 >= 26.0.0`
-- `pnpm 12.4.1`（由 `packageManager` 固定）
+- `pnpm 12.10.0`（由 `packageManager` 固定）
 
 项目只维护 `pnpm-lock.yaml`，并统一使用 TypeScript 6 稳定版，确保与 Vue、`vue-tsc` 和 ESLint 工具链保持在同一条受支持链路上。
 

@@ -4,7 +4,7 @@
 
 ## 1. 启动模式
 
-运行环境以 `package.json` 为准：Node.js 支持 `^22.22.2`、`^24.15.0` 或 `>=26.0.0`，Node.js 26 及以上若缺少 Corepack 可执行 `npm install -g corepack`。包管理器固定为 `pnpm 12.4.1`。仓库只维护 `pnpm-lock.yaml`，不要运行 `npm install` 重新生成 `package-lock.json`。
+运行环境以 `package.json` 为准：Node.js 支持 `^22.22.2`、`^24.15.0` 或 `>=26.0.0`，Node.js 26 及以上若缺少 Corepack 可执行 `npm install -g corepack`。包管理器固定为 `pnpm 12.10.0`。仓库只维护 `pnpm-lock.yaml`，不要运行 `npm install` 重新生成 `package-lock.json`。
 
 `package.json` 当前提供以下脚本：
 
