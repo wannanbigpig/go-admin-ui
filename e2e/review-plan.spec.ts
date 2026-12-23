@@ -39,16 +39,13 @@ test('隐藏配置可编辑找回，重置恢复详情回填值', async ({ page 
             remark: '',
         }
         const route = systemMock.find((item: { method: string; pattern: RegExp }) => item.method === 'GET' && item.pattern.test('/v1/system/config/list'))
-        route.pattern = /^\/v1\/system\/config\/(?:list|detail)$/
-        route.handler = (params: { id?: number; include_hidden?: number; is_visible?: number } = {}) =>
-            params.id
-                ? { ...row }
-                : {
-                      list: Number(params.include_hidden) === 1 && params.is_visible !== 1 ? [{ ...row }] : [],
-                      total: 1,
-                  }
-        const update = systemMock.find((item: { method: string }) => item.method === 'POST')
-        update.pattern = /^\/v1\/system\/config\/update$/
+        route.handler = (params: { config_key?: string; include_hidden?: number; is_visible?: number } = {}) => ({
+            list: Number(params.include_hidden) === 1 && params.is_visible !== 1 ? [{ ...row, config_name: params.config_key === row.config_key ? '按键找回隐藏配置' : row.config_name }] : [],
+            total: 1,
+        })
+        const detail = systemMock.find((item: { method: string; pattern: RegExp }) => item.method === 'GET' && item.pattern.test('/v1/system/config/detail'))
+        detail.handler = () => ({ ...row })
+        const update = systemMock.find((item: { method: string; pattern: RegExp }) => item.method === 'POST' && item.pattern.test('/v1/system/config/update'))
         update.handler = (params: Record<string, unknown>) => {
             Object.assign(row, params)
             return {}
@@ -56,6 +53,11 @@ test('隐藏配置可编辑找回，重置恢复详情回填值', async ({ page 
     })
     await navigate(page, '/system/config')
     await expect(page.getByText('review.hidden', { exact: true })).toBeVisible()
+    const filters = page.locator('.xl-search-form')
+    await filters.getByRole('button', { name: '重置', exact: true }).click()
+    await filters.getByPlaceholder('请输入参数键').fill('review.hidden')
+    await filters.getByRole('button', { name: '查询', exact: true }).click()
+    await expect(page.getByText('按键找回隐藏配置', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: '编辑', exact: true }).first().click()
     const drawer = page.getByRole('dialog', { name: '编辑系统参数' })
     const value = drawer
@@ -104,19 +106,18 @@ test('菜单分步表单保持挂载，来回切换保留内容并允许未修�
     await page.evaluate(async () => {
         const moduleURL = '/src/mock/modules/auth.ts'
         const { authMock } = await import(moduleURL)
-        const options = authMock.find((item: { method: string; pattern: RegExp }) => item.method === 'GET' && item.pattern.test('/v1/role/options'))
-        options.pattern = /^\/v1\/(?:role|permission)\/options$/
-        options.handler = () => []
         const route = authMock.find((item: { method: string; pattern: RegExp }) => item.method === 'GET' && item.pattern.test('/v1/menu/list'))
         const row = {
             ...route.handler().result[0],
             title_i18n: { 'zh-CN': '测试目录', 'en-US': 'Test directory' },
             name: 'ReviewMenu',
+            animate_duration: 0.3,
             component_key: 'dashboard:index',
             api_ids: [],
         }
-        route.pattern = /^\/v1\/menu\/(?:list|detail)$/
-        route.handler = (params: { id?: number } = {}) => (params.id ? row : { result: [row] })
+        route.handler = () => ({ result: [row] })
+        const detail = authMock.find((item: { method: string; pattern: RegExp }) => item.method === 'GET' && item.pattern.test('/v1/menu/detail'))
+        detail.handler = () => row
     })
     await navigate(page, '/permission/menu-list')
     await page.getByRole('button', { name: '更多', exact: true }).first().click()
@@ -126,6 +127,16 @@ test('菜单分步表单保持挂载，来回切换保留内容并允许未修�
     await page.evaluate(() => {
         document.querySelector('.el-drawer form')?.setAttribute('data-review-form', 'original')
     })
+    const duration = drawer.getByPlaceholder('请输入动画时长')
+    await duration.fill('99999999')
+    await duration.blur()
+    const durationError = drawer.getByText('请输入能精确保存的非负时长', { exact: false })
+    await expect(durationError).toBeVisible()
+    await drawer.getByRole('button', { name: '下一步', exact: true }).click()
+    await expect(duration).toBeVisible()
+    await duration.fill('0.3')
+    await duration.blur()
+    await expect(durationError).toBeHidden()
     await drawer.getByRole('button', { name: '下一步', exact: true }).click()
     await expect(drawer.locator('form[data-review-form="original"]')).toHaveCount(1)
     await drawer.getByRole('button', { name: '上一步', exact: true }).click()
@@ -185,8 +196,7 @@ test('存储 MIME 白名单可清空保存并在重载后保留，且不改变�
             state.readCount += 1
             return structuredClone(stored)
         }
-        const update = systemMock.find((item: { method: string }) => item.method === 'POST')
-        update.pattern = /^\/v1\/system\/storage\/config$/
+        const update = systemMock.find((item: { method: string; pattern: RegExp }) => item.method === 'POST' && item.pattern.test('/v1/system/storage/config'))
         update.handler = (params: typeof config) => {
             state.saved = structuredClone(params)
             Object.assign(stored, structuredClone(params))
@@ -322,11 +332,19 @@ test('英文接口列表只改权重后，中文列表保留原名称与描述',
     await navigate(page, '/permission/list')
     const row = page.getByRole('row').filter({ hasText: 'List example APIs' })
     await expect(row).toBeVisible()
-    await row.getByRole('button').first().click()
+    await row.locator('.xl-action-buttons').getByRole('button').click()
     const drawer = page.getByRole('dialog', { name: 'Edit API' })
     await expect(drawer.getByLabel('API name (Simplified Chinese)')).toHaveValue('自定义接口名称')
     await expect(drawer.getByLabel('Description (Simplified Chinese)')).toHaveValue('自定义接口描述')
-    await drawer.locator('#api-edit-sort').fill('87')
+    const weight = drawer.locator('#api-edit-sort')
+    await weight.fill('2147483647')
+    await expect(weight).toHaveValue('2147483647')
+    await expect.poll(() => weight.evaluate(input => input.clientWidth > 0 && input.scrollWidth <= input.clientWidth + 1)).toBe(true)
+    await weight.fill('12ab')
+    await drawer.getByRole('button', { name: 'Submit', exact: true }).click()
+    await expect(drawer.getByText('Enter an integer between 0 and 2147483647', { exact: true })).toBeVisible()
+    await expect(weight).toHaveValue('12ab')
+    await weight.fill('87')
     await drawer.getByRole('button', { name: 'Submit', exact: true }).click()
     await expect(drawer).toBeHidden()
     await expect(row).toContainText('87')
@@ -341,6 +359,12 @@ test('英文接口列表只改权重后，中文列表保留原名称与描述',
     const chineseRow = page.getByRole('row').filter({ hasText: '自定义接口名称' })
     await expect(chineseRow).toContainText('自定义接口描述')
     await expect(chineseRow).toContainText('87')
+    await chineseRow.locator('.xl-action-buttons').getByRole('button').click()
+    const chineseWeight = page.locator('#api-edit-sort')
+    await chineseWeight.clear()
+    await expect(chineseWeight).toHaveValue('0')
+    await page.getByRole('dialog').getByRole('button', { name: '提交', exact: true }).click()
+    await expect(chineseRow.getByRole('cell', { name: '0', exact: true })).toBeVisible()
 })
 
 type RoleBindingTarget = 'admin-user' | 'department'
@@ -367,14 +391,11 @@ async function openRoleBinding(page: Page, target: RoleBindingTarget, id: number
             find('GET', '/v1/role/options').handler = () => [
                 { id: 10, code: 'editor', name: '编辑人员' },
             ]
-            const detail = find('GET', '/v1/admin-user/get')
-            detail.pattern = new RegExp(`^/v1/${target}/detail$`)
-            detail.handler = () => ({ ...resource, role_ids: selected })
-            const bind = find('POST', '/v1/login')
-            bind.pattern = new RegExp(`^/v1/${target}/bind-role$`)
+            find('GET', `/v1/${target}/detail`).handler = () => ({ ...resource, role_ids: selected })
+            const bind = find('POST', `/v1/${target}/bind-role`)
             bind.handler = (payload: { role_ids: number[] }) => {
                 selected = payload.role_ids
-                void (window as Window & { captureRoleBinding: (data: typeof payload) => Promise<void> }).captureRoleBinding(payload)
+                void (window as typeof window & { captureRoleBinding: (data: typeof payload) => Promise<void> }).captureRoleBinding(payload)
                 return {}
             }
         },

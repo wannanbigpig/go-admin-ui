@@ -12,6 +12,8 @@ vi.mock('vue-i18n', async (original) => ({ ...(await original<typeof import('vue
 vi.mock('@/router', () => ({ default: { push: vi.fn() } }))
 vi.mock('@/composables/usePermission', () => ({ usePermission: () => ({ checkPermission: () => true }) }))
 vi.mock('@/utils/logger', () => ({ Logger: { error: vi.fn(), warn: vi.fn() } }))
+const auth = reactive({ sessionVersion: 1 })
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('@/stores/notification', () => {
     const state = reactive({ exportFinishedTime: 0, exportProgressEvent: null })
     return { useNotificationStore: () => state, normalizeNotification: (item: unknown) => item }
@@ -33,11 +35,203 @@ const options = {
     },
 }
 afterEach(() => {
+    mocks.exports.mockReset()
+    mocks.detail.mockReset().mockResolvedValue(null)
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     document.body.innerHTML = ''
 })
 
+const mountActivePanel = () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        cb(0)
+        return 0
+    })
+    return mount(ExportPanel, { ...options, props: { active: true } })
+}
+
 describe('export record workflow', () => {
+    it('快捷筛选仅应用状态，保留已查询条件和未提交草稿，重置后翻页不再带旧筛选', async () => {
+        mocks.exports.mockResolvedValue({ list: [row], total: 12, summary })
+        const wrapper = mountActivePanel()
+        try {
+            await flushPromises()
+            const form = wrapper.get('.xl-search-form')
+            const input = form.get<HTMLInputElement>('input')
+            const [scene, status] = wrapper.findAllComponents({ name: 'ElSelect' })
+            const running = wrapper.findAll('.export-metric-card')[1]
+            scene.vm.$emit('update:modelValue', 1)
+            await input.setValue('applied')
+            await form.trigger('submit')
+            await flushPromises()
+            const applied = { scene: 1, public_id: 'applied', status: 2 }
+            await running.trigger('click')
+            await flushPromises()
+            expect(mocks.exports).toHaveBeenLastCalledWith(expect.objectContaining({ ...applied, page: 1 }))
+            expect(input.element.value).toBe('applied')
+            expect(scene.props('modelValue')).toBe(1)
+            expect(status.props('modelValue')).toBe(2)
+
+            scene.vm.$emit('update:modelValue', 2)
+            await input.setValue('draft')
+            await wrapper.get('.el-pagination .btn-next').trigger('click')
+            await flushPromises()
+            expect(mocks.exports).toHaveBeenLastCalledWith(expect.objectContaining({ ...applied, page: 2 }))
+            await running.trigger('click')
+            await flushPromises()
+            expect(mocks.exports).toHaveBeenLastCalledWith(expect.objectContaining({ ...applied, page: 1, status: null }))
+            expect(input.element.value).toBe('draft')
+            expect(scene.props('modelValue')).toBe(2)
+            expect(status.props('modelValue')).toBe('')
+
+            await form.trigger('submit')
+            await flushPromises()
+            expect(mocks.exports).toHaveBeenLastCalledWith(expect.objectContaining({ scene: 2, public_id: 'draft', status: null }))
+            await form.findAll('.xl-search-btn button')[1].trigger('click')
+            await flushPromises()
+            expect(input.element.value).toBe('')
+            expect(scene.props('modelValue')).toBe('')
+            await wrapper.get('.el-pagination .btn-next').trigger('click')
+            await flushPromises()
+            expect(mocks.exports).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, scene: null, public_id: null, status: null }))
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('通过表格单元格值展示创建时间，完成时间为空时保留占位符', async () => {
+        const created = '2026-08-20 09:30:15'
+        mocks.exports.mockResolvedValueOnce({ list: [{ ...row, created_at: created, finished_at: '' }], total: 1, summary })
+        const wrapper = mountActivePanel()
+        try {
+            await flushPromises()
+            const cells = wrapper.findAll('.el-table__body-wrapper td').map((cell) => cell.text())
+            const index = cells.indexOf(created)
+            expect(index).toBeGreaterThanOrEqual(0)
+            expect(cells[index + 1]).toBe('-')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('关闭推送后轮询遇到单次失败仍保留活动记录，并自动刷新到终态', async () => {
+        mocks.exports
+            .mockResolvedValueOnce({ list: [row], total: 1, summary })
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce({ list: [{ ...row, status: 3, file_name: 'ready.csv' }], total: 1, summary })
+        const wrapper = mountActivePanel()
+        try {
+            await flushPromises()
+            await vi.advanceTimersByTimeAsync(15000)
+            expect(mocks.exports).toHaveBeenCalledTimes(2)
+            expect(wrapper.get('.export-id-tag').attributes('title')).toBe(row.public_id)
+            expect(wrapper.get('.export-metric-card strong').text()).toBe('8')
+            await vi.advanceTimersByTimeAsync(15000)
+            expect(wrapper.text()).toContain('ready.csv')
+            await vi.advanceTimersByTimeAsync(30000)
+            expect(mocks.exports).toHaveBeenCalledTimes(3)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('连续三次失败后停止自动请求，新筛选失败不能展示旧记录', async () => {
+        mocks.exports.mockResolvedValueOnce({ list: [row], total: 1, summary }).mockRejectedValue(new Error('offline'))
+        const wrapper = mountActivePanel()
+        try {
+            await flushPromises()
+            await vi.advanceTimersByTimeAsync(90000)
+            expect(mocks.exports).toHaveBeenCalledTimes(4)
+            await wrapper.findAll('.export-metric-card')[2].trigger('click')
+            await flushPromises()
+            expect(wrapper.find('.export-id-tag').exists()).toBe(false)
+            await vi.advanceTimersByTimeAsync(30000)
+            expect(mocks.exports).toHaveBeenCalledTimes(5)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('手动翻页失败不展示或轮询上一页的活动记录', async () => {
+        mocks.exports.mockResolvedValueOnce({ list: [row], total: 12, summary }).mockRejectedValue(new Error('offline'))
+        const wrapper = mountActivePanel()
+        try {
+            await flushPromises()
+            await wrapper.get('.el-pagination .btn-next').trigger('click')
+            await flushPromises()
+            expect(mocks.exports).toHaveBeenCalledWith(expect.objectContaining({ page: 2 }))
+            expect(wrapper.find('.export-id-tag').exists()).toBe(false)
+            const calls = mocks.exports.mock.calls.length
+            await vi.advanceTimersByTimeAsync(30000)
+            expect(mocks.exports).toHaveBeenCalledTimes(calls)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('切换账号后清除原有活动导出，迟到的刷新也不能恢复旧记录', async () => {
+        let finish!: (value: unknown) => void
+        const previous = { list: [row], total: 1, summary }
+        mocks.exports.mockResolvedValueOnce(previous).mockReturnValueOnce(
+            new Promise((resolve) => {
+                finish = resolve
+            })
+        )
+        const wrapper = mountActivePanel()
+        try {
+            await flushPromises()
+            await vi.advanceTimersByTimeAsync(15000)
+            expect(mocks.exports).toHaveBeenCalledTimes(2)
+            auth.sessionVersion++
+            await flushPromises()
+            expect(wrapper.find('.export-id-tag').exists()).toBe(false)
+            finish(previous)
+            await flushPromises()
+            expect(wrapper.find('.export-id-tag').exists()).toBe(false)
+            await vi.advanceTimersByTimeAsync(30000)
+            expect(mocks.exports).toHaveBeenCalledTimes(2)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('排队中投递未确认时展示核对提示，保留公共编号并轮询到投递完成', async () => {
+        const pending = { ...row, status: 1, dispatch_status: 'failed' }
+        mocks.exports.mockResolvedValueOnce({ list: [pending], total: 1, summary }).mockResolvedValueOnce({ list: [row], total: 1, summary })
+        mocks.detail.mockResolvedValueOnce(pending)
+        const wrapper = mountActivePanel()
+        try {
+            await flushPromises()
+            expect(wrapper.get('.el-table__body-wrapper .export-status-progress-cell').text()).toContain('system.task.exportDispatchUnconfirmed')
+            await wrapper.findAll('button').find((button) => button.text() === 'system.task.detail')!.trigger('click')
+            await flushPromises()
+            const drawer = wrapper.get('.export-detail-drawer')
+            expect(drawer.text()).toContain(row.public_id)
+            expect(drawer.text()).toContain('system.task.exportDispatchUnconfirmedHint')
+            expect(drawer.text()).not.toContain('system.task.exportFailedHint')
+            await vi.advanceTimersByTimeAsync(15000)
+            expect(wrapper.text()).not.toContain('system.task.exportDispatchUnconfirmed')
+            expect(drawer.text()).toContain('system.task.exportStatusOptions.running')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('已取消且无文件时明确提示已取消', async () => {
+        mocks.exports.mockResolvedValueOnce({ list: [{ ...row, status: 5 }], total: 1, summary })
+        const wrapper = mountActivePanel()
+        try {
+            await flushPromises()
+            await wrapper.findAll('button').find((button) => button.text() === 'system.task.detail')!.trigger('click')
+            await flushPromises()
+            expect(wrapper.get('.export-detail-drawer .el-empty').text()).toContain('system.task.exportStatusOptions.canceled')
+            expect(wrapper.text()).not.toContain('system.task.filePending')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
     it('keeps each card count consistent with its exact status filter', async () => {
         vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
             cb(0)

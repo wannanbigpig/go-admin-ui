@@ -1,22 +1,22 @@
 import { AuditScope } from '@/constants/businessEnums'
-import { reactive, ref, unref, type MaybeRef } from 'vue'
-import { type FormInstance } from 'element-plus'
+import { reactive, ref, unref, watch, type MaybeRef } from 'vue'
+import type { CollapseModelValue, FormInstance } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Logger } from '@/utils/logger'
-import { useListPage } from '@/composables/useListPage'
+import { emptyListPage, useListPage } from '@/composables/useListPage'
 import { fetchRequestLogList, fetchRequestLogDetail, fetchSelfRequestLogList, fetchSelfRequestLogDetail } from '@/modules/log/service'
+import { useLogDetail } from '@/modules/log/useLogDetail'
 import { submitRequestLogExportTask } from '@/modules/exportCenter/service'
 import { useExportTaskSubmitter } from '@/modules/exportCenter/useExportTaskSubmitter'
 import { createRequestLogQuery, DEFAULT_REQUEST_LOG_ORDER_BY, EXECUTION_TIME_SCOPE_OPTIONS, REQUEST_KIND_OPTIONS } from '@/modules/log/model'
 import { applyDateRangeToQuery, formatIpAddress, formatJson } from '@/modules/log/helpers'
+import type { SortChangePayload } from '@/types/common'
 import type { ExecutionTimeScope, RequestKind, RequestLog, RequestLogQuery, RequestLogSelfDetail } from '@/types/log'
-
-type SortOrder = 'ascending' | 'descending' | null
 
 export function buildRequestLogQueryParams(query: RequestLogQuery, dateRange: [string, string] | [] | null) {
     const params = { ...query }
-    applyDateRangeToQuery(params, dateRange?.length === 2 ? dateRange : null)
+    applyDateRangeToQuery(params, dateRange)
     return params
 }
 
@@ -30,10 +30,12 @@ export function useRequestLogPage({ mode = 'admin' }: { mode?: MaybeRef<RequestL
     const queryWhere = reactive<RequestLogQuery>(createRequestLogQuery())
     const dateRange = ref<[string, string] | []>([])
 
-    const showDetailDrawer = ref(false)
-    const currentDetail = ref<RequestLog | RequestLogSelfDetail | null>(null)
-    const detailLoading = ref(false)
-    const activeCollapse = ref(['requestBody', 'responseBody'])
+    const detail = useLogDetail<RequestLog | RequestLogSelfDetail>((id) => unref(mode) === 'self' ? fetchSelfRequestLogDetail(id) : fetchRequestLogDetail(id))
+    watch(() => unref(mode), () => {
+        queryWhere.order_by = DEFAULT_REQUEST_LOG_ORDER_BY
+        detail.showDetailDrawer.value = false
+    }, { flush: 'sync' })
+    const activeCollapse = ref<CollapseModelValue>(['requestBody', 'responseBody'])
 
     const exporting = ref(false)
 
@@ -45,8 +47,8 @@ export function useRequestLogPage({ mode = 'admin' }: { mode?: MaybeRef<RequestL
         return { page, per_page, order_by, operation_name, operation_status, ip, scope: scope || AuditScope.regular, start_time, end_time }
     }
 
-    const buildOrderBy = (prop: string, order: SortOrder) => {
-        if (!order) return null
+    const buildOrderBy = ({ prop, order }: Pick<SortChangePayload, 'prop' | 'order'>) => {
+        if (!prop || !order) return DEFAULT_REQUEST_LOG_ORDER_BY
         const direction = order === 'ascending' ? 'asc' : 'desc'
         return `${prop} ${direction}`
     }
@@ -67,42 +69,28 @@ export function useRequestLogPage({ mode = 'admin' }: { mode?: MaybeRef<RequestL
                 return await (unref(mode) === 'self' ? fetchSelfRequestLogList(params) : fetchRequestLogList(params))
             } catch (error) {
                 Logger.error('获取请求日志失败:', error)
-                return {
-                    list: [],
-                    total: 0,
-                    page: params.page ?? 1,
-                    pageSize: params.per_page ?? 10,
-                }
+                return emptyListPage(params)
             }
         },
     })
 
     const handleReset = async () => {
+        const currentMode = unref(mode)
+        const orderBy = queryWhere.order_by
         dateRange.value = []
-        await rawHandleReset()
-    }
-
-    const openDetailDrawer = async (row: RequestLog) => {
-        showDetailDrawer.value = true
-        detailLoading.value = true
-        try {
-            currentDetail.value = await (unref(mode) === 'self' ? fetchSelfRequestLogDetail(row.id) : fetchRequestLogDetail(row.id))
-        } catch (error) {
-            Logger.error('获取详情失败:', error)
-        } finally {
-            detailLoading.value = false
-        }
+        await rawHandleReset({ refetch: false })
+        if (unref(mode) !== currentMode) return
+        queryWhere.order_by = orderBy
+        await handleSearch()
     }
 
     const openMaskConfigDialog = async () => {
         await router.push({ path: '/system/config', query: { tab: 'audit_mask' } })
     }
 
-    const handleSortChange = async ({ prop, order }: { prop: string; order: SortOrder }) => {
-        queryWhere.order_by = buildOrderBy(prop, order) ?? DEFAULT_REQUEST_LOG_ORDER_BY
+    const handleSortChange = async (sort: Pick<SortChangePayload, 'prop' | 'order'>) => {
+        queryWhere.order_by = buildOrderBy(sort)
         pagination.page = 1
-        queryWhere.page = 1
-        queryWhere.per_page = pagination.pageSize
         await getList()
     }
 
@@ -165,9 +153,7 @@ export function useRequestLogPage({ mode = 'admin' }: { mode?: MaybeRef<RequestL
         getList,
         handleSearch,
         handleReset,
-        showDetailDrawer,
-        currentDetail,
-        detailLoading,
+        ...detail,
         activeCollapse,
         exporting,
         formatJson,
@@ -178,7 +164,6 @@ export function useRequestLogPage({ mode = 'admin' }: { mode?: MaybeRef<RequestL
         getResponseStatusTagType,
         formatExecutionTimeDisplay,
         handleSortChange,
-        openDetailDrawer,
         openMaskConfigDialog,
         exportCsv,
     }

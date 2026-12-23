@@ -40,6 +40,78 @@ describe('profile session and password boundaries', () => {
     })
     afterEach(() => { wrapper?.unmount(); vi.restoreAllMocks() })
 
+    it('prevents editing stale profile data during initial and post-save loads', async () => {
+        const initial = Promise.withResolvers<UserInfo>()
+        const refresh = Promise.withResolvers<UserInfo>()
+        mocks.fetch.mockReturnValueOnce(initial.promise).mockReturnValueOnce(refresh.promise)
+        setup()
+        page.openEditDrawer()
+        expect(page.showDrawer.value).toBe(false)
+        initial.resolve({ ...mocks.auth.userInfo })
+        await flushPromises()
+        page.openEditDrawer()
+        page.formData.nickname = 'updated'
+        const submit = page.editConfirmSubmit()
+        await flushPromises()
+        expect(page.loading.value).toBe(true)
+        page.openEditDrawer()
+        expect(page.showDrawer.value).toBe(false)
+        refresh.resolve({ ...mocks.auth.userInfo, nickname: 'updated' })
+        await submit
+        page.openEditDrawer()
+        expect(page.formData.nickname).toBe('updated')
+        expect(mocks.auth.userInfo.nickname).toBe('updated')
+    })
+
+    it('keeps saved fields when the refresh fails and the user edits again', async () => {
+        setup()
+        await flushPromises()
+        page.openEditDrawer()
+        page.formData.nickname = 'updated'
+        mocks.fetch.mockRejectedValueOnce(new Error('offline'))
+        await page.editConfirmSubmit()
+        expect(mocks.auth.userInfo.nickname).toBe('updated')
+        page.openEditDrawer()
+        page.formData.email = 'updated@example.test'
+        await page.editConfirmSubmit()
+        expect(mocks.modify).toHaveBeenLastCalledWith({ nickname: 'updated', email: 'updated@example.test' })
+    })
+
+    it('头像上传期间不提交，完成后保存最新头像且旧提交不关闭新编辑', async () => {
+        setup()
+        await flushPromises()
+        page.openEditDrawer()
+        page.avatarUploadRef.value = { loading: true }
+        await page.editConfirmSubmit()
+        expect(mocks.modify).not.toHaveBeenCalled()
+        page.formData.avatar = 'new-avatar.png'
+        page.avatarUploadRef.value.loading = false
+        const saving = Promise.withResolvers<void>()
+        mocks.modify.mockReturnValueOnce(saving.promise)
+        const pending = page.editConfirmSubmit()
+        await flushPromises()
+        expect(mocks.modify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ avatar: 'new-avatar.png' }))
+        page.openEditDrawer()
+        page.formData.nickname = 'new editor'
+        saving.resolve()
+        await pending
+        expect(page.showDrawer.value).toBe(true)
+        expect(page.formData.nickname).toBe('new editor')
+    })
+
+    it('旧编辑的异步校验不能提交重开后的资料', async () => {
+        setup()
+        await flushPromises()
+        page.openEditDrawer()
+        const pending = page.editConfirmSubmit()
+        page.showDrawer.value = false
+        page.openEditDrawer()
+        page.formData.nickname = 'new editor'
+        await pending
+        expect(mocks.modify).not.toHaveBeenCalled()
+        expect(page.showDrawer.value).toBe(true)
+    })
+
     it('submits an explicit empty email when clearing the existing address', async () => {
         mocks.fetch.mockResolvedValue({ ...mocks.auth.userInfo, email: 'tester@example.com' })
         setup()
@@ -66,6 +138,22 @@ describe('profile session and password boundaries', () => {
         resolve({ id: 9, nickname: 'stale', username: 'stale' })
         await flushPromises()
         expect(mocks.auth.userInfo.id).toBe(change === 'session' ? 2 : 1)
+    })
+
+    it('toggles password fields and clears the password draft and validation when disabled', async () => {
+        setup()
+        await flushPromises()
+        page.openEditDrawer()
+        const clearValidate = vi.fn()
+        page.formDataRef.value!.clearValidate = clearValidate
+        page.toggleChangePassword(true)
+        expect(page.showPasswordFields.value).toBe(true)
+        Object.assign(page.formData, { current_password: 'current', password: 'replacement', confirm_password: 'replacement', sms_code: '123456', sms_challenge_id: 'challenge' })
+        page.toggleChangePassword(false)
+        expect(page.showPasswordFields.value).toBe(false)
+        expect(page.formData).toMatchObject({ current_password: '', password: '', confirm_password: '', sms_code: '', sms_challenge_id: '' })
+        expect(clearValidate).toHaveBeenCalledTimes(2)
+        expect(clearValidate).toHaveBeenLastCalledWith(['current_password', 'password', 'confirm_password'])
     })
 
     it.each(['', 'different-password'])('does not change password with invalid confirmation %s', async (confirm) => {
@@ -172,6 +260,77 @@ describe('profile session and password boundaries', () => {
         expect(mocks.modify).toHaveBeenCalledWith(expect.not.objectContaining({ phone_number: expect.anything() }))
     })
 
+    it.each(['校验表单', '查询安全选项'])('换绑手机%s时关闭再打开，不提交新草稿', async (stage) => {
+        setup()
+        await flushPromises()
+        await page.openPhoneDrawer()
+        page.phoneDataRef.value = formValidator(page.phoneRules, page.phoneData)
+        Object.assign(page.phoneData, { phone_number: '13800138000', current_password: 'current' })
+        const security = Promise.withResolvers<{ sms_verification_required: boolean }>()
+        if (stage === '查询安全选项') mocks.security.mockReturnValueOnce(security.promise)
+        const pending = page.changePhoneConfirm()
+        if (stage === '查询安全选项') await flushPromises()
+        page.showPhoneDrawer.value = false
+        await page.openPhoneDrawer()
+        security.resolve({ sms_verification_required: false })
+        await pending
+        expect(mocks.changePhone).not.toHaveBeenCalled()
+        expect(page.showPhoneDrawer.value).toBe(true)
+    })
+
+    it('换绑手机和改密的验证码请求都不能写入重新打开的表单', async () => {
+        mocks.security.mockResolvedValue({ sms_verification_required: true })
+        setup()
+        await flushPromises()
+        const code = Promise.withResolvers<{ challenge_id: string }>()
+        mocks.code.mockReturnValue(code.promise)
+        await page.openPhoneDrawer()
+        Object.assign(page.phoneData, { phone_number: '13800138000', current_password: 'current' })
+        const phone = page.sendPhoneCode()
+        page.showPhoneDrawer.value = false
+        await page.openPhoneDrawer()
+        page.phoneData.phone_number = '13800138000'
+        page.openEditDrawer()
+        page.formDataRef.value = undefined
+        page.toggleChangePassword(true)
+        const password = page.sendPasswordCode()
+        await flushPromises()
+        expect(mocks.code).toHaveBeenCalledTimes(2)
+        page.showDrawer.value = false
+        page.openEditDrawer()
+        page.toggleChangePassword(true)
+        code.resolve({ challenge_id: 'expired' })
+        await Promise.all([phone, password])
+        expect(page.phoneData.sms_challenge_id).toBe('')
+        expect(page.formData.sms_challenge_id).toBe('')
+    })
+
+    it('重置表单直接关闭改密后能立即重新发送，旧请求不释放新发送锁', async () => {
+        mocks.security.mockResolvedValue({ sms_verification_required: true })
+        setup()
+        await flushPromises()
+        page.openEditDrawer()
+        page.formData.change_password = true
+        const previous = Promise.withResolvers<{ challenge_id: string }>()
+        const current = Promise.withResolvers<{ challenge_id: string }>()
+        mocks.code.mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
+        const oldRequest = page.sendPasswordCode()
+        await flushPromises()
+        page.formData.change_password = false
+        expect(page.codeSending.value).toBe(false)
+        page.formData.change_password = true
+        const newRequest = page.sendPasswordCode()
+        await flushPromises()
+        previous.resolve({ challenge_id: 'old' })
+        await oldRequest
+        expect(page.codeSending.value).toBe(true)
+        expect(page.formData.sms_challenge_id).toBe('')
+        current.resolve({ challenge_id: 'new' })
+        await newRequest
+        expect(page.codeSending.value).toBe(false)
+        expect(page.formData.sms_challenge_id).toBe('new')
+    })
+
     it('changes phone through the separate operation without SMS when disabled', async () => {
         setup()
         await flushPromises()
@@ -182,6 +341,7 @@ describe('profile session and password boundaries', () => {
         await page.changePhoneConfirm()
         expect(mocks.changePhone).toHaveBeenCalledWith({ country_code: '86', phone_number: '13800138000', current_password: 'current-password' })
         expect(mocks.auth.resetAuthStore).toHaveBeenCalled()
+        expect(mocks.replace).toHaveBeenCalledWith({ name: 'Login' })
     })
 
     it('requires a new-phone code when SMS login is enabled', async () => {

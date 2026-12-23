@@ -49,6 +49,7 @@ import xlDrawer from '@/components/drawer/index.vue'
 import { bindPositionRoles, createPosition, getPositionDetail, previewPositionRoles, updatePosition, type PositionDetail, type PositionRolePreview, type PositionFields } from '@/api/position'
 import RolePreviewPanel from './PositionRolePreview.vue'
 import { useRoleBindingOptions } from '@/modules/permission/useRoleBindingOptions'
+import { parseRoleIds } from '@/modules/permission/roleBinding'
 import { useSubmitLock } from '@/composables/useSubmitLock'
 import { validateFormSafely } from '@/modules/shared/form'
 import { useAuthStore } from '@/stores/auth'
@@ -62,7 +63,7 @@ const { isSubmitting, runWithSubmitLock } = useSubmitLock()
 const visible = computed({ get: () => true, set: () => emit('close') })
 const ready = ref(props.mode === 'create')
 const formRef = ref<FormInstance>()
-const form = reactive<PositionFields>({ name: '', code: '', sort: 0, status: 1, remark: '' })
+const form = reactive<Omit<PositionFields, 'sort'> & { sort: number | null | undefined }>({ name: '', code: '', sort: 0, status: 1, remark: '' })
 const detail = ref<PositionDetail>()
 const roleIds = ref<number[]>([])
 const { roleOptions, searchingRoleOptions, rememberRoleOptions, searchRoleOptions } = useRoleBindingOptions(() => roleIds.value)
@@ -70,16 +71,28 @@ const preview = ref<PositionRolePreview[]>([])
 const previewLoading = ref(false)
 const previewError = ref(false)
 let previewVersion = 0
-async function updatePreview(ids: number[]) {
+async function updatePreview(selection: number[]) {
     if (!props.id) return
     const version = ++previewVersion
-    roleIds.value = [...ids]
+    const ids = parseRoleIds(selection)
     preview.value = []
+    if (!ids) {
+        previewLoading.value = false
+        previewError.value = true
+        return
+    }
+    roleIds.value = ids
     previewError.value = false
     previewLoading.value = true
     try {
         const response = await previewPositionRoles(props.id, ids)
-        if (version === previewVersion) preview.value = response.preview_roles
+        if (version !== previewVersion) return
+        const selected = new Set(ids)
+        if (response.id !== props.id || !Array.isArray(response.preview_roles) || response.preview_roles.some((role) => !selected.delete(role.id)) || selected.size) {
+            previewError.value = true
+            return
+        }
+        preview.value = response.preview_roles
     } catch (error) {
         if (version === previewVersion) previewError.value = true
         Logger.error('加载岗位权限预览失败', error)
@@ -99,10 +112,16 @@ onMounted(async () => {
     if (!props.id) return
     try {
         const [position] = await Promise.all([getPositionDetail(props.id), props.mode === 'roles' ? searchRoleOptions() : undefined])
+        const ids = parseRoleIds(position.role_ids)
+        if (position.id !== props.id || !ids) {
+            ElMessage.error(t('permission.common.invalidRoleBinding'))
+            emit('close')
+            return
+        }
         detail.value = position
         const { name, code, sort, status, remark } = position
         Object.assign(form, { name, code, sort, status, remark })
-        roleIds.value = [...position.role_ids]
+        roleIds.value = ids
         rememberRoleOptions(position.roles)
         preview.value = position.roles
         ready.value = true
@@ -118,9 +137,10 @@ async function submit() {
         if (props.mode === 'roles' && props.id) {
             await bindPositionRoles(props.id, [...roleIds.value])
         } else {
-            if (!(await validateFormSafely(formRef.value, title.value))) return
-            if (props.id) await updatePosition({ id: props.id, ...form })
-            else await createPosition({ ...form })
+            if (!(await validateFormSafely(formRef.value, title.value)) || form.sort == null) return
+            const payload = { ...form, sort: form.sort }
+            if (props.id) await updatePosition({ id: props.id, ...payload })
+            else await createPosition(payload)
         }
         ElMessage.success(t('common.result.operationSuccess'))
         emit('saved')

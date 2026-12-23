@@ -426,7 +426,7 @@ const goBack = () => {
 }
 
 /* 暗色模式适配 */
-:global(html.dark) {
+html.dark {
     .error-page-container {
         background-color: var(--el-bg-color-page);
     }

@@ -12,6 +12,8 @@ export default {
     pricePlaceholder: '请输入价格',
     ownerDepartmentPlaceholder: '请选择部门（不选则使用默认部门）',
     nameRequired: '请输入产品名称',
+    priceTooLarge: '价格不能超过 9,007,199,254,740,991 分',
+    priceInvalid: '请以分为单位输入价格，须为 0 或正整数',
     createSuccess: '创建成功',
     updateSuccess: '更新成功',
     deleteSuccess: '删除成功',

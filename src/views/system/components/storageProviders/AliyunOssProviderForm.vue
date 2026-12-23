@@ -25,11 +25,13 @@
                 <el-form-item :label="t('system.storage.accessKeySecret')" prop="config.aliyun_oss.access_key_secret">
                     <el-input v-model.trim="config.access_key_secret" :type="secretRevealed ? 'text' : 'password'" :placeholder="t('system.storage.secretPlaceholder')">
                         <template v-if="canViewSensitive && secretHasValue" #suffix>
-                            <el-icon size="16" class="xl-cursor-hover" @click="emit('toggle-secret')">
-                                <i-ep-loading v-if="secretLoading" />
-                                <i-ant-design-eye-invisible-outlined v-else-if="secretRevealed" />
-                                <i-ant-design-eye-outlined v-else />
-                            </el-icon>
+                            <el-button link :aria-label="t('common.actions.toggleField', { field: t('system.storage.accessKeySecret') })" :aria-pressed="secretRevealed" :disabled="secretLoading" @click="emit('toggle-secret')">
+                                <el-icon size="16">
+                                    <i-ep-loading v-if="secretLoading" />
+                                    <i-ant-design-eye-invisible-outlined v-else-if="secretRevealed" />
+                                    <i-ant-design-eye-outlined v-else />
+                                </el-icon>
+                            </el-button>
                         </template>
                     </el-input>
                 </el-form-item>
@@ -48,7 +50,7 @@
             </el-col>
         </el-row>
         <el-form-item :label="t('system.storage.forcePathStyle')" prop="config.aliyun_oss.force_path_style">
-            <el-switch v-model="config.force_path_style" />
+            <el-switch :model-value="config.force_path_style" @update:model-value="typeof $event === 'boolean' && (config.force_path_style = $event)" />
         </el-form-item>
     </div>
 </template>

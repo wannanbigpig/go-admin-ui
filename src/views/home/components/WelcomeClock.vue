@@ -118,14 +118,13 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 .welcome-clock {
-    display: flex;
-    flex: 0 0 clamp(170px, 26%, 350px);
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-template-rows: repeat(3, auto);
     align-items: center;
     justify-content: center;
-    gap: var(--xl-space-2);
-    min-width: max-content;
-    text-align: center;
+    text-align: end;
+    gap: 2px var(--xl-space-4);
 }
 
 .welcome-clock__date,
@@ -147,7 +146,7 @@ onUnmounted(() => {
 
 .welcome-clock__lunar {
     display: flex;
-    justify-content: center;
+    justify-content: flex-end;
     column-gap: clamp(6px, 1.6vw, 12px);
 }
 
@@ -159,6 +158,7 @@ onUnmounted(() => {
 
 .welcome-clock__toggle {
     display: grid;
+    grid-row: 1 / -1;
     place-items: center;
     max-width: 100%;
     padding: 0;
@@ -180,7 +180,7 @@ onUnmounted(() => {
 }
 
 .welcome-clock__time {
-    font-size: clamp(2.25rem, 3.2vw, 3.25rem);
+    font-size: clamp(24px, 3vw, 36px);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     line-height: 1.05;
@@ -189,7 +189,7 @@ onUnmounted(() => {
 .welcome-clock__face {
     position: relative;
     display: block;
-    width: clamp(80px, 7vw, 96px);
+    width: 64px;
     aspect-ratio: 1;
     border: 1px solid var(--el-border-color);
     border-radius: 50%;
@@ -266,13 +266,11 @@ onUnmounted(() => {
     background: var(--el-color-primary);
 }
 
-@media (max-width: 768px) {
+@media (max-width: 375px) {
     .welcome-clock {
-        flex: none;
-        width: 100%;
-        min-width: 0;
-        padding-top: var(--xl-space-3);
-        border-top: 1px solid var(--el-border-color-lighter);
+        display: flex;
+        flex-direction: column;
+        text-align: center;
     }
 }
 </style>

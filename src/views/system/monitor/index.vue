@@ -12,7 +12,7 @@
                         </div>
                     </template>
                     <div class="progress-wrapper">
-                        <el-progress type="dashboard" :percentage="Math.round(data?.host?.cpu?.usage_percent || 0)" :color="getProgressColor(data?.host?.cpu?.usage_percent || 0)" :size="120" />
+                        <el-progress type="dashboard" :percentage="Math.round(data?.host?.cpu?.usage_percent || 0)" :color="getProgressColor(data?.host?.cpu?.usage_percent || 0)" :width="120" />
                     </div>
                 </el-card>
             </el-col>
@@ -25,7 +25,7 @@
                         </div>
                     </template>
                     <div class="progress-wrapper">
-                        <el-progress type="dashboard" :percentage="Math.round(data?.host?.memory?.usage_percent || 0)" :color="getProgressColor(data?.host?.memory?.usage_percent || 0)" :size="120" />
+                        <el-progress type="dashboard" :percentage="Math.round(data?.host?.memory?.usage_percent || 0)" :color="getProgressColor(data?.host?.memory?.usage_percent || 0)" :width="120" />
                     </div>
                 </el-card>
             </el-col>
@@ -38,7 +38,7 @@
                         </div>
                     </template>
                     <div class="progress-wrapper">
-                        <el-progress type="dashboard" :percentage="Math.round(data?.host?.disk?.usage_percent || 0)" :color="getProgressColor(data?.host?.disk?.usage_percent || 0)" :size="120" />
+                        <el-progress type="dashboard" :percentage="Math.round(data?.host?.disk?.usage_percent || 0)" :color="getProgressColor(data?.host?.disk?.usage_percent || 0)" :width="120" />
                     </div>
                 </el-card>
             </el-col>
@@ -257,7 +257,7 @@ const getProgressColor = (percentage: number): string => {
     return '#67c23a'
 }
 
-const getUsageTagType = (percentage: number): '' | 'success' | 'warning' | 'danger' => {
+const getUsageTagType = (percentage: number): 'success' | 'warning' | 'danger' => {
     if (percentage >= 90) return 'danger'
     if (percentage >= 70) return 'warning'
     return 'success'

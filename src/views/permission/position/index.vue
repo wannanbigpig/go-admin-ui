@@ -6,9 +6,8 @@
                 <xl-action-button v-permission="'position:add'" code="position:add" :text="t('permission.position.add')" type="primary" :show-icon="false" @click="open('create')" />
             </template>
             <template #operation>
-                <el-table-column width="180" :label="t('common.labels.operation')" fixed="right" align="center">
-                    <template #default="scope"><xl-action-buttons :buttons="actions" :scope="scope" /></template>
-                </el-table-column>
+                <!-- @vue-generic {Position} -->
+                <xl-action-column :width="180" :buttons="actions" />
             </template>
         </xl-pro-table>
         <PositionDrawer v-if="panel" :mode="panel.mode" :id="panel.id" @close="panel = null" @saved="getList()" />
@@ -23,7 +22,8 @@ import PageHeading from '@/components/pageHeading/index.vue'
 import xlProTable from '@/components/proTable/index.vue'
 import type { ProTableColumns, ProTableSearchSchema } from '@/components/proTable/types'
 import xlActionButton from '@/components/actionButton/index.vue'
-import xlActionButtons, { type ActionButtonConfig } from '@/components/actionButtons/index.vue'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
+import type { ActionButtonConfig } from '@/components/actionButtons/index.vue'
 import { getPositions, deletePosition, type Position } from '@/api/position'
 import { useListPage } from '@/composables/useListPage'
 import { useAuthStore } from '@/stores/auth'
@@ -39,7 +39,7 @@ function open(mode: PositionMode, id?: number) {
     panel.value = { mode, id }
 }
 
-function search(values: Record<string, unknown>) {
+function search(values: Partial<typeof query>) {
     Object.assign(query, values)
     handleSearch()
 }
@@ -59,11 +59,11 @@ const statusOptions = computed(() => [
     { label: t('common.status.enabled'), value: 1 },
     { label: t('common.status.disabled'), value: 0 },
 ])
-const searchSchema = computed<ProTableSearchSchema>(() => [
+const searchSchema = computed<ProTableSearchSchema<typeof query>>(() => [
     { prop: 'keyword', label: t('permission.position.keyword'), type: 'input' },
     { prop: 'status', label: t('common.labels.status'), type: 'select', options: statusOptions.value },
 ])
-const columns = computed<ProTableColumns<Position>>(() => [
+const columns = computed<ProTableColumns<Position, typeof query>>(() => [
     { prop: 'name', h_label: t('permission.position.name'), minWidth: 150 },
     { prop: 'code', h_label: t('permission.position.code'), minWidth: 145 },
     { prop: 'status', h_label: t('common.labels.status'), width: 90, type: 'tag', tag: { 1: { type: 'success', text: statusOptions.value[0].label }, 0: { type: 'info', text: statusOptions.value[1].label } } },

@@ -1,16 +1,31 @@
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { Logger } from '@/utils/logger'
-import { useListPage } from '@/composables/useListPage'
+import { emptyListPage, useListPage } from '@/composables/useListPage'
 import { fetchAdminUserFullEmail, fetchAdminUserFullPhone, fetchAdminUserList } from '@/modules/adminUser/service'
 import { fetchDepartmentList } from '@/modules/department/service'
+import { parseBindingId } from '@/modules/permission/bindingIds'
 import { flattenTree } from '@/utils/helper'
-import type { AdminUser } from '@/types/adminUser'
+import type { AdminUser, AdminUserQuery } from '@/types/adminUser'
 import type { FormInstance } from 'element-plus'
+
+type SensitiveField = 'phone_number' | 'email'
+
+interface FullInfoState {
+    masked?: string
+    full?: string
+    loading: boolean
+    revealed: boolean
+}
 
 export function useAdminUserList() {
     const queryFormRef = ref<FormInstance>()
     const departmentOptions = ref<{ label: string; value: string | number }[]>([])
-    const fullInfoCache = new Map<string, unknown>()
+    const departmentFormOptions = computed(() =>
+        departmentOptions.value.flatMap(({ label, value }) => {
+            const id = parseBindingId(value)
+            return id === null ? [] : [{ label, value: id }]
+        })
+    )
     const queryWhere = reactive({
         page: 1,
         per_page: 10,
@@ -18,17 +33,12 @@ export function useAdminUserList() {
         phone_number: undefined as string | undefined,
         status: undefined as number | undefined,
         email: undefined as string | undefined,
-        dept_id: null as number | null,
+        dept_id: null as AdminUserQuery['dept_id'],
     })
 
     const getDepartmentOptions = async () => {
         try {
             const departmentData = await fetchDepartmentList()
-            if (!Array.isArray(departmentData)) {
-                departmentOptions.value = []
-                return
-            }
-
             const flattenedOptions = flattenTree(departmentData)
             departmentOptions.value = flattenedOptions
                 .filter((item): item is { label: string; value: string | number } => {
@@ -61,77 +71,55 @@ export function useAdminUserList() {
         }),
         fetcher: async (params) => {
             try {
-                const result = await fetchAdminUserList(params)
-                fullInfoCache.clear()
-                return result
+                return await fetchAdminUserList(params)
             } catch (error) {
                 Logger.error('获取管理员列表失败:', error)
-                return {
-                    list: [],
-                    total: 0,
-                    page: params.page ?? 1,
-                    pageSize: params.per_page ?? 10,
-                }
+                return emptyListPage(params)
             }
         },
     })
 
-    const createToggleFullInfo = (field: string, oldField: string, fetchFn: (id: string | number) => Promise<Record<string, unknown>>) => {
-        return async (row: AdminUser) => {
-            const r = row as AdminUser & Record<string, unknown>
-            const showField = `showFull${field.charAt(0).toUpperCase() + field.slice(1)}`
-            const loadingField = `${showField}Loading`
-            const cacheKey = `${r.id}:${field}`
-            if (r[loadingField]) return
-
-            const swapValues = () => {
-                const oldValue = r[oldField]
-                r[oldField] = r[field]
-                r[field] = oldValue
-            }
-
-            if (r[showField]) {
-                swapValues()
-                r[showField] = false
-                return
-            }
-
-            if (r[oldField] === undefined) {
-                r[oldField] = r[field]
-            }
-
-            if (fullInfoCache.has(cacheKey)) {
-                r[field] = fullInfoCache.get(cacheKey)
-                r[showField] = true
-                return
-            }
-
-            r[loadingField] = true
-            try {
-                const detail = await fetchFn(r.id)
-                const fullValue = detail[field]
-                fullInfoCache.set(cacheKey, fullValue)
-                r[field] = fullValue
-                r[showField] = true
-            } catch (error) {
-                Logger.error('获取完整敏感信息失败:', error)
-                r[field] = r[oldField]
-                r[showField] = false
-            } finally {
-                r[loadingField] = false
-            }
-        }
+    // 同一 ID 翻页后会产生新行。旧行的结果和展示状态都不能跨行复用。
+    const states = {
+        phone_number: reactive(new WeakMap<AdminUser, FullInfoState>()),
+        email: reactive(new WeakMap<AdminUser, FullInfoState>()),
     }
+    const getState = (row: AdminUser, field: string) => (field === 'phone_number' || field === 'email' ? states[field].get(row) : undefined)
+    const isFullInfoLoading = (row: AdminUser, field: string) => Boolean(getState(row, field)?.loading)
+    const isFieldRevealed = (row: AdminUser, field: string) => Boolean(getState(row, field)?.revealed)
 
-    const isFullInfoLoading = (row: AdminUser, field: string) => {
-        const showField = `showFull${field.charAt(0).toUpperCase() + field.slice(1)}`
-        return Boolean((row as Record<string, unknown>)[`${showField}Loading`])
+    const toggleFullInfo = async (row: AdminUser, field: SensitiveField) => {
+        const cache = states[field]
+        let state = cache.get(row)
+        if (!state) {
+            state = reactive({ masked: row[field], loading: false, revealed: false })
+            cache.set(row, state)
+        }
+        if (state.loading) return
+        if (state.revealed) {
+            row[field] = state.masked
+            state.revealed = false
+            return
+        }
+        state.loading = true
+        try {
+            if (state.full === undefined) {
+                state.full = field === 'phone_number' ? (await fetchAdminUserFullPhone(row.id)).phone_number : (await fetchAdminUserFullEmail(row.id)).email
+            }
+            row[field] = state.full
+            state.revealed = true
+        } catch (error) {
+            Logger.error('获取完整敏感信息失败:', error)
+        } finally {
+            state.loading = false
+        }
     }
 
     return {
         loading,
         adminUserList,
         departmentOptions,
+        departmentFormOptions,
         queryFormRef,
         queryWhere,
         pagination,
@@ -140,9 +128,8 @@ export function useAdminUserList() {
         handleSearch,
         handleSortChange,
         handleReset,
-        createToggleFullInfo,
+        toggleFullInfo,
         isFullInfoLoading,
-        fetchAdminUserFullPhone,
-        fetchAdminUserFullEmail,
+        isFieldRevealed,
     }
 }

@@ -1,7 +1,7 @@
 import { get, post, request } from '@/utils/request'
 import { ErrorCode } from '@/constants/errorCodes'
 import type { PageData } from '@/types/common'
-import type { AdminUser, AdminUserPayload, AdminUserQuery } from '@/types/adminUser'
+import type { AdminUser, CreateAdminUserPayload, UpdateAdminUserPayload, AdminUserQuery } from '@/types/adminUser'
 
 export function getAdminUserList(params: Partial<AdminUserQuery>) {
     return get<PageData<AdminUser>>('/v1/admin-user/list', { ...params })
@@ -18,11 +18,11 @@ export function getAdminUserOptions(keyword?: string) {
     return get<AdminUserOption[]>('/v1/admin-user/options', { keyword })
 }
 
-export function getFullPhone(query: Record<string, unknown>) {
+export function getFullPhone(query: { id: AdminUser['id'] }) {
     return get<{ phone_number: string }>('/v1/admin-user/get-full-phone', query)
 }
 
-export function getFullEmail(query: Record<string, unknown>) {
+export function getFullEmail(query: { id: AdminUser['id'] }) {
     return get<{ email: string }>('/v1/admin-user/get-full-email', query)
 }
 
@@ -30,11 +30,11 @@ export function getAdminUserDetail(params: { id: number | string }) {
     return get<AdminUser>('/v1/admin-user/detail', params)
 }
 
-export function createAdminUser(data: AdminUserPayload) {
+export function createAdminUser(data: CreateAdminUserPayload) {
     return post<unknown>('/v1/admin-user/create', data)
 }
 
-export function updateAdminUser(data: AdminUserPayload) {
+export function updateAdminUser(data: UpdateAdminUserPayload) {
     return post<unknown>('/v1/admin-user/update', data)
 }
 

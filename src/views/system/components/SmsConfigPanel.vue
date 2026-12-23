@@ -16,9 +16,20 @@
             <el-button @click="loadConfig">{{ t('common.actions.retry') }}</el-button>
         </el-alert>
 
-        <el-form v-else-if="configLoaded" ref="formRef" :model="formData" :rules="formRules" :validate-on-rule-change="false" scroll-to-error :scroll-into-view-options="{ block: 'center', behavior: 'smooth' }" label-width="190px" class="sms-form">
+        <el-form
+            v-else-if="configLoaded"
+            ref="formRef"
+            :disabled="saving"
+            :model="formData"
+            :rules="formRules"
+            :validate-on-rule-change="false"
+            scroll-to-error
+            :scroll-into-view-options="{ block: 'center', behavior: 'smooth' }"
+            label-position="top"
+            class="sms-form"
+        >
             <el-form-item :label="t('system.sms.enabled')" prop="enabled">
-                <el-switch v-model="formData.enabled" />
+                <el-switch :model-value="formData.enabled" @update:model-value="typeof $event === 'boolean' && (formData.enabled = $event)" @change="formRef?.clearValidate()" />
             </el-form-item>
 
             <el-divider>{{ t('system.sms.providerTitle') }}</el-divider>
@@ -75,7 +86,7 @@
                         <h4>{{ t('system.sms.todoScene') }}</h4>
                         <p>{{ t('system.sms.todoSceneHint') }}</p>
                     </div>
-                    <el-switch v-model="todoDueEnabled" :active-text="t('system.sms.enableTodoScene')" />
+                    <el-switch :model-value="todoDueEnabled" :active-text="t('system.sms.enableTodoScene')" @update:model-value="typeof $event === 'boolean' && (todoDueEnabled = $event)" />
                 </div>
                 <template v-if="todoDueEnabled">
                     <el-row :gutter="16">
@@ -119,39 +130,57 @@
             <el-row :gutter="16">
                 <el-col :xs="24" :sm="12" :lg="8">
                     <el-form-item :label="t('system.sms.ttlSeconds')" prop="otp.ttl_seconds">
-                        <el-input-number v-model="formData.otp.ttl_seconds" :min="60" :step="60" />
+                        <el-input-number :max="Number.MAX_VALUE" style="width: 100%" v-model="formData.otp.ttl_seconds" :step="60" @change="revalidateResendInterval" />
                     </el-form-item>
                 </el-col>
                 <el-col :xs="24" :sm="12" :lg="8">
                     <el-form-item :label="t('system.sms.resendInterval')" prop="otp.resend_interval_seconds">
-                        <el-input-number v-model="formData.otp.resend_interval_seconds" :min="1" />
+                        <el-input-number :max="Number.MAX_VALUE" style="width: 100%" v-model="formData.otp.resend_interval_seconds" />
                     </el-form-item>
                 </el-col>
                 <el-col :xs="24" :sm="12" :lg="8">
                     <el-form-item :label="t('system.sms.maxAttempts')" prop="otp.max_attempts">
-                        <el-input-number v-model="formData.otp.max_attempts" :min="1" />
+                        <el-input-number :max="Number.MAX_VALUE" style="width: 100%" v-model="formData.otp.max_attempts" />
                     </el-form-item>
                 </el-col>
                 <el-col :xs="24" :sm="12" :lg="8">
                     <el-form-item :label="t('system.sms.ipLimit')" prop="otp.ip_limit_per_10_minutes">
-                        <el-input-number v-model="formData.otp.ip_limit_per_10_minutes" :min="1" />
+                        <el-input-number :max="Number.MAX_VALUE" style="width: 100%" v-model="formData.otp.ip_limit_per_10_minutes" />
                     </el-form-item>
                 </el-col>
                 <el-col :xs="24" :sm="12" :lg="8">
                     <el-form-item :label="t('system.sms.phoneDailyLimit')" prop="otp.phone_daily_limit">
-                        <el-input-number v-model="formData.otp.phone_daily_limit" :min="1" />
+                        <el-input-number :max="Number.MAX_VALUE" style="width: 100%" v-model="formData.otp.phone_daily_limit" />
                     </el-form-item>
                 </el-col>
                 <el-col :xs="24" :sm="12" :lg="8">
                     <el-form-item :label="t('system.sms.globalDailyLimit')" prop="otp.global_daily_limit">
-                        <el-input-number v-model="formData.otp.global_daily_limit" :min="1" />
+                        <el-input-number :max="Number.MAX_VALUE" style="width: 100%" v-model="formData.otp.global_daily_limit" />
                     </el-form-item>
                 </el-col>
             </el-row>
 
             <div class="panel-actions-bottom">
-                <xl-action-button v-permission="'sms:test'" code="sms:test" :text="t('system.sms.test')" type="default" :show-icon="false" :loading="testing" :disabled="!configLoaded || loading || saving" @click="handleTest" />
-                <xl-action-button v-permission="'sms:update'" code="sms:update" :text="t('system.sms.save')" type="primary" :show-icon="false" :loading="saving" :disabled="!configLoaded || loading || testing" @click="handleSave" />
+                <xl-action-button
+                    v-permission="'sms:test'"
+                    code="sms:test"
+                    :text="t('system.sms.test')"
+                    type="default"
+                    :show-icon="false"
+                    :loading="testing"
+                    :disabled="!configLoaded || loading || saving || !formData.enabled"
+                    @click="handleTest"
+                />
+                <xl-action-button
+                    v-permission="'sms:update'"
+                    code="sms:update"
+                    :text="t('system.sms.save')"
+                    type="primary"
+                    :show-icon="false"
+                    :loading="saving"
+                    :disabled="!configLoaded || loading || testing"
+                    @click="handleSave"
+                />
             </div>
         </el-form>
     </div>
@@ -159,13 +188,14 @@
 
 <script setup lang="ts">
 import { SmsScene } from '@/constants/businessEnums'
-import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox, type FormInstance, type FormItemRule } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import xlActionButton from '@/components/actionButton/index.vue'
+import { useSubmitLock } from '@/composables/useSubmitLock'
 import { validateFormSafely } from '@/modules/shared/form'
 import { fetchSmsConfig, testSmsConnection, updateSmsConfig } from '@/modules/system/service'
-import type { SmsAliyunProviderConfig, SmsConfig, SmsConfigPayload, SmsProviderConfig, SmsRouteConfig, SmsTemplateConfig } from '@/types/system'
+import type { SmsConfig, SmsConfigPayload, SmsProviderConfig, SmsRouteConfig, SmsTemplateConfig } from '@/types/system'
 import { Logger } from '@/utils/logger'
 import { ALIYUN_SMS_ENDPOINT, createRegisteredSmsProviderDefaults, createRegisteredSmsTemplateDefaults, smsProviderForms } from './smsProviders/registry'
 
@@ -230,9 +260,12 @@ const formRef = ref<FormInstance>()
 const loading = ref(false)
 const configLoaded = ref(false)
 const loadError = ref(false)
-const saving = ref(false)
+const { isSubmitting: saving, runWithSubmitLock } = useSubmitLock(0)
 const testing = ref(false)
-const formData = reactive(createDefaultConfig())
+type SmsFormData = Omit<SmsConfig, 'otp'> & {
+    otp: { [K in keyof SmsConfig['otp']]: SmsConfig['otp'][K] | null | undefined }
+}
+const formData = reactive<SmsFormData>(createDefaultConfig())
 const savedConfigSignature = ref('')
 const todoDueEnabled = ref(false)
 const todoDueRoute = reactive({ provider: 'aliyun', template: 'todo_due' })
@@ -305,12 +338,27 @@ const todoTemplateCode = sceneTemplateField(SmsScene.todo_due, 'template_code')
 
 const isProviderRouted = (provider: string) => formData.routes[SmsScene.login_otp].provider === provider || (todoDueEnabled.value && todoDueRoute.provider === provider)
 const requiredWhenEnabled = computed(() => formData.enabled && formData.providers.aliyun.enabled && isProviderRouted('aliyun'))
+const otpRule = (message: string, min = 1, max = Number.MAX_SAFE_INTEGER): FormItemRule => {
+    if (!formData.enabled) return { type: 'integer', min: 0, max: Number.MAX_SAFE_INTEGER, message: t('system.sms.form.integer') }
+    return { type: 'integer', required: true, min, max, message }
+}
+const revalidateResendInterval = async () => {
+    if (!formData.enabled) return
+    await nextTick()
+    await formRef.value?.getField('otp.resend_interval_seconds')?.validate('change', () => undefined)
+}
 const formRules = computed(() => ({
     'providers.aliyun.access_key_id': [{ required: requiredWhenEnabled.value, message: t('system.sms.form.accessKeyIdRequired'), trigger: 'blur' }],
     'providers.aliyun.access_key_secret': [{ required: requiredWhenEnabled.value, message: t('system.sms.form.accessKeySecretRequired'), trigger: 'blur' }],
     'providers.aliyun.endpoint': [{ required: requiredWhenEnabled.value, message: t('system.sms.form.endpointRequired'), trigger: 'blur' }],
     'routes.1.provider': [{ required: formData.enabled, message: t('system.sms.form.routeProviderRequired'), trigger: 'blur' }],
     'routes.1.template': [{ required: formData.enabled, message: t('system.sms.form.routeTemplateRequired'), trigger: 'blur' }],
+    'otp.ttl_seconds': otpRule(t('system.sms.form.ttlRange'), 60, 900),
+    'otp.resend_interval_seconds': otpRule(t('system.sms.form.resendRange'), 30, formData.otp.ttl_seconds ?? 900),
+    'otp.max_attempts': otpRule(t('system.sms.form.attemptsRange'), 1, 10),
+    'otp.ip_limit_per_10_minutes': otpRule(t('system.sms.form.quota')),
+    'otp.phone_daily_limit': otpRule(t('system.sms.form.quota')),
+    'otp.global_daily_limit': otpRule(t('system.sms.form.quota')),
 }))
 
 const applyConfig = (config: Partial<SmsConfig>) => {
@@ -319,20 +367,16 @@ const applyConfig = (config: Partial<SmsConfig>) => {
     for (const [provider, providerConfig] of Object.entries(config.providers || {})) {
         providers[provider] = { ...providers[provider], ...providerConfig } as SmsProviderConfig
     }
-    providers.aliyun = {
-        ...defaults.providers.aliyun,
-        ...(config.providers?.aliyun || {}),
-        endpoint: ALIYUN_SMS_ENDPOINT,
-    } as SmsAliyunProviderConfig
+    providers.aliyun = { ...providers.aliyun, endpoint: ALIYUN_SMS_ENDPOINT }
     const merged: SmsConfig = {
         enabled: config.enabled ?? defaults.enabled,
         providers,
         templates: mergeTemplates(defaults.templates, config.templates),
         routes: {
             ...config.routes,
-            [SmsScene.login_otp]: { ...defaults.routes[SmsScene.login_otp], ...(config.routes?.[SmsScene.login_otp] || {}) },
+            [SmsScene.login_otp]: { ...defaults.routes[SmsScene.login_otp], ...config.routes?.[SmsScene.login_otp] },
         },
-        otp: { ...defaults.otp, ...(config.otp || {}) },
+        otp: { ...defaults.otp, ...config.otp },
     }
     Object.assign(formData, merged)
     todoDueEnabled.value = Boolean(config.routes?.[SmsScene.todo_due])
@@ -382,12 +426,12 @@ const buildPayload = (): SmsConfigPayload => {
         templates,
         routes,
         otp: {
-            ttl_seconds: Number(formData.otp.ttl_seconds),
-            resend_interval_seconds: Number(formData.otp.resend_interval_seconds),
-            max_attempts: Number(formData.otp.max_attempts),
-            ip_limit_per_10_minutes: Number(formData.otp.ip_limit_per_10_minutes),
-            phone_daily_limit: Number(formData.otp.phone_daily_limit),
-            global_daily_limit: Number(formData.otp.global_daily_limit),
+            ttl_seconds: formData.otp.ttl_seconds ?? 0,
+            resend_interval_seconds: formData.otp.resend_interval_seconds ?? 0,
+            max_attempts: formData.otp.max_attempts ?? 0,
+            ip_limit_per_10_minutes: formData.otp.ip_limit_per_10_minutes ?? 0,
+            phone_daily_limit: formData.otp.phone_daily_limit ?? 0,
+            global_daily_limit: formData.otp.global_daily_limit ?? 0,
         },
     }
 }
@@ -411,25 +455,25 @@ const loadConfig = async () => {
 }
 
 const handleSave = async () => {
-    if (!configLoaded.value || loading.value || saving.value || testing.value) return
-    if (saving.value || !(await validateFormSafely(formRef.value, 'system-sms-form'))) return
-    saving.value = true
-    try {
-        await updateSmsConfig(buildPayload())
-        ElMessage.success(t('common.result.updateSuccess'))
-        await loadConfig()
-    } catch (error) {
-        Logger.error('保存短信配置失败:', error)
-    } finally {
-        saving.value = false
-    }
+    if (!configLoaded.value || loading.value || testing.value) return
+    await runWithSubmitLock(async () => {
+        if (!(await validateFormSafely(formRef.value, 'system-sms-form'))) return
+        try {
+            await updateSmsConfig(buildPayload())
+            ElMessage.success(t('common.result.updateSuccess'))
+            await loadConfig()
+        } catch (error) {
+            Logger.error('保存短信配置失败:', error)
+        }
+    })
 }
 
 const handleTest = async () => {
-    if (!configLoaded.value || loading.value || saving.value || testing.value) return
-    if (testing.value || !(await validateFormSafely(formRef.value, 'system-sms-test-form'))) return
+    if (!configLoaded.value || !formData.enabled || loading.value || saving.value || testing.value) return
     testing.value = true
     try {
+        if (!(await validateFormSafely(formRef.value, 'system-sms-test-form'))) return
+        const config = buildPayload()
         const { value } = await ElMessageBox.prompt(t('system.sms.testPrompt'), t('system.sms.testTitle'), {
             confirmButtonText: t('system.sms.testConfirm'),
             cancelButtonText: t('common.actions.cancel'),
@@ -442,7 +486,7 @@ const handleTest = async () => {
             .trim()
             .match(/^(?:\+?(86)\s*)?(1[3-9]\d{9})$/)
         if (!matched) return
-        const result = await testSmsConnection({ country_code: matched[1] || '86', phone_number: matched[2], config: buildPayload() })
+        const result = await testSmsConnection({ country_code: matched[1] || '86', phone_number: matched[2], config })
         ElMessage.success(result.message || t('system.sms.testSuccess'))
     } catch (error) {
         if (error === 'cancel' || error === 'close') return

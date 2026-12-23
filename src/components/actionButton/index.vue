@@ -1,7 +1,7 @@
 <template>
     <span class="xl-action-button-wrapper">
         <el-tooltip v-if="tooltipContent" :content="tooltipContent" placement="top">
-            <span class="xl-action-button-tooltip-trigger" :class="{ 'is-disabled': isDisabled }">
+            <span class="xl-action-button-tooltip-trigger" :class="{ 'is-disabled': disabled }">
                 <el-button v-bind="buttonAttrs" @click="handleClick">
                     <el-icon v-if="shouldShowIcon">
                         <xl-icon :icon="resolvedButtonInfo?.icon || ''" />
@@ -21,6 +21,8 @@
 
 <script setup lang="ts">
 import { computed, useAttrs } from 'vue'
+import type { ButtonProps } from 'element-plus'
+import type { ButtonPermissionInfo } from '@/modules/auth/permission'
 import { Icon as XlIcon } from '@iconify/vue'
 import { usePermission } from '@/composables/usePermission'
 
@@ -28,12 +30,7 @@ defineOptions({
     inheritAttrs: false,
 })
 
-interface ButtonInfo {
-    icon?: string
-    title?: string
-    is_show?: boolean
-    [key: string]: unknown
-}
+type ButtonInfo = Partial<ButtonPermissionInfo>
 
 interface Props {
     buttonInfo?: ButtonInfo | null
@@ -46,9 +43,11 @@ interface Props {
     showText?: boolean
     showTooltip?: boolean
     showIcon?: boolean
-    type?: string
+    type?: ButtonProps['type']
     link?: boolean
-    size?: string
+    size?: ButtonProps['size']
+    disabled?: boolean
+    loading?: boolean
     tooltipContent?: string
 }
 
@@ -59,13 +58,15 @@ const props = withDefaults(defineProps<Props>(), {
     showText: true,
     showTooltip: false,
     showIcon: true,
+    // 未传时由 ElButton 继承上层表单的禁用状态。
+    disabled: undefined,
 })
 
 const { getButtonInfoFull } = usePermission()
 
 const resolvedButtonInfo = computed<ButtonInfo | null>(() => {
     if (props.code) {
-        return getButtonInfoFull(props.code) as ButtonInfo | null
+        return getButtonInfoFull(props.code)
     }
     return props.buttonInfo
 })
@@ -76,15 +77,12 @@ const emit = defineEmits<{
 const attrs = useAttrs()
 
 const buttonAttrs = computed(() => {
-    const result: Record<string, unknown> = { ...attrs }
-    if (props.type !== undefined) result.type = props.type
-    if (props.link !== undefined) result.link = props.link
-    if (props.size !== undefined) result.size = props.size
+    const result = { ...attrs }
     if (!result['aria-label'] && !result['aria-labelledby']) result['aria-label'] = displayText.value
 
     delete result.class
     delete result.style
-    return result
+    return { ...result, type: props.type, link: props.link, size: props.size, disabled: props.disabled, loading: props.loading }
 })
 
 const hasIcon = computed(() => {
@@ -115,10 +113,6 @@ const tooltipContent = computed(() => {
 const handleClick = (event: MouseEvent) => {
     emit('click', event)
 }
-
-const isDisabled = computed(() => {
-    return attrs.disabled === true || attrs.disabled === ''
-})
 </script>
 
 <style lang="scss" scoped>

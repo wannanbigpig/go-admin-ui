@@ -3,6 +3,7 @@
         <template #sidebar>
             <FileSidebar
                 :folder-tree="folderTree"
+                :is-operation-pending="isFileOperationPending"
                 :selected-folder-id="selectedFolderId"
                 :selected-category="selectedCategory"
                 :dragging-items="draggingItems"
@@ -20,7 +21,8 @@
             >
                 <template v-if="canShowHiddenFolders" #folder-options>
                     <el-switch
-                        v-model="showHiddenFolders"
+                        :model-value="showHiddenFolders"
+                        @update:model-value="showHiddenFolders = $event === true"
                         size="small"
                         :active-text="t('system.file.showHiddenFolders')"
                         :aria-label="t('system.file.showHiddenFolders')"
@@ -37,12 +39,12 @@
                 :folder-path="folderPath"
                 :exporting="exporting"
                 :selected-count="selectedFiles.length"
-                :batch-deleting="batchDeleting"
+                :batch-deleting="batchDeleting || selectedFiles.some(isFileOperationPending)"
                 :files-length="fileList.length"
                 :is-all-selected="isAllSelected"
                 :is-indeterminate="isIndeterminate"
                 @breadcrumb-click="handleBreadcrumbClick"
-                @search="handleSearch"
+                @search="scheduleSearch"
                 @export="handleExportList"
                 @upload-files="openUploadPicker"
                 @upload-directory="openUploadDirectoryPicker"
@@ -59,7 +61,7 @@
                 @dragleave.prevent="handleUploadDragLeave"
                 @drop.prevent="handleUploadDrop"
             >
-                <div v-if="isDraggingUpload" class="upload-drag-overlay">
+                <div v-if="canUpload && isDraggingUpload" class="upload-drag-overlay">
                     <div class="drag-message">
                         <el-icon class="drag-icon"><UploadFilled /></el-icon>
                         <span>{{ t('system.file.releaseToUpload') }}</span>
@@ -68,6 +70,7 @@
 
                 <FileUploadQueue
                     :tasks="uploadTasks"
+                    :can-retry="canRetryUpload"
                     :uploading="uploading"
                     :finished-count="uploadFinishedCount"
                     :upload-finished="uploadFinished"
@@ -78,8 +81,12 @@
 
                 <el-scrollbar v-if="viewMode === 'grid'" :distance="30" @end-reached="handleScrollEnd" style="height: 100%">
                     <FileGrid
+                        :can-detail="canDetail"
+                        :can-update="canUpdate"
+                        :can-delete="canDelete"
+                        :is-operation-pending="isFileOperationPending"
                         :files="displayFiles"
-                        :folders="currentLevelFolders"
+                        :folders="displayFolders"
                         :selected-category="selectedCategory"
                         :selected-files="selectedFiles"
                         @selection-change="handleSelectionChange"
@@ -91,7 +98,7 @@
                         @folder-drop="({ folder, items }) => handleGridFolderDrop(folder, items)"
                         @rename-file="openRenameDialog"
                         @delete-file="handleDelete"
-                        @move-file="handleSingleMove"
+                        @move-file="openSingleMoveDialog"
                     />
                 </el-scrollbar>
 
@@ -103,11 +110,11 @@
                         :columns="columns"
                         :pagination="pagination"
                         row-key="list_key"
-                        :selectable="isFileListRowSelectable"
+                        :selectable="canSelectFiles"
                         @selection-change="handleListSelectionChange"
                     >
                         <template #td="{ item, val, row }">
-                            <div v-if="item.prop === 'origin_name'" class="file-name-cell" @click="handleListNameClick(row)">
+                            <div v-if="item.prop === 'origin_name'" class="file-name-cell" :class="{ clickable: canDetail || isFolderListRow(row) }" @click="handleListNameClick(row)">
                                 <div v-if="isFolderListRow(row)" class="file-thumbnail-placeholder folder-thumbnail">
                                     <el-icon color="var(--el-color-primary)"><FolderOpened /></el-icon>
                                 </div>
@@ -122,10 +129,12 @@
                                     <el-icon color="var(--el-text-color-placeholder)"><Document /></el-icon>
                                     <span class="file-ext" v-if="row.ext">{{ String(row.ext).substring(0, 4).toUpperCase() }}</span>
                                 </div>
-                                <span
+                                <button
+                                    type="button"
+                                    :disabled="!canDetail && !isFolderListRow(row)"
                                     class="file-name-text"
                                     :class="{ 'is-dragging': isDraggedOperationItem(row), 'is-drop-target': isFolderListRow(row) && isDropTargetFolderId(row.id) }"
-                                    draggable="true"
+                                    :draggable="canUpdate"
                                     @dragstart="handleListItemDragStart($event, row)"
                                     @dragend="handleResourceDragEnd"
                                     @dragenter="isFolderListRow(row) ? handleListFolderDragEnter($event, row) : undefined"
@@ -134,9 +143,8 @@
                                     @drop="isFolderListRow(row) ? handleListFolderDrop($event, row) : undefined"
                                 >
                                     {{ val || '-' }}
-                                </span>
+                                </button>
                             </div>
-                            <span v-else-if="isFolderListRow(row) && item.prop === 'file_type'">{{ t('system.file.folders') }}</span>
                             <span v-else-if="isFolderListRow(row) && item.prop === 'uploader_name'">{{ getFolderUploaderName(row) }}</span>
                             <el-tag v-else-if="isFolderListRow(row) && item.prop === 'is_public' && hasCellValue(row.is_public)" :type="item.tag?.[row.is_public as string | number]?.type || 'info'">
                                 {{ item.tag?.[row.is_public as string | number]?.text || row.is_public }}
@@ -155,7 +163,7 @@
                             <el-tag v-else-if="item.prop === 'storage_status'" :type="getStorageStatusTagType(row.storage_status)">
                                 {{ getStorageStatusLabel(row.storage_status) }}
                             </el-tag>
-                            <el-button v-else-if="item.prop === 'reference_count'" type="primary" link :disabled="Number(row.reference_count || 0) <= 0" @click="openReferencesDialog(row)">
+                            <el-button v-else-if="canDetail && item.prop === 'reference_count'" type="primary" link :disabled="Number(row.reference_count || 0) <= 0" @click="openReferencesDialog(row)">
                                 {{ row.reference_count || 0 }}
                             </el-button>
                             <el-tag v-else-if="item.tag" :type="item.tag[val as string | number]?.type || 'info'">
@@ -164,11 +172,8 @@
                             <span v-else>{{ val }}</span>
                         </template>
                         <template #operation>
-                            <el-table-column width="150" :label="t('common.labels.operation')" align="center" fixed="right">
-                                <template #default="scope">
-                                    <xl-action-buttons :buttons="actionButtons" :scope="scope" />
-                                </template>
-                            </el-table-column>
+                            <!-- @vue-generic {FileListRow} -->
+                            <xl-action-column :width="150" :buttons="actionButtons" />
                         </template>
                     </xl-pro-table>
                 </div>
@@ -180,41 +185,41 @@
             <input ref="uploadDirectoryInputRef" type="file" multiple webkitdirectory directory class="file-upload-input" @change="handleDirectoryInputChange" />
 
             <el-dialog v-model="showFolderDialog" :title="folderDialogTitle" width="420px" append-to-body>
-                <el-form ref="folderFormRef" :model="folderForm" :rules="folderRules" label-width="90px">
+                <el-form ref="folderFormRef" @submit.prevent :disabled="folderSubmitting || !canUpdate" :model="folderForm" :rules="folderRules" label-width="auto">
                     <el-form-item :label="t('system.file.folderName')" prop="name">
                         <el-input v-model.trim="folderForm.name" :placeholder="t('system.file.folderNamePlaceholder')" @keyup.enter="handleSubmitFolderDialog" />
                     </el-form-item>
                     <el-form-item :label="t('system.file.parentFolder')">
-                        <el-tree-select v-model="folderForm.parent_id" :data="folderSelectOptions" :props="{ label: 'name', children: 'children', value: 'id' }" check-strictly clearable />
+                        <el-tree-select v-model="folderForm.parent_id" :data="folderSelectOptions" node-key="id" :props="{ label: 'name', children: 'children' }" check-strictly clearable />
                     </el-form-item>
                 </el-form>
                 <template #footer>
                     <el-button @click="showFolderDialog = false">{{ t('common.actions.cancel') }}</el-button>
-                    <el-button type="primary" :loading="folderSubmitting" @click="handleSubmitFolderDialog">{{ t('common.actions.confirm') }}</el-button>
+                    <el-button type="primary" :disabled="!canUpdate" :loading="folderSubmitting" @click="handleSubmitFolderDialog">{{ t('common.actions.confirm') }}</el-button>
                 </template>
             </el-dialog>
 
             <el-dialog v-model="showMoveDialog" :title="moveDialogTitle" width="420px" append-to-body>
-                <el-form ref="moveFormRef" :model="moveFormData" :rules="moveRules" label-width="90px">
+                <el-form ref="moveFormRef" @submit.prevent :disabled="moveSubmitting || !canUpdate" :model="moveFormData" :rules="moveRules" label-width="auto">
                     <el-form-item :label="t('system.file.targetFolder')" prop="target_folder_id">
-                        <el-tree-select v-model="moveTargetFolderId" :data="folderSelectOptions" :props="{ label: 'name', children: 'children', value: 'id' }" check-strictly clearable />
+                        <el-tree-select v-model="moveTargetFolderId" :data="folderSelectOptions" node-key="id" :props="{ label: 'name', children: 'children' }" check-strictly clearable />
                     </el-form-item>
                 </el-form>
                 <template #footer>
                     <el-button @click="showMoveDialog = false">{{ t('common.actions.cancel') }}</el-button>
-                    <el-button type="primary" :loading="moveSubmitting" @click="handleSubmitMoveDialog">{{ t('common.actions.confirm') }}</el-button>
+                    <el-button type="primary" :disabled="!canUpdate" :loading="moveSubmitting" @click="handleSubmitMoveDialog">{{ t('common.actions.confirm') }}</el-button>
                 </template>
             </el-dialog>
 
             <el-dialog v-model="showRenameDialog" :title="renameDialogTitle" width="420px" append-to-body>
-                <el-form label-width="90px" @submit.prevent>
+                <el-form label-width="90px" :disabled="renameSubmitting || !canUpdate" @submit.prevent>
                     <el-form-item :label="t('system.file.fileName')">
                         <el-input v-model.trim="renameForm.name" :placeholder="t('system.file.fileNamePlaceholder')" @keyup.enter="submitRenameDialog" />
                     </el-form-item>
                 </el-form>
                 <template #footer>
                     <el-button @click="showRenameDialog = false">{{ t('common.actions.cancel') }}</el-button>
-                    <el-button type="primary" :loading="renameSubmitting" @click="submitRenameDialog">{{ t('common.actions.confirm') }}</el-button>
+                    <el-button type="primary" :disabled="!canUpdate" :loading="renameSubmitting" @click="submitRenameDialog">{{ t('common.actions.confirm') }}</el-button>
                 </template>
             </el-dialog>
 
@@ -235,11 +240,13 @@
                 <el-table v-loading="referencesLoading" :data="activeReferences" border size="small" empty-text="-" class="reference-dialog-table">
                     <el-table-column prop="owner_type" :label="t('system.file.referenceOwnerType')" width="120" show-overflow-tooltip />
                     <el-table-column prop="owner_id" :label="t('system.file.referenceOwnerId')" width="90" show-overflow-tooltip />
+                    <!-- @vue-generic {import('@/types/system').SystemFileReference} -->
                     <el-table-column prop="source_name" :label="t('system.file.referenceSource')" min-width="130" show-overflow-tooltip>
                         <template #default="{ row }">
                             {{ row.source_name || row.owner_type || '-' }}
                         </template>
                     </el-table-column>
+                    <!-- @vue-generic {import('@/types/system').SystemFileReference} -->
                     <el-table-column prop="owner_field" :label="t('system.file.referenceField')" min-width="170" show-overflow-tooltip>
                         <template #default="{ row }">
                             {{ formatReferenceField(row) }}
@@ -257,18 +264,18 @@
                 class="trash-drawer"
             >
                 <div class="trash-drawer-content">
-                    <div class="trash-batch-actions" style="margin-bottom: 12px; display: flex; gap: 10px">
-                        <el-button type="primary" :disabled="selectedTrashFiles.length === 0" :loading="batchTrashOperating" @click="handleBatchRestore">
+                    <div v-if="canManageTrash" class="trash-batch-actions" style="margin-bottom: 12px; display: flex; gap: 10px">
+                        <el-button v-if="canRestore" type="primary" :disabled="trashBatchDisabled" :loading="batchTrashOperating" @click="handleBatchRestore">
                             {{ t('system.file.batchRestore') }}
                         </el-button>
-                        <el-button type="danger" :disabled="selectedTrashFiles.length === 0" :loading="batchTrashOperating" @click="handleBatchDestroy">
+                        <el-button v-if="canDestroy" type="danger" :disabled="trashBatchDisabled" :loading="batchTrashOperating" @click="handleBatchDestroy">
                             {{ t('system.file.batchDestroy') }}
                         </el-button>
                     </div>
                     <el-alert v-if="trashDestroyFailures.length" :title="t('system.file.batchDestroyFailureDetails')" type="error" :closable="false" show-icon style="margin-bottom: 12px">
                         <p v-for="failure in trashDestroyFailures" :key="failure.id">#{{ failure.id }}: {{ failure.message }}</p>
                     </el-alert>
-                    <xl-pro-table :loading="trashLoading" :data="trashList" :columns="trashColumns" :pagination="trashPagination" selectable height="calc(100vh - 200px)" @selection-change="handleTrashSelectionChange">
+                    <xl-pro-table :loading="trashLoading" :data="trashList" :columns="trashColumns" :pagination="trashPagination" :selectable="canManageTrash" height="calc(100vh - 200px)" @selection-change="handleTrashSelectionChange">
                         <template #td="{ item, val, row }">
                             <div v-if="item.prop === 'origin_name'" class="file-name-cell">
                                 <AuthenticatedFileImage
@@ -291,12 +298,9 @@
                             </el-tag>
                             <span v-else>{{ val }}</span>
                         </template>
-                        <template #operation>
-                            <el-table-column width="130" :label="t('common.labels.operation')" align="center" fixed="right">
-                                <template #default="scope">
-                                    <xl-action-buttons :buttons="trashActionButtons" :scope="scope" />
-                                </template>
-                            </el-table-column>
+                        <template v-if="canManageTrash" #operation>
+                            <!-- @vue-generic {SystemFile} -->
+                            <xl-action-column :width="130" :buttons="trashActionButtons" />
                         </template>
                     </xl-pro-table>
                 </div>
@@ -307,24 +311,26 @@
 
 <script setup lang="ts">
 import { FileKind, FileState } from '@/constants/businessEnums'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
 import { Document, FolderOpened, UploadFilled } from '@element-plus/icons-vue'
-import { ElMessage, type FormInstance } from 'element-plus'
+import { ElMessage, type FormInstance, type TagProps } from 'element-plus'
 import xlProTable from '@/components/proTable/index.vue'
-import xlActionButtons, { type ActionButtonConfig, type TableScope } from '@/components/actionButtons/index.vue'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
+import type { ActionButtonConfig, TableScope } from '@/components/actionButtons/index.vue'
 import { useI18n } from 'vue-i18n'
 import { hasPermission } from '@/utils/auth'
 import { useListPage } from '@/composables/useListPage'
 import { createSystemFileQuery } from '@/modules/system/model'
 import { fetchSystemFileList } from '@/modules/system/service'
 import { buildFileQueryParams } from '../composables/fileQuery'
-import { debounce, formatFileSize, getImageUrl } from '@/utils/helper'
+import { formatFileSize, getImageUrl } from '@/utils/helper'
 import type { ProTableColumns } from '@/components/proTable/types'
 import type { SystemFile, SystemFileFolder } from '@/types/system'
 
 import { RESOURCE_DRAG_MIME, isResourceDragEvent } from '../composables/fileDragDrop'
 import { useFileFolder, ROOT_FOLDER_KEY } from '../composables/useFileFolder'
-import { useFileOperations, type FileOperationItem } from '../composables/useFileOperations'
+import { getOperationItemKey, useFileOperations, type FileOperationItem } from '../composables/useFileOperations'
+import { useFilePermissions } from '../composables/useFilePermissions'
 import { useFileExport } from '../composables/useFileExport'
 import { useFileUploadFlow } from '../composables/useFileUploadFlow'
 
@@ -342,6 +348,9 @@ const { t } = useI18n()
 const queryFormRef = ref()
 const queryWhere = reactive(createSystemFileQuery())
 queryWhere.per_page = 40
+const { canDetail, canUpdate, canUpload, canDelete, canRestore, canDestroy } = useFilePermissions()
+const canManageTrash = computed(() => canRestore.value || canDestroy.value)
+const canSelectFiles = computed(() => canUpdate.value || canDelete.value)
 const canShowHiddenFolders = computed(() => hasPermission('file:showHidden', true))
 const showHiddenFolders = computed({
     get: () => canShowHiddenFolders.value && queryWhere.include_hidden === 1,
@@ -362,7 +371,6 @@ type FileListRow =
           list_key: string
           origin_name: string
           file_type?: undefined
-          size?: number
           mime_type?: string
           is_public?: number
           storage_driver?: string
@@ -382,8 +390,12 @@ type FolderRowSource = Omit<Partial<SystemFileFolder>, 'item_type'> & {
     file_type?: number
     origin_name?: string
     display_name?: string
-    size?: number
-    total_size?: number
+}
+
+const syncFolderSelection = () => {
+    selectedFiles.value = []
+    queryWhere.folder_id = selectedFolderId.value
+    pagination.page = 1
 }
 
 const {
@@ -398,15 +410,14 @@ const {
     folderPath,
     loadFolderTree,
     handleFolderSelect,
+    clearDeletedFolder,
     openCreateFolderDialog,
     submitFolderDialog,
 } = useFileFolder({
     includeHidden: () => showHiddenFolders.value,
     onSelectFolder: () => {
-        selectedFiles.value = []
-        queryWhere.folder_id = selectedFolderId.value
-        pagination.page = 1
-        getList()
+        syncFolderSelection()
+        refreshScope()
     },
 })
 
@@ -415,6 +426,7 @@ const {
     items: fileList,
     pagination,
     getList: rawGetList,
+    clearList,
     handleSearch: rawHandleSearch,
 } = useListPage<SystemFile, typeof queryWhere>({
     query: queryWhere,
@@ -431,24 +443,42 @@ const {
     },
 })
 
-const handleSearch = debounce(rawHandleSearch, 300)
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+const cancelSearch = () => clearTimeout(searchTimer)
+onScopeDispose(cancelSearch)
 
-const getList = async () => {
-    if (viewMode.value === 'grid') {
-        await handleSearch()
-    } else {
-        await rawGetList()
-    }
+const getList = () => {
+    cancelSearch()
+    return viewMode.value === 'grid' ? rawHandleSearch() : rawGetList()
+}
+
+const clearScope = () => {
+    resetSelectionScope()
+    handleResourceDragEnd()
+    allFilesList.value = []
+    clearList()
+}
+
+const refreshScope = () => {
+    clearScope()
+    return getList()
+}
+
+const scheduleSearch = () => {
+    cancelSearch()
+    clearScope()
+    searchTimer = setTimeout(getList, 300)
 }
 
 const selectedCategory = ref('all')
+// 文件名搜索递归返回匹配资源，不能混入当前目录的整棵子目录。
+const displayFolders = computed(() => selectedCategory.value === 'all' && !queryWhere.origin_name ? currentLevelFolders.value : [])
 const selectCategory = (category: string) => {
     selectedCategory.value = category
     selectedFolderId.value = null
     queryWhere.folder_id = null
-    selectedFiles.value = []
     queryWhere.file_type = category === 'all' ? null : category === 'document' ? [FileKind.pdf, FileKind.word, FileKind.excel, FileKind.ppt, FileKind.text] : FileKind[category as keyof typeof FileKind]
-    handleSearch()
+    void refreshScope()
 }
 
 const { exporting, handleExportList } = useFileExport({
@@ -470,6 +500,7 @@ const {
     toggleUploadQueueExpanded,
     openUploadPicker,
     openUploadDirectoryPicker,
+    canRetryUpload,
     retryUploadTask,
     handleFileInputChange,
     handleDirectoryInputChange,
@@ -486,6 +517,7 @@ const {
 
 const {
     selectedFiles,
+    resetSelectionScope,
     batchDeleting,
     showMoveDialog,
     moveSubmitting,
@@ -499,8 +531,7 @@ const {
     detailLoading,
     currentDetail,
     detailReferences,
-    deletingId,
-    trashOperatingId,
+    isFileOperationPending,
     showReferencesDialog,
     referencesLoading,
     activeReferences,
@@ -516,6 +547,7 @@ const {
     handleTrashSelectionChange,
     moveItemsToFolder,
     openBatchMoveDialog,
+    openSingleMoveDialog,
     submitMoveDialog,
     openDetailDrawer,
     openRenameDialog,
@@ -540,6 +572,9 @@ const {
     selectedFolderId,
     getList,
     loadFolderTree,
+    onFolderDeleted: (id) => {
+        if (clearDeletedFolder(id)) syncFolderSelection()
+    },
 })
 
 // ==================== 表单校验 ====================
@@ -557,7 +592,7 @@ const moveRules = {}
 const handleSubmitFolderDialog = async () => {
     const valid = await folderFormRef.value?.validate().catch(() => false)
     if (!valid) return
-    await submitFolderDialog()
+    if (canUpdate.value) await submitFolderDialog()
 }
 
 const handleSubmitMoveDialog = async () => {
@@ -569,14 +604,8 @@ const handleSubmitMoveDialog = async () => {
 
 const handleBreadcrumbClick = (folderId: number | string | null) => {
     selectedFolderId.value = folderId === ROOT_FOLDER_KEY ? null : folderId
-    selectedFiles.value = []
     queryWhere.folder_id = selectedFolderId.value
-    handleSearch()
-}
-
-const handleSingleMove = (file: SystemFile) => {
-    selectedFiles.value = [file]
-    openBatchMoveDialog()
+    void refreshScope()
 }
 
 const toFolderOperationItem = (folder: SystemFileFolder): FileOperationItem => ({
@@ -595,7 +624,7 @@ const isSameOperationItem = (left: FileOperationItem, right: FileOperationItem) 
 }
 
 const getDragItemsForItem = (item: FileOperationItem) => {
-    return selectedFiles.value.some((selected) => isSameOperationItem(selected, item)) && selectedFiles.value.length > 0 ? [...selectedFiles.value] : [item]
+    return selectedFiles.value.some((selected) => isSameOperationItem(selected, item)) ? [...selectedFiles.value] : [item]
 }
 
 const isDraggedOperationItem = (item: FileOperationItem) => {
@@ -604,7 +633,7 @@ const isDraggedOperationItem = (item: FileOperationItem) => {
 
 const isDescendantFolder = (sourceFolderId: number | string, targetFolderId: number | string, folders: SystemFileFolder[]) => {
     const containsTarget = (nodes?: SystemFileFolder[]): boolean => {
-        if (!Array.isArray(nodes) || nodes.length === 0) return false
+        if (!Array.isArray(nodes)) return false
         return nodes.some((node) => String(node.id) === String(targetFolderId) || containsTarget(node.children))
     }
 
@@ -624,7 +653,7 @@ const isDescendantFolder = (sourceFolderId: number | string, targetFolderId: num
 }
 
 const canDropItemsToFolder = (folderId: number | string) => {
-    if (draggingItems.value.length === 0) return false
+    if (!canUpdate.value || draggingItems.value.length === 0) return false
     return !draggingItems.value.some((item) => {
         if (item.item_type !== 'folder') return false
         return String(item.id) === String(folderId) || isDescendantFolder(item.id, folderId, folderTree.value)
@@ -634,6 +663,7 @@ const canDropItemsToFolder = (folderId: number | string) => {
 const isDropTargetFolderId = (folderId?: number | string | null) => dragOverFolderId.value !== null && folderId !== undefined && folderId !== null && String(dragOverFolderId.value) === String(folderId)
 
 const handleResourceDragStart = (items: FileOperationItem[]) => {
+    if (!canUpdate.value) return
     draggingItems.value = [...items]
 }
 
@@ -643,6 +673,7 @@ const handleResourceDragEnd = () => {
 }
 
 const handleListItemDragStart = (event: DragEvent, item: FileOperationItem) => {
+    if (!canUpdate.value) return event.preventDefault()
     const items = getDragItemsForItem(item)
     draggingItems.value = items
     dragOverFolderId.value = null
@@ -664,7 +695,7 @@ const handleDropTargetLeave = (folder: SystemFileFolder) => {
 }
 
 const moveDraggedItemsToFolder = async (folder: SystemFileFolder) => {
-    if (moveSubmitting.value || draggingItems.value.length === 0) return
+    if (!canUpdate.value || moveSubmitting.value || draggingItems.value.length === 0) return
     if (!canDropItemsToFolder(folder.id)) {
         ElMessage.warning(t('system.file.dragMoveSelfInvalid'))
         return
@@ -674,6 +705,7 @@ const moveDraggedItemsToFolder = async (folder: SystemFileFolder) => {
 }
 
 const handleGridFolderDrop = async (folder: SystemFileFolder, items: FileOperationItem[]) => {
+    if (!canUpdate.value) return
     draggingItems.value = [...items]
     await moveDraggedItemsToFolder(folder)
 }
@@ -734,7 +766,6 @@ const toListFolderRow = (folder: FolderRowSource): Extract<FileListRow, { item_t
         list_key: `folder-${folder.id}`,
         origin_name: name,
         name,
-        size: folder.total_size || folder.size || 0,
         reference_count: 0,
         uploader_name: uploaderName,
         uploader_username: uploaderUsername,
@@ -742,7 +773,7 @@ const toListFolderRow = (folder: FolderRowSource): Extract<FileListRow, { item_t
 }
 
 const handleFolderAction = (command: string, folder: SystemFileFolder | null) => {
-    if (!folder) return
+    if (!folder || !(command === 'delete' ? canDelete.value : canUpdate.value)) return
     const folderItem = toFolderOperationItem(folder)
 
     if (command === 'rename') {
@@ -751,8 +782,7 @@ const handleFolderAction = (command: string, folder: SystemFileFolder | null) =>
     }
 
     if (command === 'move') {
-        selectedFiles.value = [folderItem]
-        openBatchMoveDialog()
+        openSingleMoveDialog(folderItem)
         return
     }
 
@@ -767,7 +797,6 @@ const handleFolderAction = (command: string, folder: SystemFileFolder | null) =>
 }
 
 const isFolderListRow = (row?: FileListRow | FileOperationItem): row is Extract<FileListRow, { item_type: 'folder' }> => isFolderLikeRow(row)
-const getOperationItemKey = (item: FileOperationItem) => `${item.item_type === 'folder' ? 'folder' : 'file'}-${item.id}`
 
 const listTableRows = computed<FileListRow[]>(() => {
     const rows = fileList.value.map((file) => {
@@ -783,7 +812,7 @@ const listTableRows = computed<FileListRow[]>(() => {
 
     if (selectedCategory.value !== 'all') return rows
 
-    const folderRows = currentLevelFolders.value.map(toListFolderRow)
+    const folderRows = displayFolders.value.map(toListFolderRow)
 
     const uniqueRows = new Map<string, FileListRow>()
     for (const row of [...folderRows, ...rows]) {
@@ -791,8 +820,6 @@ const listTableRows = computed<FileListRow[]>(() => {
     }
     return [...uniqueRows.values()]
 })
-
-const isFileListRowSelectable = () => true
 
 const handleListSelectionChange = (selection: FileListRow[]) => {
     handleSelectionChange(selection)
@@ -815,7 +842,7 @@ const gridSelectableItems = computed<FileOperationItem[]>(() => {
 
     if (selectedCategory.value !== 'all') return fileRows
 
-    return [...currentLevelFolders.value.map(toFolderOperationItem), ...fileRows]
+    return [...displayFolders.value.map(toFolderOperationItem), ...fileRows]
 })
 
 const selectedCurrentGridCount = computed(() => {
@@ -846,6 +873,14 @@ const displayFiles = computed(() => {
     return viewMode.value === 'grid' ? allFilesList.value : fileList.value
 })
 
+// 网格追加加载时保留勾选，搜索或刷新后移除不再展示的资源。
+watch([allFilesList, displayFolders], () => {
+    if (viewMode.value !== 'grid' || !selectedFiles.value.length) return
+    const visibleKeys = new Set(gridSelectableItems.value.map(getOperationItemKey))
+    const retained = selectedFiles.value.filter((item) => visibleKeys.has(getOperationItemKey(item)))
+    if (retained.length !== selectedFiles.value.length) selectedFiles.value = retained
+})
+
 const noMore = computed(() => {
     return fileList.value.length === 0 || allFilesList.value.length >= pagination.total
 })
@@ -873,13 +908,11 @@ watch(showHiddenFolders, async (show, _previous, onCleanup) => {
     onCleanup(() => {
         current = false
     })
-    if (!show) queryWhere.include_hidden = undefined
-    selectedFiles.value = []
-    allFilesList.value = []
-    fileList.value = []
-    pagination.page = 1
-
-    void rawGetList()
+    if (!show) {
+        queryWhere.include_hidden = undefined
+        folderTree.value = []
+    }
+    void refreshScope()
     await loadFolderTree()
     if (current && !show && selectedFolderId.value !== null && folderPath.value.length === 0) {
         handleBreadcrumbClick(null)
@@ -893,11 +926,7 @@ watch(viewMode, (newMode) => {
     queryWhere.per_page = newMode === 'grid' ? 40 : 10
     pagination.pageSize = newMode === 'grid' ? 40 : 10
 
-    selectedFiles.value = []
-    allFilesList.value = []
-    fileList.value = []
-
-    void handleSearch()
+    void refreshScope()
 })
 
 const fileTypeOptions = computed(() => [
@@ -931,6 +960,11 @@ const storageStatusLabelOptions = computed(() => [
 
 const getFileTypeLabel = (value?: number) => fileTypeOptions.value.find((item) => item.value === value)?.label || value || '-'
 
+const getListSizeLabel = (row: FileListRow) => {
+    if (!isFolderListRow(row)) return formatFileSize(row.size)
+    return row.total_size == null ? '-' : formatFileSize(row.total_size)
+}
+
 const isImageFile = (row?: FileListRow | SystemFile) => {
     if (!row) return false
     if ('item_type' in row && row.item_type === 'folder') return false
@@ -946,14 +980,14 @@ const getFileThumbnailUrl = (row?: FileListRow | SystemFile) => {
 const getStorageDriverLabel = (value?: string) => storageDriverOptions.value.find((item) => item.value === value)?.label || value || '-'
 
 const getStorageDriverTagType = (value?: string) => {
-    const typeMap: Record<string, string> = { local: 'info', aliyun_oss: 'success' }
+    const typeMap: Record<string, TagProps['type']> = { local: 'info', aliyun_oss: 'success' }
     return typeMap[value || ''] || 'info'
 }
 
 const getStorageStatusLabel = (value?: number) => storageStatusLabelOptions.value.find((item) => item.value === value)?.label || value || '-'
 
 const getStorageStatusTagType = (value?: number) => {
-    const typeMap: Record<string, string> = {
+    const typeMap: Record<string, TagProps['type']> = {
         [FileState.stored]: 'success',
         [FileState.uploading]: 'warning',
         [FileState.delete_failed]: 'danger',
@@ -973,26 +1007,25 @@ const actionButtons = (scope: TableScope<FileListRow> | FileListRow): ActionButt
             click: (targetRow: FileListRow) => openDetailDrawer(targetRow),
         },
         {
+            key: 'rename',
             permission: 'file:update',
             text: isFolder ? t('system.file.renameFolder') : t('system.file.renameFile'),
             showIcon: false,
             click: (targetRow: FileListRow) => openRenameDialog(targetRow),
         },
         {
+            key: 'move',
             permission: 'file:update',
             text: isFolder ? t('system.file.moveFolder') : t('system.file.moveFile'),
             showIcon: false,
-            click: (targetRow: FileListRow) => {
-                selectedFiles.value = [targetRow]
-                openBatchMoveDialog()
-            },
+            click: openSingleMoveDialog,
         },
         {
             permission: 'file:delete',
             text: t('common.actions.delete'),
             type: 'danger',
             showIcon: false,
-            disabled: (targetRow: FileListRow) => deletingId.value === targetRow.id,
+            disabled: isFileOperationPending,
             click: (targetRow: FileListRow) => {
                 handleDelete(targetRow)
             },
@@ -1000,21 +1033,24 @@ const actionButtons = (scope: TableScope<FileListRow> | FileListRow): ActionButt
     ]
 }
 
-const trashActionButtons = computed(() => [
+const trashBatchDisabled = computed(() => selectedTrashFiles.value.length === 0 || selectedTrashFiles.value.some(isFileOperationPending))
+const trashActionButtons = computed<ActionButtonConfig<SystemFile>[]>(() => [
     {
-        permission: 'file:delete',
+        key: 'restore',
+        permission: 'file:restore',
         text: t('system.file.restore'),
         type: 'primary',
         showIcon: false,
-        disabled: (row: SystemFile) => trashOperatingId.value === row.id,
+        disabled: isFileOperationPending,
         click: (row: SystemFile) => handleRestore(row),
     },
     {
-        permission: 'file:delete',
+        key: 'destroy',
+        permission: 'file:destroy',
         text: t('system.file.destroy'),
         type: 'danger',
         showIcon: false,
-        disabled: (row: SystemFile) => trashOperatingId.value === row.id,
+        disabled: isFileOperationPending,
         click: (row: SystemFile) => handleDestroy(row),
     },
 ])
@@ -1023,8 +1059,15 @@ const columns = computed(
     () =>
         [
             { prop: 'origin_name', label: t('system.file.originName'), h_label: t('system.file.originName'), minWidth: 260, overflow: true, type: 'custom' },
-            { prop: 'file_type', label: t('system.file.fileType'), h_label: t('system.file.fileType'), width: 100, align: 'center', formatter: (row) => getFileTypeLabel(row.file_type) },
-            { prop: 'size', label: t('system.file.size'), h_label: t('system.file.size'), width: 100, align: 'right', formatter: (row) => formatFileSize(row.size) },
+            {
+                prop: 'file_type',
+                label: t('system.file.fileType'),
+                h_label: t('system.file.fileType'),
+                width: 100,
+                align: 'center',
+                formatter: (row) => (isFolderListRow(row) ? t('system.file.folderType') : getFileTypeLabel(row.file_type)),
+            },
+            { prop: 'size', label: t('system.file.size'), h_label: t('system.file.size'), width: 100, align: 'right', formatter: getListSizeLabel },
             { prop: 'mime_type', label: t('system.file.mimeType'), h_label: t('system.file.mimeType'), minWidth: 140, overflow: true },
             {
                 prop: 'is_public',
@@ -1045,7 +1088,7 @@ const columns = computed(
             { prop: 'uploader_name', label: t('system.file.uploaderName'), h_label: t('system.file.uploaderName'), width: 120, align: 'center', formatter: (row) => row.uploader_name || row.uploader_username || '-' },
             { prop: 'uuid', label: t('system.file.uuid'), h_label: t('system.file.uuid'), minWidth: 260, overflow: true },
             { prop: 'created_at', label: t('common.labels.createdAt'), h_label: t('common.labels.createdAt'), width: 180, align: 'center' },
-        ] as ProTableColumns<FileListRow>
+        ] satisfies ProTableColumns<FileListRow>
 )
 
 const trashColumns = computed(
@@ -1059,7 +1102,7 @@ const trashColumns = computed(
             { prop: 'deleted_at', label: t('system.file.deletedAt'), h_label: t('system.file.deletedAt'), width: 180, align: 'center' },
             { prop: 'deleted_by', label: t('system.file.deletedBy'), h_label: t('system.file.deletedBy'), width: 120, align: 'center' },
             { prop: 'deleted_reason', label: t('system.file.deletedReason'), h_label: t('system.file.deletedReason'), minWidth: 180, overflow: true },
-        ] as ProTableColumns<SystemFile>
+        ] satisfies ProTableColumns<SystemFile>
 )
 
 onMounted(() => {
@@ -1070,7 +1113,8 @@ onMounted(() => {
 
 <style scoped lang="scss">
 .file-content-wrapper {
-    flex: 1;
+    flex: 1 0 220px;
+    box-sizing: border-box;
     overflow: hidden;
     padding: var(--xl-space-5);
     position: relative;
@@ -1080,15 +1124,30 @@ onMounted(() => {
 
 .file-list-view {
     height: 100%;
+    overflow: auto;
+}
+
+@container (max-width: 720px) {
+    .file-content-wrapper {
+        padding: var(--xl-space-3);
+    }
+
+    .file-list-view :deep(.xl-pro-table__table-only) {
+        padding: 0;
+        border: none;
+        box-shadow: none;
+    }
 }
 
 .file-name-cell {
     display: flex;
     align-items: center;
     gap: var(--xl-space-3);
-    cursor: pointer;
+    &.clickable {
+        cursor: pointer;
+    }
 
-    &:hover .file-name-text {
+    &.clickable:hover .file-name-text {
         color: var(--el-color-primary);
     }
 }
@@ -1117,12 +1176,28 @@ onMounted(() => {
     border-radius: 2px;
 }
 
+button.file-name-text {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: inherit;
+    &:focus-visible {
+        outline: 2px solid var(--el-color-primary);
+        outline-offset: -2px;
+    }
+}
+
 .file-name-text {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     transition: color 0.2s;
-    cursor: grab;
+    &[draggable="true"] {
+        cursor: grab;
+    }
 
     &.is-dragging {
         opacity: 0.5;

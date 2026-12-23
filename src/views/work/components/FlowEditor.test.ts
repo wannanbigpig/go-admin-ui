@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
+import { ElDrawer, ElMessageBox } from 'element-plus'
 import { describe, expect, it, vi } from 'vitest'
 import type { FlowNode, FlowRow, UserOption } from '@/api/workflow'
 import FlowEditor from './FlowEditor.vue'
@@ -8,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     flowOptions: vi.fn(),
     getFlow: vi.fn(),
     saveFlow: vi.fn(),
+    previewFlow: vi.fn(),
 }))
 
 vi.mock('@/api/workflow', () => ({ fieldTypes: [], ...mocks }))
@@ -38,7 +40,7 @@ function personNode(deptId: number, userId: number, deptMode: FlowNode['dept_mod
     return { name: '审批', dept_mode: deptMode, dept_id: deptId, assignee_mode: 'person', user_id: userId, position_id: 0 }
 }
 
-async function mountEditor(users: UserOption[], nodes: FlowNode[]) {
+async function mountEditor(users: UserOption[], nodes: FlowNode[], realDrawer = false) {
     const flow: FlowRow = {
         id: 3,
         name: '审批流程',
@@ -54,8 +56,9 @@ async function mountEditor(users: UserOption[], nodes: FlowNode[]) {
     const wrapper = mount(FlowEditor, {
         props: { id: 3 },
         global: {
+            components: { ElDrawer },
             stubs: {
-                XlDrawer: { template: '<div><slot /><slot name="footer" /></div>' },
+                XlDrawer: realDrawer ? false : { template: '<div><slot /><slot name="footer" /></div>' },
                 ElTabs: Slots,
                 ElTabPane: Slots,
                 ElForm: Slots,
@@ -63,6 +66,12 @@ async function mountEditor(users: UserOption[], nodes: FlowNode[]) {
                 ElSelect: Select,
                 ElOption: Option,
                 ElButton: Button,
+                ElAlert: true,
+                ElTimeline: Slots,
+                ElTimelineItem: Slots,
+                ElCollapse: Slots,
+                ElCollapseItem: Slots,
+                ElSwitch: true,
                 ElInput: true,
                 ElEmpty: true,
             },
@@ -72,6 +81,58 @@ async function mountEditor(users: UserOption[], nodes: FlowNode[]) {
     await flushPromises()
     return wrapper
 }
+
+describe('流程编辑草稿', () => {
+    it('点关闭图标后取消放弃，抽屉仍显示修改；再次确认才能关闭', async () => {
+        const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel').mockResolvedValueOnce('confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
+        const wrapper = await mountEditor([], [personNode(10, 2)], true)
+        try {
+            await wrapper.get('[data-field="work.handlerDept"] select').setValue('20')
+            const close = wrapper.get('.el-drawer__close-btn')
+            await close.trigger('click')
+            await flushPromises()
+            expect(confirm).toHaveBeenCalledTimes(1)
+            expect(wrapper.emitted('close')).toBeUndefined()
+            expect(wrapper.get('.el-drawer').isVisible()).toBe(true)
+            expect(wrapper.get<HTMLSelectElement>('[data-field="work.handlerDept"] select').element.value).toBe('20')
+            await close.trigger('click')
+            await flushPromises()
+            expect(wrapper.emitted('close')).toHaveLength(1)
+        } finally {
+            confirm.mockRestore()
+            wrapper.unmount()
+        }
+    })
+
+    it('保存后同部门旧模拟失效，并允许新版本立即发起模拟', async () => {
+        let resolveOld!: (result: unknown) => void
+        mocks.previewFlow.mockReturnValueOnce(
+            new Promise((resolve) => {
+                resolveOld = resolve
+            })
+        )
+        const wrapper = await mountEditor([], [personNode(10, 2)])
+        try {
+            const button = (label: string) => wrapper.findAll('button').find((item) => item.text() === label)!
+            await button('work.preview').trigger('click')
+            expect(mocks.previewFlow).toHaveBeenCalledWith(3, 10)
+            await wrapper.get('[data-field="work.handlerDept"] select').setValue('20')
+            await button('work.action.save').trigger('click')
+            await flushPromises()
+            expect(wrapper.emitted('changed')).toHaveLength(1)
+            expect(button('work.preview').attributes('loading')).toBe('false')
+            resolveOld({ ready: true, nodes: [{ name: '旧版审批' }] })
+            await flushPromises()
+            expect(wrapper.text()).not.toContain('旧版审批')
+            mocks.previewFlow.mockResolvedValueOnce({ ready: true, nodes: [{ name: '新版审批' }] })
+            await button('work.preview').trigger('click')
+            await flushPromises()
+            expect(wrapper.text()).toContain('新版审批')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+})
 
 describe('流程编辑人员候选', () => {
     it('保持按部门和全部人员的去重顺序，切换部门及派单方式后仍清除旧选择', async () => {

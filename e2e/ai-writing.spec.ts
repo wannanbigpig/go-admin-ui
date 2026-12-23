@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { createServer, type ViteDevServer } from 'vite'
+import { collectResizeErrors } from './resize-observer'
 import type { AIProviderRow, ArticleAIInput } from '../src/api/aiProvider'
 
 let server: ViteDevServer
@@ -174,6 +175,7 @@ test('手动生成和应用建议，旧建议不能覆盖新稿，在文章设�
     await page.setViewportSize({ width: 1680, height: 1000 })
     const writes = await setup(page, true, [operations, { id: 32, name: '产品部' }])
     const { writer, body, settings } = await startDraft(page)
+    const resizeErrors = await collectResizeErrors(page)
     const assist = page.getByRole('region', { name: 'AI 写作辅助', exact: true })
     const toggleAssist = writer.getByRole('button', { name: 'AI 写作辅助', exact: true })
     await expect(assist).toBeHidden()
@@ -212,6 +214,11 @@ test('手动生成和应用建议，旧建议不能覆盖新稿，在文章设�
     await page.getByRole('option', { name: '建议标签' }).click()
     await generate.click()
     await apply.click()
+    // 保持下拉菜单展开，切换宽度时列表需要同步跟随面板。
+    await task.press('ArrowDown')
+    const option = page.getByRole('option', { name: '建议标签' })
+    await expect(task).toHaveAttribute('aria-expanded', 'true')
+    await option.click({ trial: true })
     await page.setViewportSize({ width: 390, height: 844 })
     await page.emulateMedia({ colorScheme: 'dark' })
     await expect
@@ -222,6 +229,10 @@ test('手动生成和应用建议，旧建议不能覆盖新稿，在文章设�
         })
         .toBe(true)
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391)
+    await expect(option).toBeInViewport()
+    await task.press('Escape')
+    await expect(option).toBeHidden()
+    expect(await resizeErrors.jsonValue()).toEqual([])
     await page.screenshot({ path: test.info().outputPath('writer-suggestion-mobile.png'), animations: 'disabled' })
     await toggleAssist.click()
     await expect(assist).toBeHidden()

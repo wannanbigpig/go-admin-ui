@@ -1,19 +1,19 @@
 <template>
     <div ref="btnRef" class="xl-search-btn">
-        <el-button type="primary" native-type="button" @click="handleSearch" :disabled="loading">{{ t('common.actions.search') }}</el-button>
+        <el-button type="primary" native-type="submit" @click="handleSearch" :disabled="loading">{{ t('common.actions.search') }}</el-button>
         <el-button v-if="withReset" native-type="button" @click="handleReset" :disabled="loading">{{ t('common.actions.reset') }}</el-button>
-        <el-text v-show="showCollapsible" class="xl-collapsible xl-cursor-pointer" type="primary" @click="toggleCollapse">
-            {{ isFolded ? t('common.actions.collapse') : t('common.actions.expand') }}
+        <el-button v-show="showCollapsible" class="xl-collapsible" type="primary" link native-type="button" :aria-expanded="isExpanded" @click="toggleCollapse">
+            {{ isExpanded ? t('common.actions.collapse') : t('common.actions.expand') }}
             <el-icon>
-                <i-ep-arrow-down v-show="!isFolded" />
-                <i-ep-arrow-up v-show="isFolded" />
+                <i-ep-arrow-down v-show="!isExpanded" />
+                <i-ep-arrow-up v-show="isExpanded" />
             </el-icon>
-        </el-text>
+        </el-button>
     </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, nextTick, inject, getCurrentInstance } from 'vue'
+import { ref, computed, watchPostEffect, inject, getCurrentInstance } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formContextKey, type FormInstance } from 'element-plus'
 import { Logger } from '@/utils/logger'
@@ -22,6 +22,10 @@ const formContext = inject(formContextKey, undefined)
 
 // ==================== Props 定义 ====================
 interface Props {
+    /** 传入时由父组件控制展开状态和字段可见性 */
+    expanded?: boolean
+    /** 受控模式下是否显示展开按钮 */
+    collapsible?: boolean
     /** 最大显示的表单项数量，超过此数量将显示折叠/展开按钮 */
     maxShow?: number
     /** 加载状态，控制按钮是否禁用 */
@@ -35,6 +39,8 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
+    expanded: undefined,
+    collapsible: false,
     maxShow: 3,
     loading: false,
     nodeName: '#searchForm > .el-col',
@@ -45,29 +51,30 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
     search: []
     reset: []
+    'update:expanded': [expanded: boolean]
 }>()
 
 const { t } = useI18n()
 const instance = getCurrentInstance()
 
 // ==================== 响应式数据 ====================
-const isFolded = ref(false)
-const visibleItems = ref<HTMLElement[]>([])
+const localExpanded = ref(false)
+const fieldCount = ref(0)
 const btnRef = ref<HTMLDivElement | null>(null)
+defineExpose({ btnRef })
 
 // ==================== 计算属性 ====================
-const showCollapsible = computed(() => props.maxShow > 0 && visibleItems.value.length > props.maxShow)
-
-const hasResetListener = computed(() => {
-    const vnodeProps = instance?.vnode.props
-    return !!(vnodeProps && (vnodeProps.onReset || vnodeProps['onReset']))
-})
+const isControlled = computed(() => props.expanded !== undefined)
+const isExpanded = computed(() => props.expanded ?? localExpanded.value)
+const showCollapsible = computed(() => (isControlled.value ? props.collapsible : props.maxShow > 0 && fieldCount.value > props.maxShow))
 
 // ==================== 方法 ====================
 /**
  * 处理查询按钮点击
  */
-const handleSearch = () => {
+const handleSearch = (event: MouseEvent) => {
+    // 旧入口通过 search 事件查询，避免点击后再触发表单提交。
+    if (instance?.vnode.props?.onSearch) event.preventDefault()
     emit('search')
 }
 
@@ -75,7 +82,11 @@ const handleSearch = () => {
  * 切换折叠/展开状态
  */
 const toggleCollapse = () => {
-    isFolded.value = !isFolded.value
+    if (isControlled.value) {
+        emit('update:expanded', !isExpanded.value)
+    } else {
+        localExpanded.value = !localExpanded.value
+    }
 }
 
 /**
@@ -84,7 +95,7 @@ const toggleCollapse = () => {
  */
 const handleReset = () => {
     emit('reset')
-    if (hasResetListener.value) {
+    if (instance?.vnode.props?.onReset) {
         return
     }
     if (props.modelRef && 'resetFields' in props.modelRef && typeof props.modelRef.resetFields === 'function') {
@@ -94,58 +105,26 @@ const handleReset = () => {
     }
 }
 
-/**
- * 获取表单项元素并初始化可见性
- */
-const getFormItems = async () => {
-    await nextTick()
+const formElement = (target: unknown) => {
+    if (target instanceof HTMLElement) return target
+    if (target && typeof target === 'object' && '$el' in target && target.$el instanceof HTMLElement) return target.$el
+    return null
+}
 
-    let container: HTMLElement | Document | null = null
-    if (props.modelRef) {
-        // 如果 modelRef 提供了，使用 modelRef 的 $el 作为容器（如果是 Vue 组件实例则访问 $el，否则直接使用）
-        const anyRef = props.modelRef as Record<string, unknown>
-        container = (anyRef.$el as HTMLElement) || (props.modelRef as HTMLElement)
-    } else if (formContext && (formContext as unknown as Record<string, unknown>).$el) {
-        container = (formContext as unknown as Record<string, unknown>).$el as HTMLElement
-    } else if (btnRef.value) {
-        // 否则限制在当前组件附近的表单或父级容器内，防止全局 querySelectorAll 污染其他区域 of 表单
-        container = btnRef.value.closest('form') || btnRef.value.parentElement
-    }
-
+// 只有旧表单由按钮管理字段。切换模式或卸载时恢复本组件隐藏的字段。
+watchPostEffect((onCleanup) => {
+    if (isControlled.value || !btnRef.value) return
+    const container = formElement(props.modelRef) ?? formElement(formContext) ?? btnRef.value.closest('form') ?? btnRef.value.parentElement
     if (!container) return
 
-    const formItems = container.querySelectorAll(props.nodeName)
-    formItems.forEach((item) => {
-        const htmlItem = item as HTMLElement
-        visibleItems.value.push(htmlItem)
-        // 如果超过最大显示数量，默认隐藏
-        if (props.maxShow > 0 && visibleItems.value.length > props.maxShow) {
-            htmlItem.classList.add('xl-display-none')
-        }
-    })
-}
-
-/**
- * 根据折叠状态和最大显示数量更新表单项的可见性
- */
-const updateVisibility = () => {
-    visibleItems.value.forEach((item, index) => {
-        const shouldShow = isFolded.value || index < props.maxShow
-        if (shouldShow) {
-            item.classList.remove('xl-display-none')
-        } else {
-            item.classList.add('xl-display-none')
-        }
-    })
-}
-
-// ==================== 生命周期 ====================
-onMounted(() => {
-    getFormItems()
-})
-
-watch([() => props.maxShow, isFolded], () => {
-    updateVisibility()
+    const fields = container.querySelectorAll<HTMLElement>(props.nodeName)
+    fieldCount.value = fields.length
+    if (localExpanded.value || props.maxShow <= 0) return
+    const hidden = Array.from(fields)
+        .slice(props.maxShow)
+        .filter((field) => !field.classList.contains('xl-display-none'))
+    hidden.forEach((field) => field.classList.add('xl-display-none'))
+    onCleanup(() => hidden.forEach((field) => field.classList.remove('xl-display-none')))
 })
 </script>
 
@@ -158,10 +137,5 @@ watch([() => props.maxShow, isFolded], () => {
     padding-right: 12px;
     min-width: 200px;
     margin-bottom: 18px; /* Match el-form-item margin-bottom */
-}
-
-.xl-collapsible {
-    margin-left: 12px;
-    line-height: 32px; /* Match standard button/input height */
 }
 </style>

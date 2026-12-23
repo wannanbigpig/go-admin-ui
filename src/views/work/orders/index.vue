@@ -2,7 +2,9 @@
     <div>
         <PageHeading :title="t('work.orders')" :description="t('work.orderHint')" />
         <div class="xl-container scopes">
-            <el-tabs v-model="scope" @tab-change="handleSearch()"><el-tab-pane v-for="s in scopes" :key="s" :name="s" :label="t(`work.scope.${s}`)" /></el-tabs>
+            <el-tabs :model-value="scope" @update:model-value="setScope" @tab-change="handleSearch()">
+                <el-tab-pane v-for="s in scopes" :key="s" :name="s" :label="t(`work.scope.${s}`)" />
+            </el-tabs>
         </div>
         <xl-pro-table
             class="work-orders-table"
@@ -17,13 +19,14 @@
             @reset="handleReset"
         >
             <template #actions><xl-action-button v-permission="'workOrder:submit'" code="workOrder:submit" :text="t('work.newOrder')" type="primary" @click="panel = { mode: 'create' }" /></template>
-            <template #operation
-                ><el-table-column width="100" align="center" :label="t('common.labels.operation')"
-                    ><template #default="{ row }"
-                        ><el-button type="primary" link :disabled="!row.can_view" :title="row.can_view ? '' : t('work.unavailable')" @click="open(row.id)">{{ t('common.actions.detail') }}</el-button></template
-                    ></el-table-column
-                ></template
-            >
+            <template #operation>
+                <!-- @vue-generic {OrderRow} -->
+                <el-table-column width="100" align="center" :label="t('common.labels.operation')">
+                    <template #default="{ row }">
+                        <el-button type="primary" link :disabled="!row.can_view" :title="row.can_view ? '' : t('work.unavailable')" @click="open(row.id)">{{ t('common.actions.detail') }}</el-button>
+                    </template>
+                </el-table-column>
+            </template>
         </xl-pro-table>
         <OrderReview v-if="panel?.mode === 'detail'" :key="panel.id" :id="panel.id" @close="close" @changed="getList" @revise="(row) => (panel = { mode: 'revise', row })" />
         <OrderApplication v-if="panel?.mode === 'create' || panel?.mode === 'revise'" :existing="panel.mode === 'revise' ? panel.row : undefined" @close="close" @saved="saved" @refresh="getList" />
@@ -33,6 +36,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import type { TabPaneName } from 'element-plus'
 import PageHeading from '@/components/pageHeading/index.vue'
 import xlProTable from '@/components/proTable/index.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
@@ -51,17 +55,21 @@ const scopes = computed<OrderScope[]>(() => [
     ...(checkPermission('workOrder:list', true) ? (['mine', 'pending', 'handled'] as const) : []),
     ...(checkPermission('workOrder:department', true) ? (['department'] as const) : []),
 ])
+function setScope(name: TabPaneName) {
+    const selected = scopes.value.find((item) => item === name)
+    if (selected !== undefined) scope.value = selected
+}
 const panel = ref<{ mode: 'detail'; id: number } | { mode: 'create' } | { mode: 'revise'; row: OrderDetail }>()
 const query = reactive({ keyword: '', status: undefined as number | undefined, page: 1, per_page: 15 })
 const { items, loading, pagination, getList, handleSearch, handleReset } = useListPage({
     query,
     fetcher: (p) => (scopes.value.includes(scope.value) ? listOrders(scope.value, p) : Promise.resolve({ list: [], total: 0 })),
 })
-const schema = computed<ProTableSearchSchema>(() => [
+const schema = computed<ProTableSearchSchema<typeof query>>(() => [
     { prop: 'keyword', label: t('work.keyword'), type: 'input' },
     { prop: 'status', label: t('common.labels.status'), type: 'select', options: orderStatuses.map((s) => ({ value: s, label: t(`work.orderState.${s}`) })) },
 ])
-const columns = computed<ProTableColumns<OrderRow>>(() => [
+const columns = computed<ProTableColumns<OrderRow, typeof query>>(() => [
     { prop: 'id', h_label: t('work.id'), width: 95 },
     { prop: 'title', h_label: t('work.title'), minWidth: 160, overflow: true },
     { prop: 'template_name', h_label: t('work.template'), minWidth: 112 },
@@ -74,7 +82,7 @@ const columns = computed<ProTableColumns<OrderRow>>(() => [
     { prop: 'assignee_name', h_label: t('work.handler'), minWidth: 98, formatter: (r) => r.assignee_name || (r.status === 1 && !r.blocked ? t('work.awaitClaim') : '—') },
     { prop: 'updated_at', h_label: t('common.labels.updatedAt'), minWidth: 165 },
 ])
-function search(v: Record<string, unknown>) {
+function search(v: Partial<typeof query>) {
     Object.assign(query, v)
     void handleSearch()
 }

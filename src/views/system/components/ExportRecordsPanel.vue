@@ -43,11 +43,12 @@
             :pagination="exportPagination"
             :search-max-show="3"
             row-key="public_id"
+            @update:search-model="Object.assign(searchModel, $event)"
             @search="onSearch"
             @reset="onReset"
             @sort-change="onSortChange"
         >
-            <template #td="{ item, row }">
+            <template #td="{ item, row, val }">
                 <!-- 导出任务名称与标识 -->
                 <div v-if="item.prop === 'export_name'" class="export-name-cell">
                     <span class="export-name-text" :title="getExportCellValue('export_name', row)">
@@ -77,6 +78,7 @@
                             :striped-flow="row.status === RunState.running"
                         />
                     </div>
+                    <el-text v-if="isDispatchUnconfirmed(row)" type="warning" size="small">{{ t('system.task.exportDispatchUnconfirmed') }}</el-text>
                 </div>
 
                 <!-- 数据总数 -->
@@ -108,16 +110,13 @@
                 <span v-else-if="item.prop === 'file_size'">{{ row.file_name ? formatFileSize(row.file_size) : '-' }}</span>
 
                 <!-- 默认回退 -->
-                <span v-else>{{ getExportCellValue(item.prop, row) }}</span>
+                <span v-else>{{ getExportCellValue(item.prop, row, val) }}</span>
             </template>
 
             <!-- 操作列（标准链接按钮） -->
             <template #operation>
-                <el-table-column width="170" :label="t('common.labels.operation')" align="center" fixed="right">
-                    <template #default="scope">
-                        <xl-action-buttons :buttons="exportActionButtons(scope.row)" :scope="scope" :max-visible-buttons="2" />
-                    </template>
-                </el-table-column>
+                <!-- @vue-generic {ExportRecord} -->
+                <xl-action-column :width="170" :buttons="(scope) => exportActionButtons(scope.row)" />
             </template>
         </xl-pro-table>
 
@@ -146,6 +145,15 @@
                     ]"
                 />
                 <el-alert v-if="isFailedRun(currentExportRecord.status)" class="drawer-state-note" type="error" :closable="false" show-icon :title="t('system.task.exportFailedHint')" />
+                <el-alert
+                    v-else-if="isDispatchUnconfirmed(currentExportRecord)"
+                    class="drawer-state-note"
+                    type="warning"
+                    :closable="false"
+                    show-icon
+                    :title="t('system.task.exportDispatchUnconfirmed')"
+                    :description="t('system.task.exportDispatchUnconfirmedHint')"
+                />
                 <DetailGrid variant="plain" :columns="1" :title="t('system.task.baseInfo')" class="drawer-section">
                     <DetailItem :label="t('system.task.exportPublicId')"><CodeValue :value="currentExportRecord.public_id" :label="t('system.task.exportPublicId')" /></DetailItem>
                     <DetailItem :label="t('system.task.exportScene')">{{ getExportCellValue('scene', currentExportRecord) }}</DetailItem>
@@ -165,7 +173,7 @@
                             <el-tag v-else size="small" type="info" effect="plain">{{ t('system.task.filePending') }}</el-tag>
                         </div>
                     </div>
-                    <el-empty v-else :description="isFailedRun(currentExportRecord.status) ? t('system.task.exportFailedHint') : t('system.task.filePending')" :image-size="64" />
+                    <el-empty v-else :description="getEmptyFileDescription(currentExportRecord)" :image-size="64" />
                 </section>
             </template>
             <template #footer>
@@ -189,11 +197,14 @@ import DetailGrid from '@/components/detailGrid/index.vue'
 import DetailItem from '@/components/detailGrid/DetailItem.vue'
 import { computed, onMounted, onActivated, onDeactivated, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { Download, Document, CircleCheck, CircleClose, Loading, Warning } from '@element-plus/icons-vue'
+import type { TagProps } from 'element-plus'
 import { useI18n } from 'vue-i18n'
+import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notification'
 import xlProTable from '@/components/proTable/index.vue'
-import xlActionButtons, { type ActionButtonConfig } from '@/components/actionButtons/index.vue'
-import { useListPage } from '@/composables/useListPage'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
+import type { ActionButtonConfig } from '@/components/actionButtons/index.vue'
+import { emptyListPage, useListPage } from '@/composables/useListPage'
 import { useIntervalPolling } from '@/composables/useIntervalPolling'
 import {
     applyExportProgressEvent,
@@ -211,12 +222,13 @@ import { formatFileSize } from '@/utils/helper'
 import { Logger } from '@/utils/logger'
 import type { TableColumn } from '@/types/common'
 import type { ProTableSearchSchema } from '@/components/proTable/types'
-import type { ExportRecord, ExportRecordStatus, ExportSummary } from '@/types/exportCenter'
+import type { ExportRecord, ExportRecordStatus, ExportScene, ExportSummary } from '@/types/exportCenter'
 
 const props = defineProps<{ active: boolean }>()
 let hasActivated = false
 
 const { t } = useI18n()
+const authStore = useAuthStore()
 const notificationStore = useNotificationStore()
 
 const exportStatusOptions = computed(() => [
@@ -232,8 +244,8 @@ const exportStatusOptions = computed(() => [
 
 const exportQuery = reactive(createExportRecordQuery())
 const searchModel = reactive({
-    scene: '' as '' | number,
-    status: '' as '' | number,
+    scene: '' as '' | ExportScene,
+    status: '' as '' | ExportRecordStatus,
     public_id: '',
 })
 
@@ -279,7 +291,7 @@ const secondaryStatusFilters = computed(() => [
     { key: RunState.interrupted, count: exportSummary.value?.interrupted },
 ])
 
-const toggleExportFilter = (key: 'all' | number) => {
+const toggleExportFilter = (key: 'all' | ExportRecordStatus) => {
     if (activeFilterKey.value === key) {
         activeFilterKey.value = 'all'
         exportQuery.status = null
@@ -290,14 +302,14 @@ const toggleExportFilter = (key: 'all' | number) => {
             exportQuery.status = null
             searchModel.status = ''
         } else {
-            exportQuery.status = key as ExportRecordStatus
+            exportQuery.status = key
             searchModel.status = key
         }
     }
     rawHandleSearch()
 }
 
-const getExportStatusTagType = (status?: number): '' | 'primary' | 'success' | 'warning' | 'danger' | 'info' => {
+const getExportStatusTagType = (status?: number): TagProps['type'] => {
     switch (status) {
         case RunState.pending:
             return 'info'
@@ -321,6 +333,12 @@ const getExportStatusTagType = (status?: number): '' | 'primary' | 'success' | '
 const showExportDetailDrawer = ref(false)
 const currentExportRecord = ref<ExportRecord | null>(null)
 let detailRequestVersion = 0
+const MAX_REFRESH_FAILURES = 3
+const refreshFailures = ref(0)
+let lastSuccessfulQuery = ''
+
+// 仅同一筛选和分页的后台刷新可以沿用已知活动项。切换条件后失败仍清空。
+const keepActivePage = (): boolean => lastSuccessfulQuery === JSON.stringify(exportQuery) && hasActiveExportRecords(exportList.value)
 
 const refreshExportDetail = async () => {
     if (!showExportDetailDrawer.value || !currentExportRecord.value) return
@@ -345,8 +363,15 @@ const {
     handleReset: rawHandleReset,
 } = useListPage<ExportRecord, typeof exportQuery>({
     query: exportQuery,
-    fetcher: fetchExportRecordListWithSummary,
-    onSuccess: (result) => {
+    fetcher: async (params) => {
+        const session = authStore.sessionVersion
+        const result = await fetchExportRecordListWithSummary(params)
+        return session === authStore.sessionVersion ? result : emptyListPage<ExportRecord>(params)
+    },
+    keepPreviousOnError: keepActivePage,
+    onSuccess: (result, params) => {
+        refreshFailures.value = 0
+        lastSuccessfulQuery = JSON.stringify(params)
         exportSummary.value = (result as { summary?: ExportSummary | null }).summary ?? null
         if (!showExportDetailDrawer.value || !currentExportRecord.value) return
         const latest = result.list.find((record) => record.public_id === currentExportRecord.value?.public_id)
@@ -359,14 +384,26 @@ const {
         }
     },
     onError: () => {
-        exportSummary.value = null
+        refreshFailures.value++
+        if (!keepActivePage()) exportSummary.value = null
     },
 })
 
-const onSearch = (model: Record<string, unknown>) => {
-    exportQuery.scene = (model.scene as ExportRecord['scene']) || null
-    exportQuery.public_id = (model.public_id as string) || null
-    exportQuery.status = (model.status as ExportRecordStatus) || null
+watch(
+    () => authStore.sessionVersion,
+    () => {
+        exportList.value = []
+        exportPagination.total = 0
+        exportSummary.value = null
+        showExportDetailDrawer.value = false
+        currentExportRecord.value = null
+    }
+)
+
+const onSearch = (model: Partial<typeof searchModel>) => {
+    exportQuery.scene = model.scene || null
+    exportQuery.public_id = model.public_id || null
+    exportQuery.status = model.status || null
     activeFilterKey.value = exportQuery.status || 'all'
     rawHandleSearch()
 }
@@ -384,14 +421,16 @@ const onReset = async () => {
     await rawHandleSearch()
 }
 
-const onSortChange = ({ prop, order }: { prop: string; order: 'ascending' | 'descending' | null }) => {
-    const sort = resolveExportRecordSort(prop, order)
+const onSortChange = ({ prop, order }: { prop: string | null; order: 'ascending' | 'descending' | null }) => {
+    const sort = resolveExportRecordSort(prop ?? '', order)
     if (!sort) return
     Object.assign(exportQuery, sort)
     rawHandleSearch()
 }
 
-const shouldPollExportList = computed(() => props.active && (hasActiveExportRecords(exportList.value) || (showExportDetailDrawer.value && isActiveExportRecordStatus(currentExportRecord.value?.status))))
+const shouldPollExportList = computed(
+    () => props.active && refreshFailures.value < MAX_REFRESH_FAILURES && (hasActiveExportRecords(exportList.value) || (showExportDetailDrawer.value && isActiveExportRecordStatus(currentExportRecord.value?.status)))
+)
 
 const exportListPolling = useIntervalPolling(
     async ({ signal }) => {
@@ -408,6 +447,15 @@ const exportListPolling = useIntervalPolling(
 
 const getExportStatusLabel = (status?: number) => {
     return exportStatusOptions.value.find((item) => item.value === status)?.label || status || '-'
+}
+
+const isDispatchUnconfirmed = (row: ExportRecord) => row.status === RunState.pending && row.dispatch_status === 'failed'
+
+const getEmptyFileDescription = (row: ExportRecord) => {
+    if (row.status === RunState.canceled) return t('system.task.exportStatusOptions.canceled')
+    if (isDispatchUnconfirmed(row)) return t('system.task.exportDispatchUnconfirmed')
+    if (isFailedRun(row.status)) return t('system.task.exportFailedHint')
+    return t('system.task.filePending')
 }
 
 const getExportProgressStatus = (status?: number) => {
@@ -441,7 +489,7 @@ const exportSceneNameMap = computed<Record<string, string>>(() => ({
     [ExportCategory.file_list]: t('system.task.exportSceneFallback.file_list'),
 }))
 
-const getExportCellValue = (prop: string, row: ExportRecord): string => {
+const getExportCellValue = (prop: string, row: ExportRecord, value?: unknown): string => {
     switch (prop) {
         case 'export_name':
             return String(exportSceneNameMap.value[row.scene || ''] || row.export_name || row.scene || '-')
@@ -456,7 +504,7 @@ const getExportCellValue = (prop: string, row: ExportRecord): string => {
         case 'finished_at':
             return row.finished_at || '-'
         default:
-            return String((row as unknown as Record<string, unknown>)[prop] ?? '-')
+            return String(value ?? '-')
     }
 }
 
@@ -492,16 +540,13 @@ const exportActionButtons = (row: ExportRecord): ActionButtonConfig<ExportRecord
     },
 ]
 
-const searchSchema = computed<ProTableSearchSchema>(() => [
+const searchSchema = computed<ProTableSearchSchema<typeof searchModel>>(() => [
     {
         prop: 'scene',
         label: t('system.task.exportScene'),
         type: 'select',
         placeholder: t('system.task.exportScenePlaceholder'),
-        options: Object.entries(exportSceneNameMap.value).map(([value, label]) => ({
-            value: Number(value),
-            label,
-        })),
+        options: Object.values(ExportCategory).map((value) => ({ value, label: exportSceneNameMap.value[value] })),
         span: 6,
     },
     {
@@ -525,13 +570,13 @@ const exportTableTitle = computed(
     () =>
         [
             { prop: 'export_name', h_label: t('system.task.exportName'), minWidth: 240, customRow: true },
-            { prop: 'status_progress', h_label: t('system.task.exportStatus'), minWidth: 260, customRow: true },
-            { prop: 'export_count', h_label: t('system.task.exportCount'), width: 130, align: 'center', customRow: true },
+            { prop: 'status_progress', virtual: true, h_label: t('system.task.exportStatus'), minWidth: 260, customRow: true },
+            { prop: 'export_count', virtual: true, h_label: t('system.task.exportCount'), width: 130, align: 'center', customRow: true },
             { prop: 'file_name', h_label: t('system.task.exportFile'), minWidth: 230, customRow: true },
             { prop: 'file_size', h_label: t('system.task.fileSize'), width: 120, align: 'right', sortable: 'custom', customRow: true },
             { prop: 'created_at', h_label: t('common.labels.createdAt'), width: 170, align: 'center', sortable: 'custom', customRow: true },
             { prop: 'finished_at', h_label: t('system.task.finishedAt'), width: 160, align: 'center', sortable: 'custom', customRow: true },
-        ] as TableColumn<ExportRecord>[]
+        ] satisfies TableColumn<ExportRecord>[]
 )
 
 watch(

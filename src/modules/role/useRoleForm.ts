@@ -1,14 +1,16 @@
-import { nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { Logger } from '@/utils/logger'
 import { ElMessage, type FormInstance } from 'element-plus'
+import { parseBindingId } from '@/modules/permission/bindingIds'
 import { useSubmitLock } from '@/composables/useSubmitLock'
 import { createRole, getRoleDetail, updateRole } from '@/api/permission'
 import { fetchMenuTree } from '@/modules/permission/service'
 import { createRoleForm, ROLE_STATUS, DATA_SCOPE } from '@/modules/role/model'
+import { hasInvalidDepartmentBindings, numericDepartmentIds } from '@/modules/department/selection'
 import { validateFormSafely } from '@/modules/shared/form'
 import { normalizeDetailData } from '@/modules/shared/response'
 import type { Menu } from '@/types/menu'
-import type { Role } from '@/types/role'
+import type { Role, RoleFields } from '@/types/role'
 import { translate } from '@/locales'
 
 const MENU_AUTH_REQUIRED = 1
@@ -23,7 +25,6 @@ interface UseRoleFormOptions {
 export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
     const showDrawer = ref(false)
     const formDataRef = ref<FormInstance>()
-    const formTitle = ref('')
     const currentIndex = ref<number | null>(null)
     const { isSubmitting, runWithSubmitLock } = useSubmitLock()
     const menuTreeRef = ref()
@@ -47,14 +48,11 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
     const formData = reactive({ ...initialFormData })
 
     const isEditMode = ref(false)
-    const getMenuId = (menu: Pick<Menu, 'id'>) => {
-        return typeof menu.id === 'number' ? menu.id : Number(menu.id)
-    }
-
+    const formTitle = computed(() => translate(isEditMode.value ? 'permission.role.editTitle' : 'permission.role.addTitle'))
     const isAuthRequiredMenu = (menu: Menu) => Number(menu.is_auth ?? MENU_AUTH_REQUIRED) === MENU_AUTH_REQUIRED
 
     const hasPermissionDescendant = (menu: Menu): boolean => {
-        if (!Array.isArray(menu.children) || menu.children.length === 0) {
+        if (!Array.isArray(menu.children)) {
             return false
         }
         return menu.children.some((child) => {
@@ -79,7 +77,7 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
     const findMenuPath = (menus: Menu[], targetId: number, path: Menu[] = []): Menu[] | null => {
         for (const menu of menus) {
             const currentPath = [...path, menu]
-            if (getMenuId(menu) === targetId) {
+            if (Number(menu.id) === targetId) {
                 return currentPath
             }
             if (Array.isArray(menu.children) && menu.children.length > 0) {
@@ -90,19 +88,8 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
         return null
     }
 
-    const normalizeMenuList = (value: unknown): number[] => {
-        if (!Array.isArray(value)) return []
-
-        return value
-            .map((item) => {
-                if (typeof item === 'object' && item !== null) {
-                    const itemId = (item as Record<string, unknown>).id
-                    return typeof itemId === 'number' ? itemId : Number(itemId)
-                }
-                return typeof item === 'number' ? item : Number(item)
-            })
-            .filter((item) => !Number.isNaN(item))
-    }
+    const normalizeMenuList = (value: unknown[]): number[] =>
+        value.map((item) => parseBindingId(item && typeof item === 'object' && 'id' in item ? item.id : item)).filter((id): id is number => id !== null)
 
     const normalizeSubmittedMenuList = (keys: unknown[]) => {
         const seen = new Set<number>()
@@ -125,23 +112,15 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
         formData.menu_list = normalizeSubmittedMenuList([...checkedKeys, ...halfCheckedKeys])
     }
 
-    const getSubmitData = () => {
-        const data: Record<string, unknown> = {
-            name: formData.name,
-            sort: formData.sort,
-            description: formData.description || '',
-            menu_list: Array.isArray(formData.menu_list) ? formData.menu_list : [],
-            status: formData.status ?? ROLE_STATUS.NORMAL,
-            data_scope: formData.data_scope ?? DATA_SCOPE.DEPT,
-            dept_ids: formData.data_scope === DATA_SCOPE.CUSTOM ? formData.dept_ids || [] : [],
-        }
-        if (isEditMode.value && formData.id) {
-            data.id = formData.id
-        } else {
-            data.code = formData.code
-        }
-        return data
-    }
+    const getSubmitData = (): RoleFields => ({
+        name: formData.name,
+        sort: formData.sort,
+        description: formData.description || '',
+        menu_list: Array.isArray(formData.menu_list) ? formData.menu_list : [],
+        status: formData.status,
+        data_scope: formData.data_scope ?? DATA_SCOPE.DEPT,
+        dept_ids: formData.data_scope === DATA_SCOPE.CUSTOM ? formData.dept_ids || [] : [],
+    })
 
     const resetFormData = () => {
         Object.assign(formData, createRoleForm())
@@ -163,7 +142,7 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
 
         if (requestVersion !== detailRequestVersion) return
         if (menuTreeRef.value && menuTreeData.value.length > 0) {
-            const menuIds = normalizeMenuList(formData.menu_list)
+            const menuIds = normalizeMenuList(formData.menu_list ?? [])
 
             menuTreeRef.value.setCheckedKeys([], false)
             menuTreeRef.value.setCheckedKeys(menuIds, false)
@@ -176,8 +155,13 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
         if (requestVersion !== detailRequestVersion) return
         const roleData = normalizeDetailData<Role>(response, {} as Role)
         if (roleData.id !== roleId) throw new Error('Role detail identity does not match the requested role')
-        const rawMenuList = roleData.menu_list ?? roleData.permission_ids ?? []
-        const menuIds = normalizeMenuList(rawMenuList)
+        // 详情中明确返回 [] 才代表没有菜单，缺字段不能用空数组覆盖已有授权。
+        const bindings = roleData.menu_list !== undefined ? roleData.menu_list : roleData.permission_ids
+        const menuIds = Array.isArray(bindings) ? normalizeMenuList(bindings) : null
+        if (!menuIds || menuIds.length !== bindings?.length) {
+            ElMessage.warning(translate('validation.role.menuTreeIncomplete'))
+            throw new Error('Invalid role menu bindings')
+        }
 
         Object.assign(formData, {
             id: roleData.id,
@@ -188,7 +172,7 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
             menu_list: menuIds,
             status: roleData.status ?? ROLE_STATUS.NORMAL,
             data_scope: roleData.data_scope ?? DATA_SCOPE.DEPT,
-            dept_ids: roleData.dept_ids || [],
+            dept_ids: numericDepartmentIds(roleData.dept_ids),
         })
     }
 
@@ -200,7 +184,6 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
         showDrawer.value = true
         currentIndex.value = null
         resetFormData()
-        formTitle.value = translate('permission.role.addTitle')
 
         menuTreeDataLoaded.value = false
 
@@ -233,7 +216,6 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
             return
         }
 
-        formTitle.value = translate('permission.role.editTitle')
         isEditMode.value = true
         editingRoleId = row.id
 
@@ -301,16 +283,27 @@ export function useRoleForm({ refreshRoleList }: UseRoleFormOptions) {
         const roleId = editingRoleId
         const valid = await validateFormSafely(formDataRef.value, translate('validation.role.formName'))
         if (!valid || requestVersion !== detailRequestVersion || !detailReady.value || !menuTreeDataLoaded.value) return
+        if (formData.status !== ROLE_STATUS.NORMAL && formData.status !== ROLE_STATUS.DISABLED) return
         if (wasEditing && (roleId === null || formData.id !== roleId)) return
+        if (formData.data_scope === DATA_SCOPE.CUSTOM) {
+            if (!formData.dept_ids?.length) {
+                ElMessage.warning(translate('validation.role.customDeptRequired'))
+                return
+            }
+            if (hasInvalidDepartmentBindings(formData.dept_ids)) {
+                ElMessage.warning(translate('validation.department.invalidBinding'))
+                return
+            }
+        }
 
         await runWithSubmitLock(async () => {
             syncFormMenuListFromTree()
 
             const submitData = getSubmitData()
-            if (wasEditing) {
-                await updateRole(submitData)
+            if (wasEditing && roleId !== null) {
+                await updateRole({ ...submitData, id: roleId })
             } else {
-                await createRole(submitData)
+                await createRole({ ...submitData, code: formData.code })
             }
 
             if (requestVersion === detailRequestVersion) showDrawer.value = false

@@ -50,6 +50,19 @@ describe('shared drawer interaction', () => {
         expect(dismiss).toHaveBeenCalledOnce()
     })
 
+    it('locks only the editable slot while submitting, then restores interaction', async () => {
+        const wrapper = render({ isSubmitting: false })
+        await flushPromises()
+        const content = () => wrapper.get<HTMLFieldSetElement>('.drawer-content')
+        expect(content().attributes('inert')).toBeUndefined()
+        await wrapper.setProps({ isSubmitting: true })
+        expect(content().element.disabled).toBe(true)
+        expect(content().attributes('inert')).toBeDefined()
+        expect(wrapper.findAllComponents(ElButton)[1].element.closest('[inert]')).toBeNull()
+        await wrapper.setProps({ isSubmitting: false })
+        expect(content().attributes('inert')).toBeUndefined()
+    })
+
     it('blocks reset and submit during detail loading without labeling it as submitting', async () => {
         const submit = vi.fn()
         const reset = vi.fn()

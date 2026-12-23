@@ -2,7 +2,7 @@ import { TimeBasis } from '@/constants/businessEnums'
 import HashWorker from '@/utils/sha256.worker?worker'
 import { Logger } from '@/utils/logger'
 import axios from 'axios'
-import { request } from '@/utils/request'
+import { requestFileBlob } from '@/utils/request'
 import { withStorageUploadTimeout } from '@/utils/storageUpload'
 import { i18n } from '@/locales'
 import * as systemApi from '@/api/system'
@@ -12,7 +12,12 @@ import { normalizeDetailData, normalizeListData, normalizeArrayData } from '@/mo
 import type { NotificationSendPayload, NotificationSendResult } from '@/types/notification'
 import type {
     SystemConfig,
-    SystemConfigPayload,
+    CreateSystemConfigPayload,
+    UpdateSystemConfigPayload,
+    CreateDictTypePayload,
+    UpdateDictTypePayload,
+    CreateDictItemPayload,
+    UpdateDictItemPayload,
     DictType,
     DictItem,
     DictOption,
@@ -31,12 +36,12 @@ import type {
     SmsTestResult,
     SystemFileReference,
     SystemFileFolder,
-    SystemFileFolderPayload,
+    CreateSystemFileFolderPayload,
+    UpdateSystemFileFolderPayload,
     SystemFilePayload,
     SystemFileBatchDeletePayload,
     SystemFileBatchDeleteResult,
     SystemFileMovePayload,
-    SystemFileLocalUploadBatchResult,
     SystemFileLocalUploadFailure,
     SystemFileUploadCompletePayload,
     SystemFileUploadCompleteBatchPayload,
@@ -88,8 +93,8 @@ function normalizeBatchFailureEntry(entry: unknown): SystemFileUploadBatchFailur
     }
 }
 
-function normalizeCredentialBatchResult(response: unknown): SystemFileUploadCredentialBatchResult {
-    const payload = normalizeDetailData<SystemFileUploadCredentialBatchResult>(response, {} as SystemFileUploadCredentialBatchResult)
+function normalizeCredentialBatchResult(response: unknown): Required<SystemFileUploadCredentialBatchResult> {
+    const payload = normalizeDetailData<SystemFileUploadCredentialBatchResult>(response, {})
     return {
         total: Number(payload.total || 0),
         success: Number(payload.success || 0),
@@ -105,8 +110,8 @@ function normalizeCredentialBatchResult(response: unknown): SystemFileUploadCred
     }
 }
 
-function normalizeCompleteBatchResult(response: unknown): SystemFileUploadCompleteBatchResult {
-    const payload = normalizeDetailData<SystemFileUploadCompleteBatchResult>(response, {} as SystemFileUploadCompleteBatchResult)
+function normalizeCompleteBatchResult(response: unknown): Required<SystemFileUploadCompleteBatchResult> {
+    const payload = normalizeDetailData<SystemFileUploadCompleteBatchResult>(response, {})
     return {
         total: Number(payload.total || 0),
         success: Number(payload.success || 0),
@@ -172,30 +177,11 @@ function normalizeLocalUploadBatchPayload(payload: unknown, fallbackMessage = ''
         }
     }
 
-    const nestedRecord = asRecord(record.data)
-    const source = nestedRecord || record
+    const source = asRecord(record.data) || record
     const items = extractFirstArray<SystemFile>(source, ['items', 'list', 'files', 'successes', 'success_items', 'uploaded', 'result'])
     const failures = extractFirstArray<unknown>(source, ['failures', 'failed', 'failed_items', 'errors', 'error_items']).map(normalizeLocalUploadFailureEntry)
-    const message = String(source.message || source.msg || record.message || record.msg || fallbackMessage || '')
-
-    if (items.length > 0 || failures.length > 0) {
-        return { items, failures, message }
-    }
-
-    const legacyBatch = source as SystemFileLocalUploadBatchResult
-    if (Array.isArray(legacyBatch.items) || Array.isArray(legacyBatch.failures)) {
-        return {
-            items: Array.isArray(legacyBatch.items) ? legacyBatch.items : [],
-            failures: Array.isArray(legacyBatch.failures) ? legacyBatch.failures.map(normalizeLocalUploadFailureEntry) : [],
-            message,
-        }
-    }
-
-    return {
-        items: [],
-        failures: [],
-        message,
-    }
+    const message = String(source.message || source.msg || record.message || record.msg || fallbackMessage)
+    return { items, failures, message }
 }
 
 function parseLocalUploadBatchError(error: unknown): LocalUploadBatchResolvedResult {
@@ -231,11 +217,11 @@ export async function fetchSystemConfigDetail(id: number | string) {
     return normalizeDetailData(response, {} as SystemConfig)
 }
 
-export async function addSystemConfig(data: SystemConfigPayload) {
+export async function addSystemConfig(data: CreateSystemConfigPayload) {
     return systemApi.createSystemConfig(data)
 }
 
-export async function modifySystemConfig(data: SystemConfigPayload) {
+export async function modifySystemConfig(data: UpdateSystemConfigPayload) {
     return systemApi.updateSystemConfig(data)
 }
 
@@ -257,11 +243,11 @@ export async function fetchDictTypeDetail(id: number | string) {
     return normalizeDetailData(response, {} as DictType)
 }
 
-export async function addDictType(data: Record<string, unknown>) {
+export async function addDictType(data: CreateDictTypePayload) {
     return systemApi.createDictType(data)
 }
 
-export async function modifyDictType(data: Record<string, unknown>) {
+export async function modifyDictType(data: UpdateDictTypePayload) {
     return systemApi.updateDictType(data)
 }
 
@@ -274,11 +260,11 @@ export async function fetchDictItemList(params: Record<string, unknown>) {
     return normalizeListData<DictItem>(response)
 }
 
-export async function addDictItem(data: Record<string, unknown>) {
+export async function addDictItem(data: CreateDictItemPayload) {
     return systemApi.createDictItem(data)
 }
 
-export async function modifyDictItem(data: Record<string, unknown>) {
+export async function modifyDictItem(data: UpdateDictItemPayload) {
     return systemApi.updateDictItem(data)
 }
 
@@ -411,12 +397,12 @@ export async function fetchSystemFileFolderTree(includeHidden?: boolean) {
     return normalizeArrayData<SystemFileFolder>(response)
 }
 
-export async function addSystemFileFolder(data: SystemFileFolderPayload) {
+export async function addSystemFileFolder(data: CreateSystemFileFolderPayload) {
     const response = await systemApi.createSystemFileFolder(data)
     return normalizeDetailData(response, {} as SystemFileFolder)
 }
 
-export async function modifySystemFileFolder(data: SystemFileFolderPayload) {
+export async function modifySystemFileFolder(data: UpdateSystemFileFolderPayload) {
     const response = await systemApi.updateSystemFileFolder(data)
     return normalizeDetailData(response, {} as SystemFileFolder)
 }
@@ -532,14 +518,7 @@ export function invalidateSystemFileUploadDriverCache() {
 export async function fetchSystemFileUploadOptions(refresh = false) {
     if (!refresh && cachedSystemFileUploadOptions) return cachedSystemFileUploadOptions
     const response = await systemApi.getSystemFileUploadOptions()
-    const options = normalizeDetailData<SystemFileUploadCapabilities>(response, {
-        active_driver: 'local',
-        max_file_size_mb: 0,
-        allowed_extensions: [],
-        allowed_mime_types: [],
-        supports_direct_upload: false,
-        supports_multipart_upload: false,
-    })
+    const options = normalizeDetailData<Partial<SystemFileUploadCapabilities>>(response, {})
     cachedSystemFileUploadOptions = {
         active_driver: options.active_driver || 'local',
         max_file_size_mb: Number(options.max_file_size_mb || 0),
@@ -591,8 +570,9 @@ async function uploadSystemFileDirect(file: File, options: SystemFileUploadOptio
     })
 
     if (credential.reuse) {
-        options.onReuse?.()
-        return completeSystemFileUpload(buildDirectCompletePayload(credential, uploadMeta, options.driver, true))
+        const result = await completeSystemFileUpload(buildDirectCompletePayload(credential, uploadMeta, options.driver, true))
+        if (!options.signal?.aborted) options.onReuse?.()
+        return result
     }
 
     if (!credential.upload_url) {
@@ -788,9 +768,7 @@ export async function updateRequestLogMaskConfig(data: RequestLogMaskConfig) {
 }
 
 export async function fetchSystemFileBlob(uuid: string, variant?: 'thumb', signal?: AbortSignal) {
-    return request<Blob>(`/v1/file/${encodeURIComponent(uuid)}${variant ? `?variant=${variant}` : ''}`, 'GET', {
-        responseType: 'blob',
-        rawBlob: true,
+    return requestFileBlob(`/v1/file/${encodeURIComponent(uuid)}${variant ? `?variant=${variant}` : ''}`, {
         signal,
         silent: variant === 'thumb',
     })

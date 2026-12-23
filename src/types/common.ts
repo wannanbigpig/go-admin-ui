@@ -1,3 +1,5 @@
+import type { TagProps } from 'element-plus'
+
 /**
  * 通用 API 响应接口
  */
@@ -44,11 +46,27 @@ export interface WithTimestamp {
     updated_at?: string
 }
 
-/**
- * 表格列配置定义
- */
-export interface TableColumn<T = unknown> {
-    prop: keyof T | string
+// 排除索引签名，保留模型显式声明的字符串字段。
+export type DeclaredStringKey<T> = keyof {
+    [K in keyof T as K extends string ? (string extends K ? never : K) : never]: T[K]
+} &
+    string
+
+// 文件列表等联合行类型允许使用任意分支的字段。
+type ColumnPath<T> = T extends object
+    ? | DeclaredStringKey<T>
+      | {
+            [K in DeclaredStringKey<T>]: NonNullable<T[K]> extends object ? `${K}.${Extract<keyof NonNullable<T[K]>, string>}` : never
+        }[DeclaredStringKey<T>]
+    : never
+
+export interface TableCellScope<T> {
+    row: T
+    item: TableColumn<T>
+    val: unknown
+}
+
+export type TableColumn<T> = ({ prop: ColumnPath<T>; virtual?: false } | { prop: string; virtual: true; customRow: true }) & {
     h_label: string
     align?: 'left' | 'center' | 'right'
     width?: string | number
@@ -56,9 +74,11 @@ export interface TableColumn<T = unknown> {
     sortable?: boolean | 'custom'
     overflow?: boolean
     h_tip?: string
+    /** 窄表格将标识记录的列移到前面，保留其他列的相对顺序。 */
+    compactFirst?: boolean
     customRow?: boolean
-    tag?: Record<string | number, { type: string; text?: string }>
-    tagKey?: keyof T | string
+    tag?: Partial<Record<string | number, { type: NonNullable<TagProps['type']>; text?: string }>>
+    tagKey?: DeclaredStringKey<T>
     icon?: Record<string | number, { color: string; text: string }>
     eye?: boolean
     avatar?: boolean
@@ -66,6 +86,12 @@ export interface TableColumn<T = unknown> {
     hidden?: boolean
     getFullInfo?: (row: T, item: TableColumn<T>) => void
     formatter?: (row: T, column?: TableColumn<T>, cellValue?: unknown, index?: number) => unknown
+}
+
+export interface SortChangePayload {
+    column: unknown
+    prop: string | null
+    order: 'ascending' | 'descending' | null
 }
 
 declare global {

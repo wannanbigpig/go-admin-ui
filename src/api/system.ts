@@ -1,11 +1,15 @@
-import { get, post, request, upload } from '@/utils/request'
-import type { AxiosRequestConfig } from 'axios'
+import { get, post, request, upload, type BusinessRequestConfig } from '@/utils/request'
 import type { PageData } from '@/types/common'
 import type { ExportRecord, ExportSummary, ExportTaskSubmitResult } from '@/types/exportCenter'
 import type { AppNotification, NotificationReadPayload, NotificationSendPayload, NotificationSendResult, NotificationUnreadCount, WsTicketResult } from '@/types/notification'
 import type {
     SystemConfig,
-    SystemConfigPayload,
+    CreateSystemConfigPayload,
+    UpdateSystemConfigPayload,
+    CreateDictTypePayload,
+    UpdateDictTypePayload,
+    CreateDictItemPayload,
+    UpdateDictItemPayload,
     DictType,
     DictItem,
     DictOption,
@@ -26,7 +30,8 @@ import type {
     SmsTestResult,
     SystemFileReference,
     SystemFileFolder,
-    SystemFileFolderPayload,
+    CreateSystemFileFolderPayload,
+    UpdateSystemFileFolderPayload,
     SystemFileBatchDeletePayload,
     SystemFileBatchDeleteResult,
     SystemFileBatchDestroyResult,
@@ -64,11 +69,11 @@ export function getSystemConfigDetail(params: { id: number | string }) {
     return get<SystemConfig>('/v1/system/config/detail', params)
 }
 
-export function createSystemConfig(data: SystemConfigPayload) {
+export function createSystemConfig(data: CreateSystemConfigPayload) {
     return post<unknown>('/v1/system/config/create', data)
 }
 
-export function updateSystemConfig(data: SystemConfigPayload) {
+export function updateSystemConfig(data: UpdateSystemConfigPayload) {
     return post<unknown>('/v1/system/config/update', data)
 }
 
@@ -88,11 +93,11 @@ export function getDictTypeDetail(params: { id: number | string }) {
     return get<DictType>('/v1/system/dict/type/detail', params)
 }
 
-export function createDictType(data: Record<string, unknown>) {
+export function createDictType(data: CreateDictTypePayload) {
     return post<unknown>('/v1/system/dict/type/create', data)
 }
 
-export function updateDictType(data: Record<string, unknown>) {
+export function updateDictType(data: UpdateDictTypePayload) {
     return post<unknown>('/v1/system/dict/type/update', data)
 }
 
@@ -104,11 +109,11 @@ export function getDictItemList(params: Record<string, unknown>) {
     return get<PageData<DictItem>>('/v1/system/dict/item/list', params)
 }
 
-export function createDictItem(data: Record<string, unknown>) {
+export function createDictItem(data: CreateDictItemPayload) {
     return post<unknown>('/v1/system/dict/item/create', data)
 }
 
-export function updateDictItem(data: Record<string, unknown>) {
+export function updateDictItem(data: UpdateDictItemPayload) {
     return post<unknown>('/v1/system/dict/item/update', data)
 }
 
@@ -219,7 +224,7 @@ export function getSystemFileList(params?: Record<string, unknown>) {
 }
 
 export function submitSystemFileExport(data: SystemFileExportPayload) {
-    return post<ExportTaskSubmitResult>('/v1/system/file/export', data as unknown as Record<string, unknown>)
+    return post<ExportTaskSubmitResult>('/v1/system/file/export', data)
 }
 
 export function getSystemFileDetail(params: { id: number | string }) {
@@ -270,11 +275,11 @@ export function getSystemFileFolderStats(data: { id: number | string }) {
     return get<{ file_count: number; child_folder_count: number; total_size: number }>('/v1/system/file/folder/stats', data)
 }
 
-export function createSystemFileFolder(data: SystemFileFolderPayload) {
+export function createSystemFileFolder(data: CreateSystemFileFolderPayload) {
     return post<SystemFileFolder>('/v1/system/file/folder/create', data)
 }
 
-export function updateSystemFileFolder(data: SystemFileFolderPayload) {
+export function updateSystemFileFolder(data: UpdateSystemFileFolderPayload) {
     return post<SystemFileFolder>('/v1/system/file/folder/update', data)
 }
 
@@ -290,7 +295,7 @@ export function moveSystemFile(data: SystemFileMovePayload) {
     return post<{ total: number; moved: number; skipped: number }>('/v1/system/file/move', data)
 }
 
-export function uploadSystemFileLocal(files: File | File[], extra: Record<string, unknown> = {}, options: AxiosRequestConfig = {}) {
+export function uploadSystemFileLocal(files: File | File[], extra: Record<string, unknown> = {}, options: BusinessRequestConfig = {}) {
     return upload<SystemFile | SystemFile[] | SystemFileLocalUploadBatchResult>('/v1/system/file/upload/local', files, extra, options)
 }
 
@@ -327,7 +332,7 @@ export function testStorageConfig(data: StorageConfigPayload) {
 }
 
 export function getStorageSecret(params: StorageSecretPayload) {
-    return get<StorageSecretResult>('/v1/system/storage/secret', params as unknown as Record<string, unknown>)
+    return get<StorageSecretResult>('/v1/system/storage/secret', { driver: params.driver, field: params.field })
 }
 
 export function getSmsConfig() {

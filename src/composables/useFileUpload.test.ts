@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import axios from 'axios'
 import { useFileUpload, type UploadTask } from '@/composables/useFileUpload'
-import type { SystemFile } from '@/types/system'
+import type { SystemFile, SystemFileUploadCompleteBatchResult } from '@/types/system'
 
 const hoisted = vi.hoisted(() => ({
     mockCalculateHash: vi.fn(),
@@ -9,9 +10,10 @@ const hoisted = vi.hoisted(() => ({
     mockFetchCredentialBatch: vi.fn(),
     mockCompleteBatch: vi.fn(),
     mockFetchUploadOptions: vi.fn(),
-    mockUploadSystemFile: vi.fn(),
+    mockUploadSystemFile: vi.fn<typeof import('@/modules/system/service').uploadSystemFile>(),
     mockUploadSystemFiles: vi.fn(),
     mockInitMultipartUpload: vi.fn(),
+    mockCompleteMultipartUpload: vi.fn(),
     mockAbortMultipartUpload: vi.fn(),
 }))
 
@@ -24,7 +26,7 @@ vi.mock('@/modules/system/service', () => ({
     uploadSystemFile: hoisted.mockUploadSystemFile,
     uploadSystemFiles: hoisted.mockUploadSystemFiles,
     initMultipartUpload: hoisted.mockInitMultipartUpload,
-    completeMultipartUpload: vi.fn(),
+    completeMultipartUpload: hoisted.mockCompleteMultipartUpload,
     abortMultipartUpload: hoisted.mockAbortMultipartUpload,
 }))
 
@@ -44,6 +46,18 @@ vi.mock('@/locales', () => ({
 }))
 
 describe('composables/useFileUpload.ts', () => {
+    const uploadedFile: SystemFile = {
+        id: 1,
+        uid: 1,
+        origin_name: 'test.txt',
+        name: 'test.txt',
+        path: '/test.txt',
+        size: 4,
+        uuid: 'upload-1',
+        mime_type: 'text/plain',
+        is_public: 0,
+    }
+
     beforeEach(() => {
         vi.resetAllMocks()
         hoisted.mockFetchUploadOptions.mockResolvedValue({
@@ -55,7 +69,98 @@ describe('composables/useFileUpload.ts', () => {
             supports_multipart_upload: false,
         })
         hoisted.mockCalculateHash.mockResolvedValue('hash-code')
-        hoisted.mockUploadSystemFile.mockResolvedValue({ id: 1 } as SystemFile)
+        hoisted.mockUploadSystemFile.mockResolvedValue(uploadedFile)
+    })
+
+    it.each([false, true])('复用登记期间保持上传保护，失败后保留原文件供重试（分片 %s）', async (enableMultipart) => {
+        const upload = useFileUpload()
+        const file = new File(['test'], 'test.txt')
+        if (enableMultipart) Object.defineProperty(file, 'size', { value: 21 * 1024 * 1024 })
+        const task = upload.createUploadTask(file)
+        upload.uploadTasks.value = [task]
+        const options = { driver: 'aliyun_oss', enableMultipart, onReuse: vi.fn(), onResult: vi.fn() }
+        hoisted.mockFetchUploadOptions.mockResolvedValue({ max_file_size_mb: 0, supports_multipart_upload: true })
+        hoisted.mockCalculateHash.mockImplementation(async (_file, progress: (percent: number) => void) => {
+            progress(100)
+            return 'hash-code'
+        })
+        const registration = Promise.withResolvers<SystemFile>()
+        if (enableMultipart) {
+            hoisted.mockInitMultipartUpload.mockResolvedValue({ complete_token: 'reuse-token' })
+            hoisted.mockCompleteMultipartUpload.mockReturnValueOnce(registration.promise).mockResolvedValue(uploadedFile)
+        } else {
+            hoisted.mockUploadSystemFile.mockImplementationOnce(async (_file, request) => {
+                request?.onReuse?.()
+                return registration.promise
+            }).mockImplementationOnce(async (_file, request) => {
+                request?.onReuse?.()
+                return uploadedFile
+            })
+        }
+
+        const pending = upload.uploadOneTask(task, options)
+        await flushPromises()
+        expect(task.status).toBe('uploading')
+        expect(task.progress).toBeLessThan(100)
+        expect(upload.uploading.value).toBe(true)
+        expect(upload.uploadFinishedCount.value).toBe(0)
+        expect(options.onReuse).not.toHaveBeenCalled()
+        expect(options.onResult).not.toHaveBeenCalled()
+        if (enableMultipart) {
+            expect(hoisted.mockCompleteMultipartUpload).toHaveBeenCalledWith(expect.objectContaining({ complete_token: 'reuse-token', reuse: true, parts: [] }))
+        }
+
+        registration.reject(new Error('registration failed'))
+        await pending
+        expect(task.status).toBe('error')
+        expect(task.file).toBe(file)
+        expect(upload.uploading.value).toBe(false)
+        expect(options.onReuse).not.toHaveBeenCalled()
+        expect(options.onResult).not.toHaveBeenCalled()
+
+        await upload.uploadOneTask(task, options)
+        expect(task).toMatchObject({ status: 'reuse', progress: 100, result: uploadedFile, file: null })
+        expect(upload.uploadFinished.value).toBe(true)
+        expect(options.onReuse).toHaveBeenCalledTimes(1)
+        expect(options.onResult).toHaveBeenCalledWith(uploadedFile)
+    })
+
+    it('批量复用仅通知登记成功项，失败项保留原文件', async () => {
+        const upload = useFileUpload()
+        const tasks = ['a.txt', 'b.txt'].map((name) => upload.createUploadTask(new File(['test'], name)))
+        upload.uploadTasks.value = tasks
+        const options = { onReuse: vi.fn(), onResult: vi.fn() }
+        hoisted.mockFetchUploadOptions.mockResolvedValue({ active_driver: 'aliyun_oss', max_file_size_mb: 0, supports_direct_upload: true })
+        hoisted.mockResolveDriver.mockResolvedValue('aliyun_oss')
+        hoisted.mockCalculateHash.mockImplementation(async (_file, progress: (percent: number) => void) => {
+            progress(100)
+            return 'hash-code'
+        })
+        hoisted.mockFetchCredentialBatch.mockResolvedValue({
+            items: tasks.map(({ id }) => ({ client_id: id, success: true, data: { reuse: true, complete_token: id } })),
+        })
+        const registration = Promise.withResolvers<SystemFileUploadCompleteBatchResult>()
+        hoisted.mockCompleteBatch.mockReturnValueOnce(registration.promise)
+
+        const pending = upload.runUploadQueue(tasks, options)
+        await flushPromises()
+        expect(hoisted.mockCompleteBatch).toHaveBeenCalledTimes(1)
+        expect(tasks.every((task) => task.status === 'uploading' && task.progress < 100)).toBe(true)
+        expect(upload.uploading.value).toBe(true)
+        expect(options.onReuse).not.toHaveBeenCalled()
+        registration.resolve({
+            items: [
+                { client_id: tasks[1].id, success: false },
+                { client_id: tasks[0].id, success: true, data: uploadedFile },
+            ],
+        })
+        await pending
+        expect(tasks[0]).toMatchObject({ status: 'reuse', progress: 100, result: uploadedFile, file: null })
+        expect(tasks[1].status).toBe('error')
+        expect(tasks[1].file).not.toBeNull()
+        expect(options.onReuse).toHaveBeenCalledTimes(1)
+        expect(options.onResult).toHaveBeenCalledTimes(1)
+        expect(options.onResult).toHaveBeenCalledWith(uploadedFile)
     })
 
     it.each(['success', 'failure'])('marks a retried task busy before upload capabilities resolve (%s)', async (outcome) => {
@@ -117,13 +222,6 @@ describe('composables/useFileUpload.ts', () => {
     })
 
     it('runUploadQueue 批量上传时，fetchSystemFileUploadOptions 调用次数不超过 1 次', async () => {
-
-        const { uploadSystemFile: mockUploadSystemFile } = await import('@/modules/system/service')
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        vi.mocked(mockUploadSystemFile).mockResolvedValue({ id: 1 } as any)
-
-        hoisted.mockCalculateHash.mockResolvedValue('hash-code')
-
         const { runUploadQueue } = useFileUpload()
         const tasks: UploadTask[] = [
             { id: 'task-1', file: new File(['a'], 'a.txt', { type: 'text/plain' }), name: 'a.txt', size: 1, progress: 0, status: 'pending' as const },

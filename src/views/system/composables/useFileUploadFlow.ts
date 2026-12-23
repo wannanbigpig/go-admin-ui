@@ -1,3 +1,4 @@
+import { useFilePermissions } from './useFilePermissions'
 import { onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -34,6 +35,7 @@ const isExternalFileDragEvent = (event?: DragEvent) => {
 
 export function useFileUploadFlow(options: UseFileUploadFlowOptions) {
     const { t } = useI18n()
+    const { canUpload, canUploadDirectory } = useFilePermissions()
     const uploadInputRef = ref<HTMLInputElement>()
     const uploadDirectoryInputRef = ref<HTMLInputElement>()
     const isDraggingUpload = ref(false)
@@ -68,6 +70,7 @@ export function useFileUploadFlow(options: UseFileUploadFlowOptions) {
         const failed = tasks.filter((t) => t.status === 'error').length
         const total = tasks.length
 
+        if (success + failed !== total) return success
         if (failed === 0) {
             ElMessage.success(t('system.file.uploadSummaryAllSuccess', { total }))
         } else if (success === 0) {
@@ -75,15 +78,34 @@ export function useFileUploadFlow(options: UseFileUploadFlowOptions) {
         } else {
             ElMessage.warning(t('system.file.uploadSummary', { success, failed }))
         }
+        return success
     }
 
-    const openUploadPicker = () => uploadInputRef.value?.click()
-    const openUploadDirectoryPicker = () => uploadDirectoryInputRef.value?.click()
+    const openUploadPicker = () => {
+        if (canUpload.value && !rejectConcurrentUpload()) uploadInputRef.value?.click()
+    }
+    const openUploadDirectoryPicker = () => {
+        if (canUploadDirectory.value && !rejectConcurrentUpload()) uploadDirectoryInputRef.value?.click()
+    }
 
     const isCurrentTaskBatch = (tasks: UploadTask[]) => isSameUploadTaskBatch(uploadTasks.value, tasks)
 
+    const finishUploadBatch = async (currentTasks: UploadTask[], refreshFolders = false) => {
+        if (!isCurrentTaskBatch(currentTasks)) return
+        // 刷新目录时用户可以重试，先按本批结算时的状态汇总。
+        const succeeded = showUploadSummary(currentTasks)
+        if (refreshFolders) await options.loadFolderTree()
+        if (!isCurrentTaskBatch(currentTasks)) return
+        if (succeeded > 0) await options.getList()
+        if (succeeded === currentTasks.length) {
+            window.setTimeout(() => {
+                if (isCurrentTaskBatch(currentTasks) && !uploading.value) clearTasks()
+            }, 1200)
+        }
+    }
+
     const uploadFilesInQueue = async (files: File[]) => {
-        if (files.length === 0) return
+        if (!canUpload.value || files.length === 0) return
         if (rejectConcurrentUpload()) return
         folderPathsByTaskId.clear()
         const uploadOptions = { folderId: options.selectedFolderId.value, enableMultipart: true }
@@ -91,20 +113,13 @@ export function useFileUploadFlow(options: UseFileUploadFlowOptions) {
         uploadTasks.value = currentTasks
         uploadQueueExpanded.value = false
         await runUploadQueue(uploadTasks.value, uploadOptions)
-        if (!isCurrentTaskBatch(currentTasks)) return
-        showUploadSummary(currentTasks)
-        if (currentTasks.some((task) => task.status === 'success' || task.status === 'reuse')) {
-            await options.getList()
-        }
-        if (currentTasks.every((task) => task.status === 'success' || task.status === 'reuse')) {
-            window.setTimeout(() => {
-                if (isCurrentTaskBatch(currentTasks) && !uploading.value) clearTasks()
-            }, 1200)
-        }
+        await finishUploadBatch(currentTasks)
     }
 
+    const canRetryUpload = (task: UploadTask) => canUpload.value && (task.folderId !== undefined || !folderPathsByTaskId.has(task.id) || canUploadDirectory.value)
+
     const retryUploadTask = async (task: UploadTask) => {
-        if (task.status !== 'error') return
+        if (task.status !== 'error' || !canRetryUpload(task)) return
         if (rejectConcurrentUpload()) return
         retryingUpload.value = true
         try {
@@ -233,9 +248,10 @@ export function useFileUploadFlow(options: UseFileUploadFlowOptions) {
     }
 
     const uploadDirectoryInQueue = async (files: File[]) => {
-        if (files.length === 0) return
+        if (!canUploadDirectory.value || files.length === 0) return
         if (rejectConcurrentUpload()) return
         preparingDirectory.value = true
+        let currentTasks: UploadTask[]
 
         try {
             const baseFolderId = options.selectedFolderId.value
@@ -244,10 +260,10 @@ export function useFileUploadFlow(options: UseFileUploadFlowOptions) {
             const createdPathIds = new Map<string, number | string | null>([['', baseFolderId]])
             const pendingPathIds = new Map<string, Promise<number | string | null>>()
             const uploadOptions = { folderId: baseFolderId, enableMultipart: true }
-            const currentTasks = files.map((file) => createUploadTask(file, { name: file.name, uploadOptions }))
+            uploadTasks.value = files.map((file) => createUploadTask(file, { name: file.name, uploadOptions }))
+            currentTasks = uploadTasks.value
             folderPathsByTaskId.clear()
             currentTasks.forEach((task, index) => folderPathsByTaskId.set(task.id, extractRelativeFolderPath(files[index])))
-            uploadTasks.value = currentTasks
             uploadQueueExpanded.value = false
 
             const relativeFolderPaths = Array.from(new Set(files.map(extractRelativeFolderPath).filter(Boolean))).sort((left, right) => left.split('/').length - right.split('/').length)
@@ -279,22 +295,11 @@ export function useFileUploadFlow(options: UseFileUploadFlowOptions) {
                 readyTasks.push(task)
             }
 
-            preparingDirectory.value = false
             if (readyTasks.length > 0) await runUploadQueue(readyTasks, uploadOptions)
-            if (!isCurrentTaskBatch(currentTasks)) return
-            await options.loadFolderTree()
-            showUploadSummary(currentTasks)
-            if (currentTasks.some((task) => task.status === 'success' || task.status === 'reuse')) {
-                await options.getList()
-            }
-            if (currentTasks.every((task) => task.status === 'success' || task.status === 'reuse')) {
-                window.setTimeout(() => {
-                    if (isCurrentTaskBatch(currentTasks) && !uploading.value) clearTasks()
-                }, 1200)
-            }
         } finally {
             preparingDirectory.value = false
         }
+        await finishUploadBatch(currentTasks, true)
     }
 
     const handleFileInputChange = async (event: Event) => {
@@ -317,12 +322,12 @@ export function useFileUploadFlow(options: UseFileUploadFlowOptions) {
     }
 
     const handleUploadDragEnter = (event: DragEvent) => {
-        if (!isExternalFileDragEvent(event)) return
+        if (!canUpload.value || !isExternalFileDragEvent(event)) return
         isDraggingUpload.value = true
     }
 
     const handleUploadDragOver = (event: DragEvent) => {
-        if (!isExternalFileDragEvent(event)) return
+        if (!canUpload.value || !isExternalFileDragEvent(event)) return
         isDraggingUpload.value = true
     }
 
@@ -352,6 +357,7 @@ export function useFileUploadFlow(options: UseFileUploadFlowOptions) {
         openUploadPicker,
         openUploadDirectoryPicker,
         clearTasks,
+        canRetryUpload,
         retryUploadTask,
         handleFileInputChange,
         handleDirectoryInputChange,

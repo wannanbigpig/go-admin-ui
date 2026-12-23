@@ -12,7 +12,7 @@
         </section>
 
         <div class="xl-container xl-m-bottom-16 search-panel">
-            <el-form ref="statsQueryFormRef" class="xl-search-form" :model="statsQuery" @submit.prevent="handleStatsSearch" @keydown.enter.prevent="handleStatsSearch">
+            <el-form ref="statsQueryFormRef" class="xl-search-form" :model="statsQuery" @submit.prevent="handleStatsSearch">
                 <el-row id="taskStatsSearchForm" :gutter="16">
                     <el-col :xs="24" :sm="12" :md="6" :lg="5">
                         <el-form-item :label="t('system.task.code')" prop="task_code">
@@ -33,12 +33,12 @@
                             </el-select>
                         </el-form-item>
                     </el-col>
-                    <el-col :xs="24" :sm="12" :md="12" :lg="7">
+                    <el-col class="xl-search-range" :xs="24" :sm="12" :md="12" :lg="7">
                         <el-form-item :label="t('system.task.timeRange')" prop="statsDateRange">
                             <xl-date-range-picker v-model="statsDateRange" />
                         </el-form-item>
                     </el-col>
-                    <xl-collapsible-search-btn :loading="statsLoading" :maxShow="4" @search="handleStatsSearch" @reset="handleStatsReset" :modelRef="statsQueryFormRef" nodeName="#taskStatsSearchForm > .el-col" />
+                    <xl-collapsible-search-btn :loading="statsLoading" :maxShow="4" @reset="handleStatsReset" :modelRef="statsQueryFormRef" nodeName="#taskStatsSearchForm > .el-col" />
                 </el-row>
             </el-form>
         </div>
@@ -125,7 +125,7 @@
                         type="button"
                         class="outcome-item"
                         :class="`is-${enumKey(RunState, item.status)}`"
-                        :disabled="item.value === 0"
+                        :disabled="item.value === 0 || !hasDetailRange"
                         @click="openRunDetails(item.status)"
                     >
                         <span class="outcome-item__status" />
@@ -164,7 +164,7 @@
 <script setup lang="ts">
 import { RunState, TimeBasis, StatsWindow, TaskKind, TaskSource, enumKey } from '@/constants/businessEnums'
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { type FormInstance } from 'element-plus'
+import type { CollapseModelValue, FormInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { DataLine, PieChart, Refresh, Select, Warning } from '@element-plus/icons-vue'
@@ -202,7 +202,7 @@ let statsRequestVersion = 0
 const incidentQuery = ref<Pick<TaskRunStatsQuery, 'task_code' | 'start_time' | 'end_time'> | null>(null)
 const incidentResult = ref<CronRecordIncidentResult | null>(null)
 let incidentRequestVersion = 0
-const expandedSections = ref<string[]>([])
+const expandedSections = ref<CollapseModelValue>([])
 const statsSummary = ref<TaskRunStats>({
     detail_time_basis: TimeBasis.finished_at,
     detail_start_time: '',
@@ -276,6 +276,11 @@ const selectedRangeLabel = computed(() => {
     return `${range[0].slice(0, 10)} — ${range[1].slice(0, 10)}`
 })
 
+const hasDetailRange = computed(() => {
+    const stats = statsSummary.value
+    return Boolean((stats.detail_start_at && stats.detail_end_at) || (stats.detail_start_time && stats.detail_end_time))
+})
+
 const summaryCards = computed<
     Array<{
         key: string
@@ -314,8 +319,8 @@ const summaryCards = computed<
         precision: 0,
         icon: markRaw(Warning),
         tone: 'danger',
-        hint: t('system.task.failedDrilldownHint'),
-        drilldownStatus: RunState.failed,
+        hint: hasDetailRange.value ? t('system.task.failedDrilldownHint') : resultRangeLabel.value,
+        drilldownStatus: hasDetailRange.value ? RunState.failed : undefined,
     },
     {
         key: 'success_rate',
@@ -355,7 +360,7 @@ const efficiencyMetrics = computed(() => [
 ])
 
 const openRunDetails = (status: TaskRunDrilldownStatus) => {
-    if (statsLoading.value || statsFailed.value) return
+    if (statsLoading.value || statsFailed.value || !hasDetailRange.value) return
     void router.push({ path: '/task/center', query: buildTaskRunDrilldownQuery(statsSummary.value, status) })
 }
 
@@ -397,7 +402,7 @@ const trendTableTitle = computed(
             { prop: 'interrupted_count', h_label: t('system.task.interruptedCount'), minWidth: 130, align: 'center' },
             { prop: 'sampled_success_count', h_label: t('system.task.sampledSuccessCount'), minWidth: 150, align: 'center' },
             { prop: 'duration_max_ms', h_label: t('system.task.durationMaxMs'), minWidth: 130, align: 'center', formatter: (row) => formatDuration(row.duration_max_ms) },
-        ] as TableColumn<TaskRunTrendPoint>[]
+        ] satisfies TableColumn<TaskRunTrendPoint>[]
 )
 
 const chartColor = (variable: string, fallback: string) => {

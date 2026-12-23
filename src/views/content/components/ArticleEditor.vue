@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter, type RouteLocationNormalized } from 'vue-router'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type InputInstance } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type InputInstance, type RadioGroupProps } from 'element-plus'
 import { ArrowLeft, Close, Expand, Fold, MagicStick, Tickets } from '@element-plus/icons-vue'
 import {
     ArticleEditorMode,
@@ -27,7 +27,7 @@ import { usePermission } from '@/composables/usePermission'
 import { useSubmitLock } from '@/composables/useSubmitLock'
 import { extractArticleSummary, getArticleHeadings } from '@/modules/article/markdown'
 import { draftCategory, normalizeArticleTags, withRetainedOptions, type CategoryChoice, type TagChoice } from '@/modules/article/taxonomy'
-import { validateFormSafely } from '@/modules/shared/form'
+import { panelSelectProps, validateFormSafely } from '@/modules/shared/form'
 import { fetchSystemFileBlob } from '@/modules/system/service'
 import { useRefreshStore } from '@/stores/refresh'
 import ArticleAssist from './ArticleAssist.vue'
@@ -60,6 +60,10 @@ const form = reactive({
     visibility: ArticleScope.public as ArticleVisibility,
     reader_dept_ids: [] as number[],
 })
+function setVisibility(value: RadioGroupProps['modelValue']) {
+    const scope = Object.values(ArticleScope).find((scope) => scope === value)
+    if (scope !== undefined) form.visibility = scope
+}
 const loading = ref(true)
 const conflict = ref(false)
 const pastingImages = ref(false)
@@ -82,7 +86,7 @@ let focusAfterSettings: 'title' | 'content' | undefined
 // 保留已通过保存的草稿，发布动作失败后可复用同一版本重试。
 const savedDraft = ref<{ id: number; version: number; editor_type: ArticleEditorType; fields: string }>()
 const loadedDraftSignature = ref('')
-const hasUnsavedDraft = computed(() => loadedDraftSignature.value !== '' && draftSignature() !== loadedDraftSignature.value)
+const hasUnsavedDraft = computed(() => loadedDraftSignature.value !== '' && (bodyEditor.value?.hasPendingMarkdownBlock || draftSignature() !== loadedDraftSignature.value))
 const articleId = computed(() => savedDraft.value?.id ?? detail.value?.id ?? props.id)
 const heading = computed(() => t(articleId.value ? 'article.edit' : 'article.create'))
 const canSubmit = computed(() => canTransition('submit'))
@@ -537,7 +541,7 @@ onMounted(load)
                             @summary="form.summary = $event"
                         >
                             <template v-if="!articleId && departments.owner_departments.length !== 1" #department>
-                                <el-select v-model="form.dept_id" filterable :aria-label="t('article.dept')" :placeholder="t('article.requiredDept')">
+                                <el-select v-bind="panelSelectProps" v-model="form.dept_id" filterable :aria-label="t('article.dept')" :placeholder="t('article.requiredDept')">
                                     <el-option v-for="dept in departments.owner_departments" :key="dept.id" :value="dept.id" :label="dept.name" />
                                 </el-select>
                             </template>
@@ -556,7 +560,7 @@ onMounted(load)
                 :before-close="beforeCloseSettings"
                 @closed="focusDocument"
             >
-                <el-form ref="settingsForm" :model="form" :rules="rules" label-position="top" class="settings-form" @submit.prevent>
+                <el-form ref="settingsForm" :disabled="isSubmitting" :model="form" :rules="rules" label-position="top" class="settings-form" @submit.prevent>
                     <el-alert v-if="publication && failedTransition === intent" type="warning" :closable="false" :title="t(publication.failed)" />
                     <el-alert v-else-if="publication" type="info" :closable="false" :title="t(publication.hint)" />
                     <div class="settings-row">
@@ -599,7 +603,7 @@ onMounted(load)
                         </el-button>
                     </el-form-item>
                     <el-form-item :label="t('article.visibility')">
-                        <el-radio-group v-model="form.visibility">
+                        <el-radio-group :model-value="form.visibility" @update:model-value="setVisibility">
                             <el-radio-button v-for="scope in ArticleScope" :key="scope" :value="scope">{{ t(`article.scope.${enumKey(ArticleScope, scope)}`) }}</el-radio-button>
                         </el-radio-group>
                         <p class="field-hint">

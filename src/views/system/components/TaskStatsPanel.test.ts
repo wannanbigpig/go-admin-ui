@@ -78,15 +78,26 @@ describe('TaskStatsPanel drilldown', () => {
         wrapper.unmount()
     })
 
+    it('does not open unfiltered records when no hourly window is selected', async () => {
+        mocks.fetchStats.mockResolvedValueOnce({ ...initialStats, detail_start_time: null, detail_end_time: null, total_count: 0, failed_count: 0 })
+        const wrapper = shallowMount(TaskStatsPanel)
+        await flushPromises()
+        const card = wrapper.get('.metric-card.is-danger')
+        await card.trigger('click')
+        expect(mocks.routerPush).not.toHaveBeenCalled()
+        expect(card.attributes('role')).toBeUndefined()
+        wrapper.unmount()
+    })
+
     it('keeps the latest statistics and detail window when an earlier search completes late', async () => {
         const wrapper = shallowMount(TaskStatsPanel)
         try {
             await flushPromises()
             let completeOld!: (value: typeof initialStats) => void
             mocks.fetchStats.mockReturnValueOnce(new Promise((resolve) => { completeOld = resolve }))
-            await wrapper.get('.xl-search-form').trigger('keydown.enter')
+            await wrapper.get('.xl-search-form').trigger('submit')
             mocks.fetchStats.mockResolvedValueOnce({ ...initialStats, task_code: 'latest', failed_count: 5 })
-            await wrapper.get('.xl-search-form').trigger('keydown.enter')
+            await wrapper.get('.xl-search-form').trigger('submit')
             await flushPromises()
 
             completeOld({ ...initialStats, task_code: 'stale', failed_count: 3 })
@@ -105,7 +116,7 @@ describe('TaskStatsPanel drilldown', () => {
         try {
             await flushPromises()
             mocks.fetchStats.mockRejectedValueOnce(new Error('network unavailable'))
-            await wrapper.get('.xl-search-form').trigger('keydown.enter')
+            await wrapper.get('.xl-search-form').trigger('submit')
             await flushPromises()
 
             expect(wrapper.find('[data-testid="task-stats-failed"]').exists()).toBe(false)

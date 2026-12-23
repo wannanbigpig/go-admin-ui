@@ -2,7 +2,7 @@
     <div>
         <PageHeading :title="t('permission.menu.title')" :description="t('permission.menu.pageDescription')" />
         <div class="xl-container xl-m-bottom-16">
-            <el-form class="xl-search-form" ref="queryFormRef" size="default" :model="queryWhere" @submit.prevent="handleSearch" @keydown.enter.prevent="handleSearch">
+            <el-form class="xl-search-form" ref="queryFormRef" size="default" :model="queryWhere" @submit.prevent="handleSearch">
                 <el-row id="searchForm" :gutter="20">
                     <el-col :span="4">
                         <el-form-item :label="t('common.labels.status')" prop="status">
@@ -13,7 +13,7 @@
                             </el-select>
                         </el-form-item>
                     </el-col>
-                    <xl-collapsible-search-btn :loading="loading" :maxShow="3" @search="handleSearch" @reset="handleReset" :modelRef="queryFormRef" nodeName="#searchForm > .el-col" />
+                    <xl-collapsible-search-btn :loading="loading" :maxShow="3" @reset="handleReset" :modelRef="queryFormRef" nodeName="#searchForm > .el-col" />
                 </el-row>
             </el-form>
         </div>
@@ -36,28 +36,20 @@
                         <el-tag v-if="item.tag" :type="item.tag[val as string | number]?.type || 'info'">
                             {{ item.tag[val as string | number]?.text || val }}
                         </el-tag>
-                        <el-tooltip v-else-if="item.copy" trigger="click" effect="customized" :content="t('common.actions.copySuccess')" placement="left">
-                            <span @click="copyText(String(val))" class="xl-cursor-pointer">
-                                {{ val }}
-                            </span>
-                        </el-tooltip>
                         <span v-else-if="item.prop == 'title'" class="xl-label-with-icon-right">
-                            <el-icon v-if="(row as Menu).icon"> <xl-icon :icon="(row as Menu).icon || ''" /> </el-icon> <span>{{ val }}</span>
+                            <el-icon v-if="row.icon"> <xl-icon :icon="row.icon" /> </el-icon> <span>{{ val }}</span>
                         </span>
                         <span v-else>{{ val }}</span>
                     </template>
                     <template #operation>
-                        <el-table-column width="200" :label="t('common.labels.operation')" align="center" fixed="right">
-                            <template #default="scope">
-                                <xl-action-buttons :buttons="actionButtons" :scope="scope" />
-                            </template>
-                        </el-table-column>
+                        <!-- @vue-generic {Menu} -->
+                        <xl-action-column :width="200" :buttons="actionButtons" />
                     </template>
                 </xl-table-list>
             </div>
         </div>
         <!-- 编辑抽屉 -->
-        <menu-edit-drawer ref="menuDrawerRef" :get-list="getList" />
+        <menu-edit-drawer ref="menuDrawerRef" :get-list="refreshList" />
     </div>
 </template>
 
@@ -65,13 +57,12 @@
 import PageHeading from '@/components/pageHeading/index.vue'
 import { Icon as XlIcon } from '@iconify/vue'
 import xlTableList from '@/components/tableList/index.vue'
-import xlActionButtons from '@/components/actionButtons/index.vue'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
 import xlCollapsibleSearchBtn from '@/components/collapsibleSearchBtn/index.vue'
 import MenuEditDrawer from '../components/MenuEditDrawer.vue'
-import { onMounted, ref, reactive, computed, markRaw, nextTick } from 'vue'
+import { onMounted, ref, reactive, computed, markRaw } from 'vue'
 import { usePermission } from '@/composables/usePermission'
-import { useClipboard } from '@/composables/useClipboard'
 import { MENU_STATUS, MENU_TYPE } from '@/modules/menu/model'
 import { useMenuList } from '@/modules/menu/useMenuList'
 import { useMenuTreeExpand } from '@/modules/menu/useMenuTreeExpand'
@@ -82,13 +73,12 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 
 const { getButtonInfoFull } = usePermission()
-const { copyText } = useClipboard()
 const { t } = useI18n()
 const addChildButtonInfo = getButtonInfoFull('menu:addChild')
 const updateButtonInfo = getButtonInfoFull('menu:update')
 const deleteButtonInfo = getButtonInfoFull('menu:delete')
 
-const { loading, menuList, getList } = useMenuList()
+const { loading, menuList, getList, refreshList, loadInitialList } = useMenuList()
 loading.value = true
 const refreshingPermissions = ref(false)
 const menuDrawerRef = ref<InstanceType<typeof MenuEditDrawer> | null>(null)
@@ -110,9 +100,7 @@ const { isExpanded, handleToggleExpand, resetExpanded } = useMenuTreeExpand({
 
 const handleSearch = () => {
     resetExpanded()
-    const params: Record<string, unknown> = {}
-    if (queryWhere.status !== '') params.status = queryWhere.status
-    getList(params, true)
+    getList(typeof queryWhere.status === 'number' ? { status: queryWhere.status } : undefined, true)
 }
 
 const handleReset = () => {
@@ -129,7 +117,7 @@ const handleRefreshPermissions = async () => {
     try {
         await refreshMenuPermissionCache()
         ElMessage.success(t('common.result.refreshSuccess'))
-        await getList(queryWhere)
+        await refreshList()
     } catch {
         ElMessage.error(t('common.result.refreshFailed'))
     } finally {
@@ -160,12 +148,7 @@ const actionButtons = markRaw([
     },
 ])
 
-onMounted(async () => {
-    loading.value = true
-    await nextTick()
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    await getList(queryWhere)
-})
+onMounted(loadInitialList)
 
 const tableTitle = computed(
     () =>
@@ -182,7 +165,6 @@ const tableTitle = computed(
                 h_label: t('permission.menu.routeOrPermission'),
                 minWidth: 260,
                 hidden: true,
-                customRow: true,
                 overflow: true,
                 copy: true,
                 h_tip: t('permission.menu.tooltips.routeOrPermission'),
@@ -269,7 +251,7 @@ const tableTitle = computed(
                 width: 160,
                 h_tip: t('permission.menu.tooltips.updatedAt'),
             },
-        ]) as TableColumn<Menu>[]
+        ]) satisfies TableColumn<Menu>[]
 )
 </script>
 

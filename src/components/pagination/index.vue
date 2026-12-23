@@ -1,31 +1,28 @@
 <template>
-    <el-pagination
-        :page-sizes="[10, 20, 50, 100]"
-        layout="total, sizes, prev, pager, next, jumper"
-        v-model:current-page="currentPageValue"
-        v-model:page-size="pageSizeValue"
-        :total="total"
-        class="xl-pagination"
-    />
+    <div ref="container" class="xl-pagination-container">
+        <el-pagination
+            :page-sizes="[10, 15, 20, 50, 100]"
+            :layout="compact ? 'total, sizes, jumper, ->, prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
+            :pager-count="compact ? 5 : 7"
+            :size="compact ? 'small' : undefined"
+            v-model:current-page="currentPageValue"
+            v-model:page-size="pageSizeValue"
+            :total="total"
+            class="xl-pagination"
+            :class="{ 'xl-pagination--compact': compact }"
+        />
+    </div>
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance } from 'vue'
+import { computed, ref } from 'vue'
+import { useCompactWidth } from '@/composables/useCompactWidth'
+import { usePaginationEvents, type PaginationOptions } from './usePaginationEvents'
 
 // ==================== Props 定义 ====================
-interface Props {
-    /** 当前页码 */
-    currentPage?: number
-    /** 每页显示条数 */
-    pageSize?: number
-    /** 总条数 */
-    total?: number
-    // 向后兼容：支持旧的命名方式
-    page?: number
+interface Props extends Partial<PaginationOptions> {
+    /** 兼容旧的每页条数属性 */
     page_size?: number
-    // 向后兼容：支持函数 props
-    pageSizeChange?: (size: number) => void
-    pageChange?: (page: number) => void
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -46,60 +43,61 @@ const emit = defineEmits<{
     (e: 'update:pageSize', size: number): void
 }>()
 
+const container = ref<HTMLElement>()
+const compact = useCompactWidth(container, 760)
+
 // ==================== 计算属性 ====================
+const { handleSizeChange, handleCurrentChange } = usePaginationEvents(() => props, emit)
+
 /** 当前页码（兼容旧属性名） */
 const currentPageValue = computed({
     get: () => props.currentPage ?? props.page ?? 1,
-    set: (page: number) => handleCurrentChange(page),
+    set: (page: number) => {
+        handleCurrentChange(page)
+        emit('update:currentPage', page)
+    },
 })
 
 /** 每页显示条数（兼容旧属性名） */
 const pageSizeValue = computed({
     get: () => props.pageSize ?? props.page_size ?? 10,
-    set: (size: number) => handleSizeChange(size),
+    set: (size: number) => {
+        handleSizeChange(size)
+        emit('update:pageSize', size)
+    },
 })
-
-const instance = getCurrentInstance()
-const hasSizeChangeListener = computed(() => {
-    const vnodeProps = instance?.vnode.props
-    return !!(vnodeProps && (vnodeProps['onSize-change'] || vnodeProps.onSizeChange))
-})
-const hasCurrentChangeListener = computed(() => {
-    const vnodeProps = instance?.vnode.props
-    return !!(vnodeProps && (vnodeProps['onCurrent-change'] || vnodeProps.onCurrentChange))
-})
-
-// ==================== 方法 ====================
-/**
- * 处理每页显示条数变化
- * @param {number} size - 新的每页显示条数
- */
-const handleSizeChange = (size: number) => {
-    if (hasSizeChangeListener.value) {
-        emit('size-change', size)
-    } else {
-        props.pageSizeChange?.(size)
-    }
-    emit('update:pageSize', size)
-}
-
-/**
- * 处理当前页码变化
- * @param {number} page - 新的页码
- */
-const handleCurrentChange = (page: number) => {
-    if (hasCurrentChangeListener.value) {
-        emit('current-change', page)
-    } else {
-        props.pageChange?.(page)
-    }
-    emit('update:currentPage', page)
-}
 </script>
 
 <style lang="scss" scoped>
-.xl-pagination {
+.xl-pagination-container {
+    min-width: 0;
     margin-top: 16px;
+}
+
+.xl-pagination {
     justify-content: flex-end;
+    flex-wrap: wrap;
+    row-gap: 8px;
+}
+
+.xl-pagination--compact {
+    --el-pagination-item-gap: 0px;
+    --el-pagination-button-width-small: 28px;
+    --el-pagination-button-height-small: 32px;
+
+    justify-content: center;
+    column-gap: 8px;
+
+    :deep(.el-pagination__rightwrapper) {
+        flex-basis: 100%;
+        min-width: 0;
+        justify-content: center;
+    }
+
+    :deep(.el-pager) {
+        min-width: 0;
+        flex-wrap: wrap;
+        justify-content: center;
+    }
 }
 </style>

@@ -1,5 +1,5 @@
 <template>
-    <el-skeleton :loading="skeleton && loading && data.length === 0" animated>
+    <el-skeleton :loading="skeleton && loading && data.length === 0 && !hasActiveSort" animated>
         <template #template>
             <div style="padding: 15px">
                 <el-skeleton-item variant="rect" style="width: 100%; height: 40px; margin-bottom: 20px" />
@@ -26,8 +26,9 @@
             >
                 <el-table-column v-if="selectable" type="selection" width="48" align="center" :selectable="rowSelectable" />
                 <template v-if="hasTableTitle">
+                    <!-- @vue-generic {T} -->
                     <el-table-column
-                        v-for="(item, index) in tableTitle"
+                        v-for="(item, index) in displayColumns"
                         :key="String(item.prop) || `column-${index}`"
                         :prop="String(item.prop)"
                         :label="item.h_label"
@@ -35,7 +36,7 @@
                         :width="getColumnWidth(item)"
                         :min-width="getColumnMinWidth(item)"
                         :sortable="item.sortable"
-                        :show-overflow-tooltip="item.overflow"
+                        :show-overflow-tooltip="item.copy && item.overflow ? copyTooltipOptions : item.overflow"
                     >
                         <template v-if="item.h_tip" #header>
                             <span class="xl-label-with-icon">
@@ -55,6 +56,7 @@
                                     {{ getTagText(item, scope.row, scope.$index) }}
                                 </el-tag>
                             </template>
+                            <CopyCell v-else-if="item.copy" :text="String(getCellValue(item, scope.row, scope.$index) ?? '')" :label="item.h_label" />
                             <span v-else>{{ getCellValue(item, scope.row, scope.$index) }}</span>
                         </template>
                     </el-table-column>
@@ -69,23 +71,31 @@
                 </template>
             </el-table>
 
-            <xl-pagination v-if="showPagination" :current-page="currentPage" :page-size="pageSize" :total="pagination.total" @size-change="handlePageSizeChange" @current-change="handlePageChange" />
+            <xl-pagination
+                v-if="pagination && typeof pagination.total === 'number'"
+                :current-page="pagination.currentPage ?? pagination.page ?? 1"
+                :page-size="pagination.pageSize ?? 10"
+                :total="pagination.total"
+                @size-change="handleSizeChange"
+                @current-change="handleCurrentChange"
+            />
         </template>
     </el-skeleton>
 </template>
 
 <script setup lang="ts" generic="T extends object">
-import { computed, ref, getCurrentInstance } from 'vue'
+import { computed, provide, ref } from 'vue'
+import { useCompactWidth } from '@/composables/useCompactWidth'
 import { useI18n } from 'vue-i18n'
 import type { TableInstance } from 'element-plus'
+import { compactTableKey } from './layout'
+import CopyCell from './CopyCell.vue'
 import xlPagination from '@/components/pagination/index.vue'
-import type { TableColumn } from '@/types/common'
+import { usePaginationEvents, type PaginationOptions } from '@/components/pagination/usePaginationEvents'
+import type { SortChangePayload, TableCellScope, TableColumn } from '@/types/common'
 
-interface SortChangePayload {
-    column: unknown
-    prop: string
-    order: 'ascending' | 'descending' | null
-}
+// 溢出提示绑定在 td 上，悬停后不应拦截复制按钮的 Enter 和空格键。
+const copyTooltipOptions = { triggerKeys: [] }
 
 // ==================== Props 定义 ====================
 interface Props {
@@ -102,14 +112,7 @@ interface Props {
     selectable?: boolean | ((row: T, index: number) => boolean)
     height?: string | number
     emptyText?: string
-    pagination?: {
-        total: number
-        page?: number
-        pageSize?: number
-        currentPage?: number
-        pageSizeChange?: (size: number) => void
-        pageChange?: (page: number) => void
-    }
+    pagination?: PaginationOptions
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -124,16 +127,34 @@ const props = withDefaults(defineProps<Props>(), {
     defaultExpandAll: false,
     selectable: false,
     emptyText: '',
-    pagination: () => ({}) as NonNullable<Props['pagination']>,
 })
 
 const { t } = useI18n()
-const emit = defineEmits(['size-change', 'current-change', 'selection-change', 'sort-change'])
-const tableRef = ref<TableInstance>()
+defineSlots<{
+    td?(scope: TableCellScope<T>): unknown
+    operation?(): unknown
+    empty?(): unknown
+}>()
 
-const showPagination = computed(() => props.pagination && typeof props.pagination.total === 'number')
-const currentPage = computed(() => props.pagination.currentPage ?? props.pagination.page ?? 1)
-const pageSize = computed(() => props.pagination.pageSize ?? 10)
+const emit = defineEmits<{
+    'size-change': [size: number]
+    'current-change': [page: number]
+    'selection-change': [selection: T[]]
+    'sort-change': [payload: SortChangePayload]
+}>()
+const tableRef = ref<TableInstance>()
+// 切入骨架屏会卸载 ElTable，已排序的空表改用原有的 v-loading 保留表头状态。
+const hasActiveSort = ref(false)
+
+const compact = useCompactWidth(() => tableRef.value?.$el, 560)
+provide(compactTableKey, compact)
+
+const displayColumns = computed(() => {
+    if (!compact.value || !props.tableTitle.some((column) => column.compactFirst)) return props.tableTitle
+    return [...props.tableTitle.filter((column) => column.compactFirst), ...props.tableTitle.filter((column) => !column.compactFirst)]
+})
+
+const { handleSizeChange, handleCurrentChange } = usePaginationEvents(() => props.pagination, emit)
 const hasTableTitle = computed(() => props.tableTitle.length > 0)
 // 按表格的 14px 字号保守预留标题、单元格内边距及图标宽度，避免固定窄列挤换行。
 const getHeaderMinWidth = (item: TableColumn<T>) => {
@@ -148,7 +169,7 @@ const rowSelectable = (row: T, index: number) => {
 }
 
 const getCellValue = (item: TableColumn<T>, row: T, index?: number) => {
-    const propStr = item.prop as string
+    const propStr = item.prop
     let rawValue: unknown
     if (propStr) {
         if (propStr.includes('.')) {
@@ -170,7 +191,7 @@ const getCellValue = (item: TableColumn<T>, row: T, index?: number) => {
 
 const getTagType = (item: TableColumn<T>, row: T, index?: number) => {
     if (!item.tag) return 'info'
-    const tagValue = item.tagKey ? (row as Record<string, unknown>)[item.tagKey as string] : getCellValue(item, row, index)
+    const tagValue = item.tagKey ? row[item.tagKey] : getCellValue(item, row, index)
     const tagConfig = item.tag[tagValue as string | number]
     return tagConfig?.type || 'info'
 }
@@ -178,35 +199,9 @@ const getTagType = (item: TableColumn<T>, row: T, index?: number) => {
 const getTagText = (item: TableColumn<T>, row: T, index?: number) => {
     const cellValue = getCellValue(item, row, index)
     if (!item.tag) return cellValue
-    const tagValue = item.tagKey ? (row as Record<string, unknown>)[item.tagKey as string] : cellValue
+    const tagValue = item.tagKey ? row[item.tagKey] : cellValue
     const tagConfig = item.tag[tagValue as string | number]
     return tagConfig?.text ?? cellValue
-}
-
-const instance = getCurrentInstance()
-const hasSizeChangeListener = computed(() => {
-    const props = instance?.vnode.props
-    return !!(props && (props['onSize-change'] || props['onSizeChange']))
-})
-const hasCurrentChangeListener = computed(() => {
-    const props = instance?.vnode.props
-    return !!(props && (props['onCurrent-change'] || props['onCurrentChange']))
-})
-
-const handlePageSizeChange = (size: number) => {
-    if (hasSizeChangeListener.value) {
-        emit('size-change', size)
-    } else {
-        props.pagination?.pageSizeChange?.(size)
-    }
-}
-
-const handlePageChange = (page: number) => {
-    if (hasCurrentChangeListener.value) {
-        emit('current-change', page)
-    } else {
-        props.pagination?.pageChange?.(page)
-    }
 }
 
 const handleSelectionChange = (selection: T[]) => {
@@ -214,6 +209,7 @@ const handleSelectionChange = (selection: T[]) => {
 }
 
 const handleSortChange = (payload: SortChangePayload) => {
+    hasActiveSort.value = Boolean(payload.prop && payload.order)
     emit('sort-change', payload)
 }
 

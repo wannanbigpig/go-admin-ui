@@ -61,11 +61,10 @@ export interface NotificationSendResult {
     message?: string
 }
 
-export interface NotificationSocketMessage extends Partial<AppNotification> {
+export interface NotificationSocketMessage extends Partial<Omit<AppNotification, 'message' | 'id'>> {
+    id?: string | number
     type?: string
     event?: string
-    category?: string
-    topic?: number
     status?: number
     subject?: string
     content?: string
@@ -75,9 +74,7 @@ export interface NotificationSocketMessage extends Partial<AppNotification> {
     refresh_required?: boolean
     unread_count?: number
     is_read?: boolean
-    action_url?: string
-    action_label?: string
-    message?: Record<string, unknown> | null
+    message?: string | Record<string, unknown> | null
     data?: Record<string, unknown> | NotificationSocketMessage[] | null
     list?: NotificationSocketMessage[]
 }

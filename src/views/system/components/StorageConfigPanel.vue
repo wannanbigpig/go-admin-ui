@@ -14,9 +14,9 @@
             <el-button @click="loadConfig">{{ t('common.actions.retry') }}</el-button>
         </el-alert>
 
-        <el-form v-else-if="configLoaded" ref="formRef" :model="formData" :rules="formRules" :validate-on-rule-change="false" label-width="170px" class="storage-form">
+        <el-form v-else-if="configLoaded" ref="formRef" :disabled="saving" :model="formData" :rules="formRules" :validate-on-rule-change="false" label-position="top" class="storage-form">
             <el-form-item :label="t('system.storage.activeDriver')" prop="active_driver">
-                <el-radio-group v-model="formData.active_driver">
+                <el-radio-group :model-value="formData.active_driver" @update:model-value="setActiveDriver">
                     <el-radio-button v-for="item in driverOptions" :key="item.value" :value="item.value">
                         {{ item.label }}
                     </el-radio-button>
@@ -41,12 +41,12 @@
             <el-row :gutter="16">
                 <el-col :span="12">
                     <el-form-item :label="t('system.storage.signedUrlTtl')" prop="config.signed_url_ttl_seconds">
-                        <el-input-number v-model="formData.config.signed_url_ttl_seconds" :min="0" :step="60" style="width: 100%" />
+                        <el-input-number v-model="formData.config.signed_url_ttl_seconds" :step="60" style="width: 100%" />
                     </el-form-item>
                 </el-col>
                 <el-col :span="12">
                     <el-form-item :label="t('system.storage.maxFileSize')" prop="config.max_file_size_mb">
-                        <el-input-number v-model="formData.config.max_file_size_mb" :min="0" style="width: 100%" />
+                        <el-input-number v-model="formData.config.max_file_size_mb" style="width: 100%" />
                     </el-form-item>
                 </el-col>
             </el-row>
@@ -65,14 +65,30 @@
             <el-row :gutter="16">
                 <el-col :span="12">
                     <el-form-item :label="t('system.storage.exportTempFileTtl')" prop="config.export_temp_file_ttl_days">
-                        <el-input-number v-model="formData.config.export_temp_file_ttl_days" :min="1" style="width: 100%" />
+                        <el-input-number v-model="formData.config.export_temp_file_ttl_days" :max="Number.MAX_VALUE" style="width: 100%" />
                     </el-form-item>
                 </el-col>
             </el-row>
 
             <div class="panel-actions-bottom">
-                <xl-action-button v-permission="'storage:test'" :text="t('system.storage.testConnection')" type="default" :show-icon="false" :loading="testing" :disabled="!configLoaded || loading || saving" @click="handleTest" />
-                <xl-action-button v-permission="'storage:update'" :text="t('system.storage.save')" type="primary" :show-icon="false" :loading="saving" :disabled="!configLoaded || loading || testing" @click="handleSave" />
+                <xl-action-button
+                    v-permission="'storage:test'"
+                    :text="t('system.storage.testConnection')"
+                    type="default"
+                    :show-icon="false"
+                    :loading="testing"
+                    :disabled="!configLoaded || loading || saving"
+                    @click="handleTest"
+                />
+                <xl-action-button
+                    v-permission="'storage:update'"
+                    :text="t('system.storage.save')"
+                    type="primary"
+                    :show-icon="false"
+                    :loading="saving"
+                    :disabled="!configLoaded || loading || testing"
+                    @click="handleSave"
+                />
             </div>
         </el-form>
     </div>
@@ -80,10 +96,11 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, type FormInstance } from 'element-plus'
+import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import xlActionButton from '@/components/actionButton/index.vue'
 import { useI18n } from 'vue-i18n'
 import { fetchStorageConfig, fetchStorageSecret, testStorageConnection, updateStorageConfig } from '@/modules/system/service'
+import { useSubmitLock } from '@/composables/useSubmitLock'
 import { validateFormSafely } from '@/modules/shared/form'
 import { Logger } from '@/utils/logger'
 import { hasPermission } from '@/utils/auth'
@@ -101,7 +118,7 @@ const { t } = useI18n()
 const createDefaultForm = (): StorageConfig => ({
     active_driver: 'local',
     config: {
-        ...(createRegisteredStorageProviderDefaults() as unknown as Pick<StorageConfig['config'], 'local' | 'aliyun_oss'>),
+        ...createRegisteredStorageProviderDefaults(),
         signed_url_ttl_seconds: 600,
         max_file_size_mb: 20,
         allowed_mime_types: [],
@@ -114,7 +131,7 @@ const formRef = ref<FormInstance>()
 const loading = ref(false)
 const configLoaded = ref(false)
 const loadError = ref(false)
-const saving = ref(false)
+const { isSubmitting: saving, runWithSubmitLock } = useSubmitLock(0)
 const testing = ref(false)
 const allowedExtensionsText = ref('')
 const allowedMimeTypesText = ref('')
@@ -159,10 +176,27 @@ const driverOptions = computed(() => {
     }
     return options
 })
+const setActiveDriver = (value: unknown) => {
+    const driver = driverOptions.value.find((item) => item.value === value)
+    if (driver) formData.active_driver = driver.value
+}
 const canViewSensitive = computed(() => hasPermission('storage:secret', true))
 
-const formRules = computed(() => ({
+// 签名时长与文件大小分别写入 MySQL INT UNSIGNED 列，保留天数只写入配置 JSON。
+const maxUnsignedInt = 4294967295
+// 导出时服务端将保留天数加到当前日期，结果需能写入 DATETIME。
+const validRetentionDays = (days: unknown) => {
+    if (typeof days !== 'number' || !Number.isSafeInteger(days) || days < 0) return false
+    const expiresAt = new Date()
+    expiresAt.setDate(expiresAt.getDate() + days)
+    return expiresAt.getFullYear() <= 9999
+}
+
+const formRules = computed<FormRules>(() => ({
     active_driver: [{ required: true, message: t('system.storage.form.driverRequired'), trigger: 'change' }],
+    'config.signed_url_ttl_seconds': { type: 'integer', required: true, min: 0, max: maxUnsignedInt, message: t('system.storage.form.unsignedInteger') },
+    'config.max_file_size_mb': { type: 'integer', required: true, min: 0, max: maxUnsignedInt, message: t('system.storage.form.unsignedInteger') },
+    'config.export_temp_file_ttl_days': { required: true, validator: (_, days) => validRetentionDays(days), message: t('system.storage.form.daysRange') },
 }))
 
 const activeProviderComponentProps = computed(() => {
@@ -170,7 +204,7 @@ const activeProviderComponentProps = computed(() => {
     if (!reveal) return {}
     const field = `${reveal.driver}.${reveal.field}` as StorageSecretFieldPath
     return {
-        canViewSensitive: canViewSensitive.value,
+        canViewSensitive: canViewSensitive.value && !saving.value,
         secretHasValue: hasSensitiveValue(field),
         secretLoading: isSecretFieldLoading(field),
         secretRevealed: isSecretFieldRevealed(field),
@@ -206,11 +240,7 @@ const resetSecretFieldState = () => {
         const reveal = definition.secretReveal
         if (!reveal) continue
         const field = `${reveal.driver}.${reveal.field}`
-        const state = (secretFieldState[field] ||= createSecretState())
-        state.maskedValue = getSecretFieldValue(field)
-        state.revealedValue = ''
-        state.loading = false
-        state.revealed = false
+        secretFieldState[field] = { ...createSecretState(), maskedValue: getSecretFieldValue(field) }
     }
 }
 
@@ -223,12 +253,12 @@ const isSecretFieldLoading = (field: StorageSecretFieldPath) => secretFieldState
 const isSecretFieldRevealed = (field: StorageSecretFieldPath) => secretFieldState[field]?.revealed || false
 
 const toggleSecretField = async (field: StorageSecretFieldPath) => {
-    if (!canViewSensitive.value) return
+    if (saving.value || !canViewSensitive.value) return
     const definition = secretProviderDefinition(field)
     const reveal = definition?.secretReveal
     if (!reveal) return
-    const state = (secretFieldState[field] ||= createSecretState())
-    if (state.loading || !hasSensitiveValue(field)) return
+    const state = secretFieldState[field]
+    if (!state || state.loading || !hasSensitiveValue(field)) return
     if (state.revealed) {
         if (getSecretFieldValue(field) === state.revealedValue) {
             setSecretFieldValue(field, state.maskedValue)
@@ -236,10 +266,13 @@ const toggleSecretField = async (field: StorageSecretFieldPath) => {
         state.revealed = false
         return
     }
+    const initialValue = getSecretFieldValue(field)
     state.loading = true
     try {
         const secret = await fetchStorageSecret(reveal.driver, reveal.field)
-        state.maskedValue = state.maskedValue || getSecretFieldValue(field)
+        // 读取期间可能已手工编辑字段，或保存后重新载入了配置。
+        if (saving.value || state !== secretFieldState[field] || getSecretFieldValue(field) !== initialValue) return
+        state.maskedValue = state.maskedValue || initialValue
         state.revealedValue = secret
         setSecretFieldValue(field, secret)
         state.revealed = true
@@ -306,9 +339,9 @@ const loadConfig = async () => {
 
 const handleTest = async () => {
     if (!configLoaded.value || loading.value || saving.value || testing.value) return
-    if (!(await validateForm())) return
     testing.value = true
     try {
+        if (!(await validateForm())) return
         const result = await testStorageConnection(buildPayload())
         ElMessage.success(result.message || t('system.storage.testSuccess'))
     } catch (error) {
@@ -319,18 +352,17 @@ const handleTest = async () => {
 }
 
 const handleSave = async () => {
-    if (!configLoaded.value || loading.value || saving.value || testing.value) return
-    if (!(await validateForm())) return
-    saving.value = true
-    try {
-        await updateStorageConfig(buildPayload())
-        ElMessage.success(t('common.result.updateSuccess'))
-        await loadConfig()
-    } catch (error) {
-        Logger.error('保存存储配置失败:', error)
-    } finally {
-        saving.value = false
-    }
+    if (!configLoaded.value || loading.value || testing.value) return
+    await runWithSubmitLock(async () => {
+        if (!(await validateForm())) return
+        try {
+            await updateStorageConfig(buildPayload())
+            ElMessage.success(t('common.result.updateSuccess'))
+            await loadConfig()
+        } catch (error) {
+            Logger.error('保存存储配置失败:', error)
+        }
+    })
 }
 
 onMounted(() => {

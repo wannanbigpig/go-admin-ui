@@ -32,6 +32,7 @@ export default {
         collapseAll: '全部折叠',
         clear: '清空',
         retry: '重试',
+        toggleField: '切换{field}显示状态',
         toggleVisibility: '切换显示/隐藏',
     },
     labels: {
@@ -74,7 +75,7 @@ export default {
         today: '今天',
         yesterday: '昨天',
         last7Days: '近七天',
-        last30Days: '近一个月',
+        last30Days: '近30天',
         rangeLimitOneMonth: '日期范围不能超过1个月，请重新选择',
     },
     status: {

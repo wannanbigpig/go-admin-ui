@@ -23,7 +23,7 @@
         "prod": "vite --mode production",
         "build:dev": "vite build --mode development",
         "build:production": "vite build --mode production",
-        "type-check": "tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.json",
+        "type-check": "tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.e2e.json",
         "check:error-codes": "node scripts/check-error-codes.mjs",
         "check:release": "node scripts/check-release.mjs",
         "test:release": "node --test scripts/release-policy.node-test.mjs",

@@ -1,36 +1,33 @@
 <template>
-    <div class="dashboard-page">
-        <el-row :gutter="16" class="dashboard-row">
-            <el-col :span="24">
-                <el-card shadow="never" class="welcome-card">
-                    <div class="welcome-content">
-                        <div>
-                            <p class="eyebrow">{{ t('home.dashboard.today') }}</p>
-                            <h1>{{ t('home.dashboard.greeting', { name: username }) }}</h1>
-                            <p class="welcome-desc">{{ t('home.dashboard.summary') }}</p>
-                            <div class="login-meta">
-                                <el-tag type="info" effect="plain">{{ t('home.loginTime') }}: {{ loginTime }}</el-tag>
-                                <el-tag type="info" effect="plain">{{ t('home.lastLoginIp') }}: {{ lastLoginIP }}</el-tag>
-                            </div>
-                            <el-alert v-if="personalFailed && !personalLoading" class="welcome-state" type="error" :title="t('home.dashboard.personalLoadFailed')" :closable="false" show-icon>
-                                <template #default>
-                                    <el-button link type="primary" :loading="personalLoading" @click="refreshDashboard">{{ t('home.dashboard.retry') }}</el-button>
-                                </template>
-                            </el-alert>
+    <div ref="dashboard" class="dashboard-page">
+        <div class="dashboard-layout">
+            <section class="dashboard-panel shortcut-card" :class="{ 'is-expanded': detailsExpanded }">
+                <div class="welcome-content">
+                    <div class="welcome-heading">
+                        <div class="welcome-title">
+                            <h1>{{ t('home.dashboard.today') }}</h1>
+                            <span>{{ t('home.dashboard.greeting', { name: username }) }}</span>
+                        </div>
+                        <button v-if="compact" class="welcome-toggle" type="button" aria-controls="dashboard-details" :aria-expanded="detailsExpanded" @click="detailsExpanded = !detailsExpanded">
+                            {{ t(detailsExpanded ? 'home.dashboard.less' : 'home.dashboard.more') }}
+                            <i-ep-arrow-down aria-hidden="true" />
+                        </button>
+                    </div>
+                    <div v-show="!compact || detailsExpanded" id="dashboard-details" class="welcome-details">
+                        <div class="login-meta">
+                            <span>{{ t('home.loginTime') }}<strong>{{ loginTime }}</strong></span>
+                            <span>{{ t('home.lastLoginIp') }}<strong>{{ lastLoginIP }}</strong></span>
                         </div>
                         <WelcomeClock v-model="settingStore.welcomeClockMode" :locale="settingStore.locale" />
                     </div>
-                </el-card>
-            </el-col>
-        </el-row>
-
-        <div class="dashboard-layout">
-            <section class="dashboard-panel shortcut-card" aria-labelledby="dashboard-shortcuts-title">
-                <header class="dashboard-panel__header">
-                    <h2 id="dashboard-shortcuts-title" class="section-title">{{ t('home.dashboard.shortcuts') }}</h2>
-                </header>
-                <div class="shortcut-grid">
-                    <button v-for="item in shortcuts" :key="item.key" type="button" class="shortcut-btn" :title="item.label" :aria-label="item.label" @click="goShortcut(item.path)">
+                    <el-alert v-if="personalFailed && !personalLoading" class="welcome-state" type="error" :title="t('home.dashboard.personalLoadFailed')" :closable="false" show-icon>
+                        <template #default>
+                            <el-button link type="primary" :loading="personalLoading" @click="refreshDashboard">{{ t('home.dashboard.retry') }}</el-button>
+                        </template>
+                    </el-alert>
+                </div>
+                <nav class="shortcut-grid" :aria-label="t('home.dashboard.shortcuts')">
+                    <button v-for="item in visibleShortcuts" :key="item.key" type="button" class="shortcut-btn" :title="item.label" :aria-label="item.label" @click="goShortcut(item.path)">
                         <span class="shortcut-icon" aria-hidden="true">
                             <i-ep-user v-if="item.key === 'users'" />
                             <i-ep-lock v-else-if="item.key === 'roles'" />
@@ -42,57 +39,16 @@
                         </span>
                         <span class="shortcut-label">{{ item.displayLabel }}</span>
                     </button>
-                </div>
+                </nav>
             </section>
 
             <div class="workspace-board">
-                <section v-if="hasPermission('dashboard:overview') || hasPermission('dashboard:statistics')" class="dashboard-panel workspace-overview" aria-labelledby="dashboard-overview-title">
-                    <header class="dashboard-panel__header">
-                        <h2 id="dashboard-overview-title" class="section-title">{{ t('home.dashboard.globalTitle') }}</h2>
-                        <div v-if="hasPermission('dashboard:statistics') && !statisticsFailed" class="chart-toolbar" role="group" aria-labelledby="dashboard-statistics-range-label">
-                            <span id="dashboard-statistics-range-label" class="chart-toolbar__label">{{ t('home.dashboard.range.label') }}</span>
-                            <el-button-group>
-                                <el-button data-testid="dashboard-range-7d" size="small" :type="statisticsRangePreset === '7d' ? 'primary' : 'default'" @click="selectStatisticsRange('7d')">
-                                    {{ t('home.dashboard.range.sevenDays') }}
-                                </el-button>
-                                <el-button data-testid="dashboard-range-30d" size="small" :type="statisticsRangePreset === '30d' ? 'primary' : 'default'" @click="selectStatisticsRange('30d')">
-                                    {{ t('home.dashboard.range.thirtyDays') }}
-                                </el-button>
-                                <el-button data-testid="dashboard-range-custom" size="small" :type="statisticsRangePreset === 'custom' ? 'primary' : 'default'" @click="selectStatisticsRange('custom')">
-                                    {{ t('home.dashboard.range.custom') }}
-                                </el-button>
-                            </el-button-group>
-                            <el-date-picker
-                                v-if="statisticsRangePreset === 'custom'"
-                                v-model="customStatisticsRange"
-                                data-testid="dashboard-custom-range"
-                                class="chart-toolbar__date"
-                                type="daterange"
-                                size="small"
-                                unlink-panels
-                                value-format="YYYY-MM-DD"
-                                :clearable="false"
-                                :disabled-date="disableFutureStatisticsDate"
-                                :start-placeholder="t('common.date.start')"
-                                :end-placeholder="t('common.date.end')"
-                                @change="handleCustomStatisticsRangeChange"
-                            />
-                            <el-button
-                                data-testid="dashboard-statistics-refresh"
-                                size="small"
-                                circle
-                                :loading="statisticsRefreshing"
-                                :disabled="!statisticsQuery"
-                                :title="t('home.dashboard.refresh')"
-                                :aria-label="t('home.dashboard.refresh')"
-                                @click="refreshStatistics"
-                            >
-                                <i-ep-refresh-right />
-                            </el-button>
-                        </div>
-                    </header>
-
+                <section v-if="hasPermission('dashboard:overview') || hasPermission('dashboard:statistics')" class="dashboard-panel workspace-overview">
                     <div v-if="hasPermission('dashboard:overview')" class="overview-metrics">
+                        <header class="overview-heading">
+                            <h2 class="section-title">{{ t('home.dashboard.todayMetrics') }}</h2>
+                            <span class="panel-meta">{{ t('home.dashboard.globalTitle') }}</span>
+                        </header>
                         <el-alert v-if="overviewFailed" type="error" :title="t('home.dashboard.overviewLoadFailed')" :closable="false" show-icon>
                             <template #default>
                                 <el-button link type="primary" :loading="dashboardLoading" @click="refreshDashboard">{{ t('home.dashboard.retry') }}</el-button>
@@ -103,7 +59,7 @@
                         </div>
                         <div v-else-if="metricCards.length" class="metric-strip">
                             <div v-for="item in metricCards" :key="item.key" class="overview-metric" :class="{ 'overview-metric--requests': item.key === DashboardMetricKind.requests }">
-                                <el-statistic :title="item.title" :value="item.value" :suffix="item.suffix">
+                                <el-statistic :title="item.title" :value="item.value" :suffix="item.suffix" :precision="item.key === DashboardMetricKind.tasks && !Number.isInteger(item.value) ? 1 : 0">
                                     <template #title>
                                         <span class="metric-label">
                                             <span class="metric-icon" :class="item.tone" aria-hidden="true">
@@ -117,26 +73,113 @@
                                     </template>
                                 </el-statistic>
                                 <div class="metric-footer">
-                                    <span>{{ item.compare }}</span>
-                                    <span class="metric-change" :class="'is-' + item.tagType">{{ item.change }}</span>
+                                    <span>{{ t(item.key === DashboardMetricKind.tasks ? 'home.dashboard.metrics.completion' : 'home.dashboard.metrics.compareYesterday') }}</span>
+                                    <span v-if="item.key !== DashboardMetricKind.tasks" class="metric-change" :class="'is-' + item.tagType">{{ item.change }}</span>
                                 </div>
                             </div>
                         </div>
                         <div v-else class="dashboard-empty">{{ t('home.dashboard.noMetrics') }}</div>
                     </div>
 
-                    <div v-if="hasPermission('dashboard:statistics')" class="overview-trend" :class="{ 'overview-trend--divided': hasPermission('dashboard:overview') }">
+                    <header v-if="hasPermission('dashboard:statistics')" class="trend-heading">
+                        <h2 id="dashboard-overview-title" class="section-title">{{ t('home.dashboard.trend.title') }}</h2>
+                        <div class="chart-toolbar" role="group" :aria-label="t('home.dashboard.range.label')">
+                            <el-button-group>
+                                <el-button data-testid="dashboard-range-7d" :aria-pressed="statisticsRangePreset === '7d'" :type="statisticsRangePreset === '7d' ? 'primary' : 'default'" @click="selectStatisticsRange('7d')">
+                                    {{ t('home.dashboard.range.sevenDays') }}
+                                </el-button>
+                                <el-button data-testid="dashboard-range-30d" :aria-pressed="statisticsRangePreset === '30d'" :type="statisticsRangePreset === '30d' ? 'primary' : 'default'" @click="selectStatisticsRange('30d')">
+                                    {{ t('home.dashboard.range.thirtyDays') }}
+                                </el-button>
+                                <el-button data-testid="dashboard-range-custom" :aria-pressed="statisticsRangePreset === 'custom'" :type="statisticsRangePreset === 'custom' ? 'primary' : 'default'" @click="selectStatisticsRange('custom')">
+                                    {{ t('home.dashboard.range.custom') }}
+                                </el-button>
+                            </el-button-group>
+                            <el-button
+                                data-testid="dashboard-statistics-refresh"
+                                circle
+                                :loading="statisticsRefreshing"
+                                :disabled="!statisticsQuery"
+                                :title="t('home.dashboard.refresh')"
+                                :aria-label="t('home.dashboard.refresh')"
+                                @click="refreshStatistics"
+                            >
+                                <i-ep-refresh-right />
+                            </el-button>
+                        </div>
+                        <div v-if="statisticsRangePreset === 'custom'" class="custom-range">
+                            <template v-if="compact">
+                                <el-date-picker
+                                    v-for="(label, index) in ['common.date.start', 'common.date.end']"
+                                    :key="label"
+                                    :model-value="customStatisticsRange?.[index]"
+                                    :data-testid="'dashboard-custom-date-' + index"
+                                    type="date"
+                                    popper-class="dashboard-calendar"
+                                    :aria-label="t(label)"
+                                    :placeholder="t(label)"
+                                    value-format="YYYY-MM-DD"
+                                    :clearable="false"
+                                    :disabled-date="disableFutureStatisticsDate"
+                                    @update:model-value="handleCompactDateChange(index, $event)"
+                                />
+                            </template>
+                            <el-date-picker
+                                v-else
+                                :model-value="customStatisticsRange"
+                                data-testid="dashboard-custom-range"
+                                type="daterange"
+                                unlink-panels
+                                value-format="YYYY-MM-DD"
+                                :clearable="false"
+                                :disabled-date="disableFutureStatisticsDate"
+                                :start-placeholder="t('common.date.start')"
+                                :end-placeholder="t('common.date.end')"
+                                @update:model-value="handleCustomStatisticsRangeChange"
+                            />
+                        </div>
+                    </header>
+                    <div v-if="hasPermission('dashboard:statistics')" class="overview-trend" :aria-busy="statisticsRefreshing">
                         <el-alert v-if="statisticsFailed" type="error" :title="t('home.dashboard.statisticsLoadFailed')" :closable="false" show-icon>
                             <template #default>
-                                <el-button link type="primary" :loading="dashboardLoading" @click="refreshDashboard">{{ t('home.dashboard.retry') }}</el-button>
+                                <el-button link type="primary" :loading="statisticsRefreshing" @click="refreshStatistics">{{ t('home.dashboard.retry') }}</el-button>
                             </template>
                         </el-alert>
-                        <template v-else>
-                            <h3 class="panel-title">{{ t('home.dashboard.trend.title') }}</h3>
-                            <el-skeleton v-if="(dashboardLoading || statisticsRefreshing) && !dashboardStatistics" class="trend-skeleton" :rows="6" animated />
-                            <div v-else-if="statisticsTrendDays.length" ref="trendChartRef" class="dashboard-chart dashboard-chart--trend"></div>
-                            <div v-else class="dashboard-empty">{{ t('home.dashboard.trend.empty') }}</div>
+                        <div v-else-if="!statisticsQuery" class="dashboard-empty">{{ t('home.dashboard.range.choose', { count: MAX_STATISTICS_RANGE_DAYS }) }}</div>
+                        <el-skeleton v-else-if="!dashboardStatistics && (dashboardLoading || statisticsRefreshing)" class="trend-skeleton" :rows="5" animated />
+                        <template v-else-if="statisticsTrendDays.length">
+                            <div v-if="statisticsTrendDays.length === 1" class="trend-single" aria-live="polite">
+                                <span class="panel-meta">{{ statisticsPeriod }}</span>
+                                <div v-for="item in trendSeries" :key="item.key" :class="'series-' + item.key">
+                                    {{ item.name }}
+                                    <strong>{{ formatCount(item.total) }}</strong>
+                                </div>
+                            </div>
+                            <template v-else>
+                                <div class="trend-selection">
+                                    <div class="series-tabs" role="group" :aria-label="t('home.dashboard.trend.subtitle')">
+                                        <button
+                                            v-for="item in trendSeries"
+                                            :key="item.key"
+                                            type="button"
+                                            :class="'series-' + item.key"
+                                            :data-testid="'dashboard-trend-' + item.key"
+                                            :aria-pressed="selectedSeries === item.key"
+                                            @click="selectedSeries = item.key"
+                                        >
+                                            {{ item.name }}
+                                            <strong>{{ formatCount(item.total) }}</strong>
+                                        </button>
+                                        <button type="button" data-testid="dashboard-trend-all" :aria-pressed="selectedSeries === 'all'" @click="selectedSeries = 'all'">
+                                            {{ t('home.dashboard.trend.compare') }}
+                                        </button>
+                                    </div>
+                                    <span class="panel-meta">{{ statisticsPeriod }}</span>
+                                </div>
+                                <div ref="trendChartRef" class="dashboard-chart dashboard-chart--trend" role="img" :aria-label="trendDescription"></div>
+                            </template>
                         </template>
+                        <div v-else class="dashboard-empty">{{ t('home.dashboard.trend.empty') }}</div>
                     </div>
                 </section>
 
@@ -160,8 +203,11 @@
             </div>
 
             <template v-if="hasPermission('dashboard:statistics') && !statisticsFailed">
-                <section class="diagnostics" aria-labelledby="dashboard-diagnostics-title">
-                    <h2 id="dashboard-diagnostics-title" class="section-title">{{ t('home.dashboard.diagnostics') }}</h2>
+                <section v-if="statisticsQuery" class="diagnostics" aria-labelledby="dashboard-diagnostics-title" :aria-busy="statisticsRefreshing">
+                    <div class="diagnostics-heading">
+                        <h2 id="dashboard-diagnostics-title" class="section-title">{{ t('home.dashboard.diagnostics') }}</h2>
+                        <span class="panel-meta">{{ statisticsPeriod }}</span>
+                    </div>
                     <div class="diagnostics-grid">
                         <section class="dashboard-panel diagnostics-panel" aria-labelledby="dashboard-latency-title">
                             <header class="dashboard-panel__header">
@@ -169,23 +215,24 @@
                                 <span v-if="responseTimeAvgText" class="panel-meta">{{ responseTimeAvgText }}</span>
                             </header>
                             <el-skeleton v-if="(dashboardLoading || statisticsRefreshing) && !dashboardStatistics" class="diagnostics-skeleton" :rows="4" animated />
-                            <div v-else-if="hasResponseTime" ref="responseTimeChartRef" class="dashboard-chart dashboard-chart--latency"></div>
+                            <template v-else-if="hasResponseTime">
+                                <div ref="responseTimeChartRef" class="dashboard-chart dashboard-chart--latency" role="img" :aria-label="latencyDescription"></div>
+                                <p v-if="fastRequestShare" class="diagnostics-caption latency-share">
+                                    {{ t('home.dashboard.responseTime.fastShare') }} <strong>{{ fastRequestShare }}</strong>
+                                </p>
+                            </template>
                             <div v-else class="dashboard-empty">{{ t('home.dashboard.responseTime.empty') }}</div>
                         </section>
 
                         <section class="dashboard-panel diagnostics-panel" aria-labelledby="dashboard-errors-title">
                             <header class="dashboard-panel__header">
                                 <h3 id="dashboard-errors-title" class="panel-title">{{ t('home.dashboard.errorCodes.title') }}</h3>
+                                <span v-if="dashboardStatistics" class="panel-meta http-failures">
+                                    {{ t('home.dashboard.errorCodes.failedRequests') }} <strong>{{ formatCount(dashboardStatistics.errors.total) }}</strong>
+                                </span>
                             </header>
                             <el-skeleton v-if="(dashboardLoading || statisticsRefreshing) && !dashboardStatistics" class="diagnostics-skeleton" :rows="4" animated />
-                            <div v-else-if="hasErrorCodes" class="error-codes-distribution">
-                                <div class="error-codes-ring">
-                                    <div ref="errorCodesChartRef" class="dashboard-chart dashboard-chart--errors" aria-hidden="true"></div>
-                                    <div class="error-codes-total" aria-live="polite" aria-atomic="true">
-                                        <strong>{{ visibleErrorTotal }}</strong>
-                                        <span>{{ t('home.dashboard.errorCodes.visibleTotal') }}</span>
-                                    </div>
-                                </div>
+                            <template v-else-if="hasErrorCodes">
                                 <div class="error-codes-legend" role="group" aria-labelledby="dashboard-errors-title">
                                     <button
                                         v-for="item in errorCodeLegend"
@@ -195,17 +242,19 @@
                                         :aria-pressed="item.visible"
                                         @click="toggleErrorCode(item.status_code)"
                                     >
-                                        <span
-                                            class="error-codes-legend__dot"
-                                            :style="{ '--status-light': item.colors.light, '--status-dark': item.colors.dark }"
-                                            aria-hidden="true"
-                                        ></span>
-                                        <span>{{ item.status_code }}</span>
+                                        <span class="http-status">{{ item.status_code }}</span>
+                                        <span class="http-bar" aria-hidden="true">
+                                            <span class="http-bar__fill" :class="{ 'is-server': item.status_code >= 500 }" :style="{ width: item.width + '%' }"></span>
+                                        </span>
                                         <span class="error-codes-legend__count">{{ item.countLabel }}</span>
                                         <span class="error-codes-legend__share">{{ item.share }}</span>
                                     </button>
                                 </div>
-                            </div>
+                                <p class="diagnostics-caption error-codes-total" aria-live="polite">
+                                    {{ t('home.dashboard.errorCodes.visibleTotal') }} <strong>{{ formatCount(visibleErrorTotal) }}</strong>
+                                    <span>{{ t('home.dashboard.errorCodes.scope') }}</span>
+                                </p>
+                            </template>
                             <div v-else class="dashboard-empty">{{ t('home.dashboard.errorCodes.empty') }}</div>
                         </section>
                     </div>
@@ -305,6 +354,8 @@
 import { DashboardMetricKind, FileKind, enumKey } from '@/constants/businessEnums'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import dayjs from 'dayjs'
+import { useCompactWidth } from '@/composables/useCompactWidth'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
@@ -330,6 +381,9 @@ const router = useRouter()
 const settingStore = useSettingStore()
 let isMounted = false
 
+const dashboard = ref<HTMLElement>()
+const compact = useCompactWidth(dashboard, 680)
+const detailsExpanded = ref(false)
 const username = ref('')
 const loginTime = ref('')
 const lastLoginIP = ref('')
@@ -347,11 +401,9 @@ const dashboardStatistics = ref<DashboardStatistics | null>(null)
 const dashboardMonitor = ref<DashboardMonitor | null>(null)
 const trendChartRef = ref<HTMLDivElement>()
 const responseTimeChartRef = ref<HTMLDivElement>()
-const errorCodesChartRef = ref<HTMLDivElement>()
 const hiddenErrorCodes = shallowRef<ReadonlySet<number>>(new Set())
 let trendChart: DashboardChart | null = null
 let responseTimeChart: DashboardChart | null = null
-let errorCodesChart: DashboardChart | null = null
 const metricSkeletons = [1, 2, 3, 4]
 
 type StatisticsRangePreset = '7d' | '30d' | 'custom'
@@ -359,6 +411,13 @@ type StatisticsRangePreset = '7d' | '30d' | 'custom'
 const MAX_STATISTICS_RANGE_DAYS = 90
 const statisticsRangePreset = ref<StatisticsRangePreset>('7d')
 const customStatisticsRange = ref<[string, string] | null>(null)
+const statisticsPeriod = computed(() => {
+    const stats = dashboardStatistics.value
+    if (!stats?.window_start || !stats.window_end) return ''
+    // 日期属于服务端统计时区，直接保留 RFC 3339 日期部分。
+    const end = stats.window_end.slice(0, 10)
+    return stats.window_start === end ? end : `${stats.window_start} – ${end}`
+})
 
 const formatStatisticsDate = (date: Date) => {
     const year = date.getFullYear()
@@ -384,7 +443,9 @@ const statisticsQuery = computed<DashboardStatisticsQuery | null>(() => {
     if (statisticsRangePreset.value === '7d') return createPresetStatisticsQuery(7)
     if (statisticsRangePreset.value === '30d') return createPresetStatisticsQuery(30)
     const range = customStatisticsRange.value
-    if (!range || statisticsRangeDays(range) < 1 || statisticsRangeDays(range) > MAX_STATISTICS_RANGE_DAYS) return null
+    if (!range) return null
+    const days = statisticsRangeDays(range)
+    if (!days || days > MAX_STATISTICS_RANGE_DAYS) return null
     return { start_date: range[0], end_date: range[1] }
 })
 
@@ -419,70 +480,67 @@ const shortcuts = computed(() =>
         .filter((item) => !item.permissions || item.permissions.some((permission) => hasPermission(permission)))
         .map((item) => {
             const characters = Array.from(item.label)
-            return { ...item, displayLabel: characters.length > 6 ? characters.slice(0, 6).join('') + '…' : item.label }
+            return { ...item, displayLabel: settingStore.locale === 'zh-CN' && characters.length > 6 ? characters.slice(0, 6).join('') + '…' : item.label }
         })
 )
 
+const visibleShortcuts = computed(() => compact.value && !detailsExpanded.value
+    ? shortcuts.value.filter((item) => ['logs', 'tasks', 'profile'].includes(item.key))
+    : shortcuts.value)
 const activities = computed(() => (dashboardPersonal.value?.activities || []).slice(0, 5))
-const trendSeriesNames = computed(() => ({
-    requests: t('home.dashboard.trend.series.requests'),
-    errors: t('home.dashboard.trend.series.errors'),
-    logins: t('home.dashboard.trend.series.logins'),
-}))
+const countFormatter = computed(() => new Intl.NumberFormat(settingStore.locale))
+const formatCount = (count: number) => countFormatter.value.format(count)
+const formatChartCount = ({ value }: { value: unknown }) => formatCount(Number(value))
+const percentFormatter = computed(() => new Intl.NumberFormat(settingStore.locale, { style: 'percent', maximumFractionDigits: 1 }))
 
 const statisticsTrendDays = computed(() => dashboardStatistics.value?.trend.days || [])
-const responseTimeStats = computed(() => dashboardStatistics.value?.response_time)
-const errorCodeStats = computed(() => {
-    // 1. 优先从 statistics.errors.status_codes 获取
-    const fromErrors = dashboardStatistics.value?.errors.status_codes
-    if (fromErrors && fromErrors.length > 0) return fromErrors
-
-    // 2. 兜底从 overview.error_codes 获取
-    return dashboardOverview.value?.error_codes || []
-})
-const clientErrorColors = [
-    { light: '#4e6fbc', dark: '#91adf0' },
-    { light: '#477d91', dark: '#88b9c6' },
-    { light: '#746abb', dark: '#b3a9ec' },
-    { light: '#507f74', dark: '#82c4b2' },
-    { light: '#8c9dc9', dark: '#bccbed' },
-]
-const serverErrorColors = [
-    { light: '#b44f67', dark: '#ed9bab' },
-    { light: '#c06477', dark: '#e58ea4' },
-    { light: '#a34f6a', dark: '#e7a8bc' },
-]
-const rankedErrorCodes = computed(() =>
-    [...errorCodeStats.value]
-        .sort((a, b) => b.count - a.count || a.status_code - b.status_code)
-        .map((item) => {
-            const palette = item.status_code >= 500 ? serverErrorColors : clientErrorColors
-            return { ...item, colors: palette[item.status_code % palette.length] ?? palette[0] }
-        })
-)
-const visibleErrorCodes = computed(() => rankedErrorCodes.value.filter((item) => !hiddenErrorCodes.value.has(item.status_code)))
-const visibleErrorTotal = computed(() => visibleErrorCodes.value.reduce((sum, item) => sum + item.count, 0))
-const errorShareFormatter = computed(() => new Intl.NumberFormat(settingStore.locale, { style: 'percent', maximumFractionDigits: 1 }))
-const formatErrorShare = (count: number) => {
-    const total = visibleErrorTotal.value
-    return errorShareFormatter.value.format(total > 0 ? count / total : 0)
-}
-const errorCodeLegend = computed(() => rankedErrorCodes.value.map((item) => {
-    const visible = !hiddenErrorCodes.value.has(item.status_code)
+const trendFields = [
+    { key: 'requests', field: 'request_count', tone: 'primary' },
+    { key: 'errors', field: 'error_count', tone: 'errors' },
+    { key: 'logins', field: 'login_count', tone: 'logins' },
+] as const
+const selectedSeries = ref<(typeof trendFields)[number]['key'] | 'all'>('requests')
+const trendSeries = computed(() => trendFields.map((item) => {
+    const data = statisticsTrendDays.value.map((day) => day[item.field])
     return {
         ...item,
-        visible,
-        countLabel: t('home.dashboard.errorCodes.count', item.count),
-        share: formatErrorShare(visible ? item.count : 0),
+        name: t(`home.dashboard.trend.series.${item.key}`),
+        data,
+        total: data.reduce((sum, value) => sum + value, 0),
     }
 }))
+const displayedSeries = computed(() => trendSeries.value.filter((item) => selectedSeries.value === 'all' || item.key === selectedSeries.value))
+const trendDescription = computed(() => displayedSeries.value.map((item) => `${item.name} ${formatCount(item.total)}`).join(' · '))
+
+const responseTimeStats = computed(() => dashboardStatistics.value?.response_time)
+// 区间无 HTTP 错误时保留空态，overview.error_codes 只统计今天。
+const rankedErrorCodes = computed(() => [...(dashboardStatistics.value?.errors.status_codes || [])]
+    .sort((a, b) => b.count - a.count || a.status_code - b.status_code))
+const visibleErrorCodes = computed(() => rankedErrorCodes.value.filter((item) => !hiddenErrorCodes.value.has(item.status_code)))
+const visibleErrorTotal = computed(() => visibleErrorCodes.value.reduce((sum, item) => sum + item.count, 0))
+const errorCodeLegend = computed(() => {
+    const max = visibleErrorCodes.value[0]?.count || 0
+    const total = visibleErrorTotal.value
+    return rankedErrorCodes.value.map((item) => {
+        const visible = !hiddenErrorCodes.value.has(item.status_code)
+        return {
+            ...item,
+            visible,
+            countLabel: t('home.dashboard.errorCodes.count', item.count),
+            width: visible && max ? item.count / max * 100 : 0,
+            share: percentFormatter.value.format(visible && total ? item.count / total : 0),
+        }
+    })
+})
 const storageStats = computed(() => dashboardStatistics.value?.storage)
 
-const hasResponseTime = computed(() => {
-    const stats = responseTimeStats.value
-    return !!stats && Array.isArray(stats.buckets) && stats.buckets.some((b) => b.count > 0)
+const timedRequests = computed(() => responseTimeStats.value?.buckets.reduce((sum, item) => sum + item.count, 0) ?? 0)
+const hasResponseTime = computed(() => timedRequests.value > 0)
+const fastRequestShare = computed(() => {
+    const fast = responseTimeStats.value?.buckets.find((item) => item.label === 'lt_100ms')
+    return fast && timedRequests.value ? percentFormatter.value.format(fast.count / timedRequests.value) : ''
 })
-const hasErrorCodes = computed(() => errorCodeStats.value.some((item) => item.count > 0))
+const hasErrorCodes = computed(() => rankedErrorCodes.value.some((item) => item.count > 0))
 const hasStorage = computed(() => {
     const s = storageStats.value
     return !!s && (Number(s.total_count) > 0 || Number(s.total_size_bytes) > 0)
@@ -498,6 +556,8 @@ const localizeBucketLabel = (label: string) => {
     const translated = t(key)
     return translated === key ? label : translated
 }
+
+const latencyDescription = computed(() => responseTimeStats.value?.buckets.map((item) => `${localizeBucketLabel(item.label)} ${formatCount(item.count)}`).join(' · '))
 
 const storageByType = computed(() => {
     const s = storageStats.value
@@ -593,7 +653,9 @@ const toDisplayText = (value: unknown, fallback: string) => {
 
 const resolveLoginTime = (value: unknown) => {
     const fallback = loginTime.value || t('home.unknown')
-    return toDisplayText(value, fallback)
+    const time = toDisplayText(value, fallback)
+    const date = dayjs(time)
+    return date.isValid() ? date.format('YYYY-MM-DD HH:mm:ss') : time
 }
 
 const syncUserInfo = () => {
@@ -653,9 +715,14 @@ const refreshDashboard = async () => {
 
 let statisticsRequest = 0
 const loadStatistics = async () => {
-    const query = statisticsQuery.value
-    if (!isMounted || !hasPermission('dashboard:statistics') || !query) return
+    if (!isMounted || !hasPermission('dashboard:statistics')) return
     const request = ++statisticsRequest
+    const query = statisticsQuery.value
+    if (!query) {
+        statisticsRefreshing.value = false
+        statisticsFailed.value = false
+        return true
+    }
     statisticsRefreshing.value = true
     statisticsFailed.value = false
     try {
@@ -678,18 +745,20 @@ const refreshStatistics = async () => {
 
 const selectStatisticsRange = async (preset: StatisticsRangePreset) => {
     statisticsRangePreset.value = preset
-    if (preset !== 'custom') await refreshStatistics()
+    await refreshStatistics()
 }
 
 const handleCustomStatisticsRangeChange = async (range: [string, string] | null) => {
     customStatisticsRange.value = range
-    if (!range) return
-    const days = statisticsRangeDays(range)
-    if (days < 1 || days > MAX_STATISTICS_RANGE_DAYS) {
-        ElMessage.warning(t('home.dashboard.range.maxDays', { count: MAX_STATISTICS_RANGE_DAYS }))
-        return
+    if (range?.[0] && range[1] && !statisticsQuery.value) {
+        ElMessage.warning(t(range[1] < range[0] ? 'home.dashboard.range.order' : 'home.dashboard.range.maxDays', { count: MAX_STATISTICS_RANGE_DAYS }))
     }
     await refreshStatistics()
+}
+
+const handleCompactDateChange = (index: number, value: string) => {
+    const [start, end] = customStatisticsRange.value || ['', '']
+    return handleCustomStatisticsRangeChange(index === 0 ? [value, end] : [start, value])
 }
 
 const disableFutureStatisticsDate = (date: Date) => {
@@ -700,13 +769,12 @@ const disableFutureStatisticsDate = (date: Date) => {
 const updateCharts = async () => {
     await nextTick()
     if (!isMounted) return
-    if (!initChart && hasPermission('dashboard:statistics') && (trendChartRef.value || responseTimeChartRef.value || errorCodesChartRef.value)) {
+    if (!initChart && hasPermission('dashboard:statistics') && (trendChartRef.value || responseTimeChartRef.value)) {
         await ensureEcharts()
         if (!isMounted) return
     }
     initTrendChart()
     initResponseTimeChart()
-    initErrorCodesChart()
 }
 
 const goShortcut = (path: string) => {
@@ -736,7 +804,7 @@ const gridWithAxisLabelBounds = {
 const chartTheme = () => {
     const root = typeof document === 'undefined' ? null : document.documentElement
     const dark = root?.classList.contains('dark')
-    const element = trendChartRef.value || responseTimeChartRef.value || errorCodesChartRef.value || root
+    const element = trendChartRef.value || responseTimeChartRef.value || root
     const styles = element ? window.getComputedStyle(element) : null
     const color = (name: string, fallback: string) => styles?.getPropertyValue(name).trim() || fallback
     return {
@@ -770,8 +838,6 @@ const initResizeObserver = () => {
                     trendChart?.resize()
                 } else if (entry.target === responseTimeChartRef.value) {
                     responseTimeChart?.resize()
-                } else if (entry.target === errorCodesChartRef.value) {
-                    errorCodesChart?.resize()
                 }
             }
         })
@@ -793,23 +859,16 @@ const chartForElement = (chart: DashboardChart | null, element?: HTMLElement) =>
 const initTrendChart = () => {
     trendChart = chartForElement(trendChart, trendChartRef.value)
     if (!trendChart) return
-    const seriesNames = trendSeriesNames.value
     const theme = chartTheme()
+    const compare = selectedSeries.value === 'all'
+    const showPoints = statisticsTrendDays.value.length <= 12
     trendChart.setOption({
-        color: [theme.primary, theme.errors, theme.logins],
         tooltip: { trigger: 'axis', axisPointer: { lineStyle: { color: theme.muted, type: 'solid' } }, ...chartTooltip(theme) },
-        legend: {
-            data: [seriesNames.requests, seriesNames.errors, seriesNames.logins],
-            top: 0,
-            itemWidth: 16,
-            itemHeight: 8,
-            itemGap: 16,
-            textStyle: { color: theme.text, fontSize: 11 },
-        },
-        grid: { top: 34, left: 0, right: 2, bottom: 0, ...gridWithAxisLabelBounds },
+        legend: { show: compare, top: 0, itemWidth: 16, itemHeight: 8, itemGap: 16, textStyle: { color: theme.text, fontSize: 12 } },
+        grid: { top: compare ? 42 : 26, left: 0, right: 4, bottom: 0, ...gridWithAxisLabelBounds },
         xAxis: {
             type: 'category',
-            boundaryGap: false,
+            boundaryGap: showPoints,
             data: statisticsTrendDays.value.map((day) => day.date),
             axisLine: { show: false },
             axisTick: { show: false },
@@ -822,37 +881,20 @@ const initTrendChart = () => {
             axisLabel: { color: theme.muted, fontSize: 11 },
             splitLine: { lineStyle: { color: theme.split } },
         },
-        series: [
-            {
-                name: seriesNames.requests,
-                type: 'line',
-                smooth: true,
-                showSymbol: false,
-                lineStyle: { width: 1.8, type: 'solid' },
-                areaStyle: { opacity: 0.025 },
-                emphasis: { focus: 'series' },
-                data: statisticsTrendDays.value.map((day) => day.request_count),
-            },
-            {
-                name: seriesNames.errors,
-                type: 'line',
-                smooth: true,
-                showSymbol: false,
-                lineStyle: { width: 1.25, type: 'solid' },
-                emphasis: { focus: 'series' },
-                data: statisticsTrendDays.value.map((day) => day.error_count),
-            },
-            {
-                name: seriesNames.logins,
-                type: 'line',
-                smooth: true,
-                showSymbol: false,
-                lineStyle: { width: 1.25, type: 'solid' },
-                emphasis: { focus: 'series' },
-                data: statisticsTrendDays.value.map((day) => day.login_count),
-            },
-        ],
-    }, { replaceMerge: ['series'] })
+        series: displayedSeries.value.map((item) => ({
+            name: item.name,
+            type: 'line' as const,
+            color: theme[item.tone],
+            showSymbol: showPoints,
+            symbolSize: 6,
+            lineStyle: { width: 2 },
+            label: { show: showPoints && !compare, color: theme.text, fontSize: 11, formatter: formatChartCount },
+            labelLayout: { hideOverlap: true, moveOverlap: 'shiftX' as const },
+            areaStyle: { opacity: compare ? 0 : 0.055 },
+            emphasis: { focus: 'series' as const },
+            data: item.data,
+        })),
+    }, { notMerge: true })
 }
 
 const initResponseTimeChart = () => {
@@ -886,9 +928,9 @@ const initResponseTimeChart = () => {
                 name: t('home.dashboard.responseTime.count'),
                 type: 'bar',
                 barWidth: '36%',
-                barMaxWidth: 18,
+                barMaxWidth: 24,
                 itemStyle: { color: theme.primary, borderRadius: [4, 4, 0, 0] },
-                label: { show: true, position: 'top', color: theme.text, fontSize: 11, fontWeight: 600 },
+                label: { show: true, position: 'top', color: theme.text, fontSize: 11, fontWeight: 600, formatter: formatChartCount },
                 data: counts,
             },
         ],
@@ -903,36 +945,6 @@ const toggleErrorCode = (code: number) => {
     const hidden = new Set(hiddenErrorCodes.value)
     if (!hidden.delete(code)) hidden.add(code)
     hiddenErrorCodes.value = hidden
-}
-
-const initErrorCodesChart = () => {
-    errorCodesChart = chartForElement(errorCodesChart, errorCodesChartRef.value)
-    if (!errorCodesChart) return
-    const codes = visibleErrorCodes.value.filter((item) => item.count > 0)
-    const dark = document.documentElement.classList.contains('dark')
-    const theme = chartTheme()
-    errorCodesChart.setOption({
-        tooltip: {
-            trigger: 'item',
-            ...chartTooltip(theme),
-            formatter: (point: { name: string; value: number }) => `${point.name}: ${point.value} (${formatErrorShare(point.value)})`,
-        },
-        series: [{
-            type: 'pie',
-            radius: ['64%', '88%'],
-            label: { show: false },
-            labelLine: { show: false },
-            showEmptyCircle: true,
-            emptyCircleStyle: { color: theme.track },
-            itemStyle: { borderColor: theme.surface, borderWidth: codes.length > 1 ? 2 : 0 },
-            emphasis: { scaleSize: 3 },
-            data: codes.map((item) => ({
-                name: String(item.status_code),
-                value: item.count,
-                itemStyle: { color: dark ? item.colors.dark : item.colors.light },
-            })),
-        }],
-    }, { notMerge: true })
 }
 
 const ensureEcharts = () => {
@@ -966,7 +978,6 @@ onUnmounted(() => {
     resizeObserver = null
     trendChart?.dispose()
     responseTimeChart?.dispose()
-    errorCodesChart?.dispose()
     monitorPolling.stop()
 })
 
@@ -986,8 +997,8 @@ watch(
     }
 )
 
-watch(hiddenErrorCodes, () => {
-    if (isMounted) initErrorCodesChart()
+watch(selectedSeries, () => {
+    if (isMounted) initTrendChart()
 }, { flush: 'post' })
 </script>
 
@@ -996,69 +1007,84 @@ watch(hiddenErrorCodes, () => {
     color: var(--el-text-color-primary);
 }
 
-.dashboard-row {
-    margin-bottom: var(--xl-space-4);
-}
-
-.welcome-card {
-    overflow: hidden;
-    background: linear-gradient(135deg, var(--el-bg-color) 50%, var(--el-color-primary-light-9));
+.dashboard-layout .shortcut-card {
+    background: linear-gradient(110deg, var(--el-bg-color) 55%, color-mix(in srgb, var(--dashboard-accent) 6%, var(--el-bg-color)));
 }
 
 .welcome-content {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
-    gap: 18px;
-
-    > div:first-child {
-        min-width: 0;
-        flex: 1;
-    }
+    gap: var(--xl-space-2) var(--xl-space-4);
+    padding: var(--xl-space-4);
 }
 
-.eyebrow {
-    margin: 0 0 var(--xl-space-2);
-    color: var(--el-color-primary);
-    font-size: var(--xl-font-md);
-    font-weight: 600;
-}
-
-h1 {
-    margin: 0;
-    color: var(--el-text-color-primary);
-    font-size: 24px;
-    font-weight: 700;
-    line-height: 1.35;
-    letter-spacing: 0;
-}
-
-.welcome-desc {
-    margin: 10px 0 var(--xl-space-4);
-    color: var(--el-text-color-secondary);
-    font-size: 14px;
-    line-height: 1.7;
-}
-
+.welcome-heading,
+.welcome-title,
 .login-meta {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--xl-space-2);
+    align-items: center;
+    gap: var(--xl-space-1) var(--xl-space-4);
+}
+
+.welcome-title {
+    color: var(--el-text-color-regular);
+    font-size: var(--xl-font-md);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+
+    h1 {
+        margin: 0;
+        color: var(--el-text-color-primary);
+        font-size: 20px;
+        line-height: 1.4;
+        font-weight: 650;
+    }
+}
+
+.welcome-details {
+    display: contents;
+}
+
+.welcome-details .welcome-clock {
+    grid-column: 2;
+    grid-row: 1 / 3;
+}
+
+.login-meta {
+    grid-column: 1;
+    font-size: var(--xl-font-sm);
+    color: var(--el-text-color-secondary);
+    overflow-wrap: anywhere;
+
+    strong {
+        margin-inline-start: var(--xl-space-2);
+        color: var(--el-text-color-regular);
+        font-variant-numeric: tabular-nums;
+        font-weight: 500;
+    }
 }
 
 .welcome-state {
-    max-width: 560px;
-    margin-top: var(--xl-space-4);
+    grid-column: 1 / -1;
 }
 
-@media (max-width: 768px) {
-    .welcome-content {
-        align-items: flex-start;
-        flex-direction: column;
-    }
+.welcome-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--xl-space-1);
+    padding: 0;
+    min-height: 36px;
+    border: 0;
+    background: none;
+    color: var(--dashboard-accent);
+    font: inherit;
+    font-size: var(--xl-font-sm);
+    cursor: pointer;
 
-    .welcome-content .el-button {
-        width: 100%;
+    &[aria-expanded='true'] svg {
+        transform: rotate(180deg);
     }
 }
 
@@ -1081,12 +1107,36 @@ h1 {
 .workspace-board {
     display: grid;
     grid-template-columns: minmax(0, 2.3fr) minmax(358px, 1fr);
-    align-items: stretch;
+    align-items: start;
     gap: var(--xl-space-4);
 }
 
 .workspace-board > .personal-panel:only-child {
     grid-column: 1 / -1;
+}
+
+.overview-heading,
+.trend-heading,
+.trend-selection,
+.diagnostics-heading {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--xl-space-2) var(--xl-space-4);
+    justify-content: space-between;
+    align-items: center;
+}
+
+.overview-heading {
+    margin-bottom: var(--xl-space-4);
+}
+
+.trend-heading {
+    margin-inline: var(--xl-space-4);
+    padding-top: var(--xl-space-4);
+}
+
+.overview-metrics + .trend-heading {
+    border-top: 1px solid var(--el-border-color-lighter);
 }
 
 .dashboard-panel {
@@ -1251,11 +1301,83 @@ h1 {
 }
 
 .overview-trend {
-    margin-inline: var(--xl-space-4);
-    padding: var(--xl-space-3) 0 var(--xl-space-2);
+    padding: var(--xl-space-4);
+}
 
-    &--divided {
-        border-top: 1px solid var(--el-border-color-lighter);
+.series-tabs,
+.trend-single {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    gap: var(--xl-space-1);
+    min-width: 0;
+    font-size: var(--xl-font-sm);
+    font-variant-numeric: tabular-nums;
+    color: var(--el-text-color-regular);
+
+    .series-errors {
+        --series-color: var(--dashboard-chart-errors);
+    }
+
+    .series-logins {
+        --series-color: var(--dashboard-chart-logins);
+    }
+}
+
+.series-tabs {
+    padding: var(--xl-space-1);
+    border-radius: var(--xl-radius-md);
+    background-color: var(--el-fill-color-light);
+
+    button {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0 var(--xl-space-2);
+        min-height: 32px;
+        padding: var(--xl-space-1) var(--xl-space-3);
+        border: 0;
+        border-radius: var(--xl-radius-sm);
+        color: inherit;
+        background: transparent;
+        font: inherit;
+        cursor: pointer;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+
+        &:hover {
+            color: var(--series-color, var(--dashboard-accent));
+        }
+
+        &[aria-pressed='true'] {
+            background: var(--el-bg-color);
+            color: var(--series-color, var(--dashboard-accent));
+            box-shadow: var(--el-box-shadow-lighter);
+            font-weight: 600;
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--dashboard-accent);
+        }
+    }
+}
+
+.trend-single {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--xl-space-4);
+    padding-block: var(--xl-space-2);
+    text-align: center;
+
+    > span {
+        grid-column: 1 / -1;
+    }
+
+    strong {
+        display: block;
+        margin-top: var(--xl-space-2);
+        font-size: 22px;
+        color: var(--series-color, var(--dashboard-accent));
+        overflow-wrap: anywhere;
     }
 }
 
@@ -1269,9 +1391,16 @@ h1 {
     min-width: 0;
 }
 
-.chart-toolbar__label {
-    color: var(--el-text-color-secondary);
-    font-size: var(--xl-font-sm);
+.custom-range {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--xl-space-2);
+    width: 100%;
+
+    :deep(.el-date-editor) {
+        flex: 0 1 300px;
+        min-width: 0;
+    }
 }
 
 .chart-toolbar .el-button--primary {
@@ -1285,11 +1414,6 @@ h1 {
     --el-button-active-border-color: var(--dashboard-accent);
 }
 
-.chart-toolbar .chart-toolbar__date {
-    width: 230px;
-    max-width: 100%;
-}
-
 .trend-skeleton,
 .diagnostics-skeleton {
     padding-block: var(--xl-space-4);
@@ -1300,18 +1424,14 @@ h1 {
     height: 160px;
 
     &--trend {
-        height: clamp(230px, 26cqi, 305px);
+        height: clamp(195px, 21cqi, 270px);
         margin-top: var(--xl-space-3);
-    }
-
-    &--errors {
-        height: 32px;
     }
 }
 
 .personal-panel__item {
     box-sizing: border-box;
-    padding: var(--xl-space-2) var(--xl-space-4);
+    padding: var(--xl-space-4);
 
     & + & {
         border-top: 1px solid var(--el-border-color-lighter);
@@ -1319,28 +1439,20 @@ h1 {
 }
 
 .personal-panel__item--todos {
-    block-size: 216px;
+    max-block-size: 230px;
 }
 
 .personal-panel__item--activity {
-    block-size: 292px;
-}
-
-.shortcut-card {
-    > .dashboard-panel__header {
-        min-height: 45px;
-        padding-bottom: var(--xl-space-1);
-        border-bottom: 0;
-    }
+    max-block-size: 300px;
 }
 
 .shortcut-grid {
-    --shortcut-gap: 6px;
-    --shortcut-column-width: calc((100% - 7 * var(--shortcut-gap)) / 8);
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, max(132px, var(--shortcut-column-width))), 1fr));
-    gap: var(--shortcut-gap);
-    padding: var(--xl-space-1) var(--xl-space-2) var(--xl-space-3);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--xl-space-1) var(--xl-space-4);
+    padding: var(--xl-space-2) var(--xl-space-4);
+    border-top: 1px solid var(--el-border-color-lighter);
 }
 
 .shortcut-btn {
@@ -1350,12 +1462,11 @@ h1 {
     min-width: 0;
     min-height: 36px;
     margin: 0;
-    padding: var(--xl-space-1);
+    padding: var(--xl-space-1) var(--xl-space-2);
     border: 0;
     border-radius: var(--xl-radius-md);
-    color: var(--el-text-color-primary);
-    background: var(--el-fill-color-lighter);
-    box-shadow: inset 0 0 0 1px var(--el-border-color-extra-light);
+    color: var(--el-text-color-regular);
+    background: transparent;
     font: inherit;
     font-size: var(--xl-font-sm);
     font-weight: 500;
@@ -1388,13 +1499,19 @@ h1 {
     white-space: nowrap;
 }
 
-.diagnostics > .section-title {
-    margin-bottom: var(--xl-space-2);
+.overview-trend[aria-busy='true'],
+.diagnostics[aria-busy='true'] .diagnostics-grid {
+    opacity: 0.55;
+}
+
+.diagnostics-heading {
+    justify-content: start;
+    margin-bottom: var(--xl-space-4);
 }
 
 .diagnostics-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: stretch;
     gap: var(--xl-space-4);
 }
@@ -1408,68 +1525,61 @@ h1 {
     margin-block: var(--xl-space-2);
 }
 
-.error-codes-distribution {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr));
-    align-items: center;
-    gap: var(--xl-space-3);
-    max-width: 440px;
-    margin-inline: auto;
-    padding: var(--xl-space-2) var(--xl-space-4) var(--xl-space-3);
-}
+.diagnostics-panel {
+    display: flex;
+    flex-direction: column;
 
-.error-codes-ring {
-    position: relative;
-    min-width: 0;
-
-    .dashboard-chart--errors {
-        width: 100%;
-        height: 152px;
-        margin: 0;
+    .dashboard-chart--latency {
+        flex: 1 0 auto;
+        min-height: 150px;
+        max-height: 310px;
     }
 }
 
-.error-codes-total {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-content: center;
-    justify-items: center;
-    gap: 2px;
+.diagnostics-caption {
+    padding: 0 var(--xl-space-4) var(--xl-space-4);
+    margin: 0;
     color: var(--el-text-color-secondary);
     font-size: var(--xl-font-sm);
-    pointer-events: none;
+    line-height: 1.5;
+}
 
-    strong {
-        max-width: 90px;
-        color: var(--el-text-color-primary);
-        font-size: 24px;
-        font-variant-numeric: tabular-nums;
-        line-height: 1.15;
-        overflow-wrap: anywhere;
-        text-align: center;
-    }
+.diagnostics-caption strong,
+.http-failures strong {
+    margin-inline-start: var(--xl-space-1);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--el-text-color-primary);
+}
+
+.latency-share strong {
+    color: var(--dashboard-accent);
+}
+
+.error-codes-total span {
+    display: inline-block;
+    margin-inline-start: var(--xl-space-2);
 }
 
 .error-codes-legend {
+    flex: 1;
     display: grid;
-    min-width: 0;
-    max-height: 152px;
-    gap: var(--xl-space-1);
-    padding: 2px;
-    overflow-y: auto;
+    align-content: center;
+    padding: var(--xl-space-2) var(--xl-space-4);
+    font-variant-numeric: tabular-nums;
 
     button {
         display: grid;
-        grid-template-columns: 8px auto minmax(0, 1fr) 5.5ch;
+        grid-template-columns: 4ch minmax(0, 1fr) minmax(7ch, max-content) 6ch;
         align-items: center;
-        gap: var(--xl-space-2);
-        min-height: 30px;
-        padding: 0 var(--xl-space-2);
+        gap: var(--xl-space-3);
+        min-height: 36px;
+        padding-inline: var(--xl-space-1);
         border: 0;
         border-radius: var(--xl-radius-sm);
-        background: var(--el-fill-color-lighter);
+        background: transparent;
         color: var(--el-text-color-regular);
+        font: inherit;
         font-size: var(--xl-font-sm);
         text-align: start;
         cursor: pointer;
@@ -1486,40 +1596,39 @@ h1 {
         &[aria-pressed='false'] {
             color: var(--el-text-color-secondary);
             text-decoration: line-through;
-
-            .error-codes-legend__dot {
-                border-color: currentColor;
-                background: transparent;
-            }
         }
     }
 }
 
-.error-codes-legend__count {
-    color: var(--el-text-color-secondary);
-    overflow-wrap: anywhere;
+.http-status {
+    font-weight: 600;
+}
+
+.http-bar {
+    height: 8px;
+    background: var(--el-fill-color);
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.http-bar__fill {
+    display: block;
+    height: 100%;
+    background: var(--dashboard-accent);
+    border-radius: inherit;
+
+    &.is-server {
+        background: var(--dashboard-chart-errors);
+    }
 }
 
 .error-codes-legend__count,
 .error-codes-legend__share {
-    font-variant-numeric: tabular-nums;
     text-align: end;
 }
 
 .error-codes-legend__share {
-    white-space: nowrap;
-}
-
-.error-codes-legend__dot {
-    width: 8px;
-    height: 8px;
-    border: 1px solid transparent;
-    border-radius: 50%;
-    background: var(--status-light);
-}
-
-:global(html.dark .error-codes-legend__dot) {
-    background: var(--status-dark);
+    color: var(--el-text-color-secondary);
 }
 
 .storage-block {
@@ -1672,28 +1781,150 @@ h1 {
 }
 
 @container dashboard (width > 890px) {
-    .workspace-overview {
-        display: flex;
-        flex-direction: column;
+    .workspace-board:has(.dashboard-chart--trend) {
+        align-items: stretch;
+
+        .workspace-overview,
+        .overview-trend {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .overview-trend,
+        .dashboard-chart--trend {
+            flex: 1 0 auto;
+        }
+
+        .personal-panel {
+            display: grid;
+            grid-template-rows: auto 2fr 3fr;
+        }
+
+        .personal-panel__item {
+            max-block-size: none;
+        }
+
+        .personal-panel__item--todos :deep(.todo-card__empty) {
+            flex: 1;
+            justify-content: center;
+        }
     }
 
-    .overview-trend {
-        display: flex;
-        flex: 1;
-        flex-direction: column;
-    }
+    .personal-panel:only-child {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
 
-    .dashboard-chart--trend {
-        contain: size;
-        flex: 1;
-        height: auto;
-        min-height: 230px;
+        .dashboard-panel__header {
+            grid-column: 1 / -1;
+        }
+
+        .personal-panel__item--activity {
+            border-top: 0;
+            border-inline-start: 1px solid var(--el-border-color-lighter);
+        }
     }
 }
 
 @container dashboard (max-width: 890px) {
     .workspace-board {
         grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@container dashboard (width < 680px) {
+    .welcome-content {
+        display: block;
+        padding-block: var(--xl-space-2);
+    }
+
+    .welcome-heading {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .welcome-title {
+        display: block;
+        overflow: hidden;
+
+        h1 {
+            font-size: var(--xl-font-xl);
+        }
+
+        > span {
+            display: block;
+            font-size: var(--xl-font-sm);
+            text-overflow: ellipsis;
+            overflow: hidden;
+            white-space: nowrap;
+        }
+    }
+
+    .is-expanded .welcome-title > span {
+        white-space: normal;
+    }
+
+    .welcome-details {
+        display: grid;
+        gap: var(--xl-space-3);
+        padding-block: var(--xl-space-3);
+
+        .welcome-clock {
+            grid-column: 1;
+            grid-row: auto;
+        }
+    }
+
+    .shortcut-grid {
+        gap: var(--xl-space-1);
+        justify-content: space-between;
+        padding-block: var(--xl-space-1);
+    }
+
+    .shortcut-btn {
+        padding-inline: 0;
+    }
+
+    .is-expanded .shortcut-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: var(--xl-space-1) var(--xl-space-2);
+    }
+
+    .trend-selection {
+        row-gap: var(--xl-space-1);
+    }
+
+    .series-tabs {
+        flex: 1 0 100%;
+        box-sizing: border-box;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 0.95fr);
+
+        button {
+            flex-direction: column;
+            min-height: 40px;
+            min-width: 0;
+            padding-inline: 0;
+        }
+    }
+
+    .chart-toolbar :deep(.el-button) {
+        min-height: 36px;
+        padding-inline: var(--xl-space-3);
+    }
+
+    .chart-toolbar :deep(.el-button.is-circle) {
+        width: 36px;
+        padding: 0;
+    }
+
+    .custom-range :deep(.el-date-editor) {
+        width: 100%;
+        height: 36px;
+    }
+
+    .error-codes-total span {
+        margin-inline-start: 0;
+        display: block;
     }
 }
 
@@ -1746,6 +1977,10 @@ h1 {
     }
 
     .overview-trend {
+        padding-inline: var(--xl-space-3);
+    }
+
+    .trend-heading {
         margin-inline: var(--xl-space-3);
     }
 
@@ -1753,5 +1988,13 @@ h1 {
         grid-template-columns: minmax(52px, 1fr) minmax(22px, max-content) minmax(32px, 2fr) minmax(50px, max-content);
         gap: 6px;
     }
+}
+
+:global(.dashboard-calendar .el-date-picker) {
+    max-width: calc(100vw - 12px);
+}
+
+:global(.dashboard-calendar .el-date-picker .el-picker-panel__content) {
+    width: auto;
 }
 </style>

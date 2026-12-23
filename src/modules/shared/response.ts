@@ -1,7 +1,6 @@
 import type { PageData } from '@/types/common'
 
-const EMPTY_LIST_RESULT = Object.freeze({
-    list: [],
+const DEFAULT_PAGINATION = Object.freeze({
     total: 0,
     page: 1,
     pageSize: 10,
@@ -23,24 +22,17 @@ function toNumber(value: unknown, fallback: number): number {
  * - 兼容旧协议：data 直接是业务值
  */
 function unwrapPayload(payload: unknown): unknown {
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-        return payload
-    }
-
-    const dataObject = payload as Record<string, unknown>
-    if ('result' in dataObject) {
-        return dataObject.result
-    }
-
-    return payload
+    const record = asRecord(payload)
+    return record && 'result' in record ? record.result : payload
 }
 
-/**
- * 提取业务响应中的 data 载荷
- * 注意：现在 API 直接返回 T，所以这个函数主要用于兼容
- */
-export function unwrapResponseData<T>(response: T): T {
-    return unwrapPayload(response) as T
+type UnwrappedResponse<T> = T extends readonly unknown[] ? T : T extends { result: infer U } ? U : T
+
+/** 自动推断时按实际响应解包一层，显式指定业务类型时兼容两种响应格式。 */
+export function unwrapResponseData<T>(response: T): UnwrappedResponse<T>
+export function unwrapResponseData<T>(response: T | { result: T }): T
+export function unwrapResponseData(response: unknown): unknown {
+    return unwrapPayload(response)
 }
 
 /**
@@ -77,29 +69,27 @@ export function normalizeDetailData<T>(response: unknown, fallback: T): T {
 export function normalizeArrayData<T>(response: unknown): T[] {
     const payload = unwrapPayload(response)
     if (Array.isArray(payload)) return payload
-    if (payload && typeof payload === 'object' && 'data' in payload && Array.isArray((payload as Record<string, unknown>).data)) {
-        return (payload as { data: T[] }).data
-    }
-    return []
+    const data = asRecord(payload)?.data
+    return Array.isArray(data) ? data : []
 }
 
 /**
  * 归一化分页列表结构
  * 现在 response 已经是 PageData<T> 或直接的业务数据
  */
-export function normalizeListData<T>(response: unknown): PageData<T> & { page?: number; pageSize?: number } {
+export function normalizeListData<T>(response: unknown): PageData<T> {
     const payload = unwrapPayload(response)
 
     if (Array.isArray(payload)) {
         return {
-            ...EMPTY_LIST_RESULT,
-            list: payload as T[],
+            ...DEFAULT_PAGINATION,
+            list: payload,
             total: payload.length,
         }
     }
 
     if (!payload || typeof payload !== 'object') {
-        return { ...EMPTY_LIST_RESULT } as PageData<T> & { page?: number; pageSize?: number }
+        return { ...DEFAULT_PAGINATION, list: [] }
     }
 
     const data = payload as Record<string, unknown>
@@ -135,38 +125,12 @@ export function normalizeListData<T>(response: unknown): PageData<T> & { page?: 
         }
     }
 
-    return {
-        ...EMPTY_LIST_RESULT,
-        list: [],
-    } as PageData<T> & { page: number; pageSize: number }
+    return { ...DEFAULT_PAGINATION, list: [] }
 }
 
 /**
  * 提取列表数据（兼容 list / data / data.list）
  */
 export function extractListData<T>(response: unknown): T[] {
-    const normalized = normalizeListData<T>(response)
-    if (normalized.list.length > 0) {
-        return normalized.list
-    }
-
-    const payload = unwrapPayload(response)
-    if (Array.isArray(payload)) return payload as T[]
-
-    const payloadRecord = asRecord(payload)
-    if (!payloadRecord) return []
-
-    if (Array.isArray(payloadRecord.list)) {
-        return payloadRecord.list as T[]
-    }
-    if (Array.isArray(payloadRecord.data)) {
-        return payloadRecord.data as T[]
-    }
-
-    const nestedData = asRecord(payloadRecord.data)
-    if (nestedData && Array.isArray(nestedData.list)) {
-        return nestedData.list as T[]
-    }
-
-    return []
+    return normalizeListData<T>(response).list
 }

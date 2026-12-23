@@ -1,7 +1,7 @@
 <template>
     <div class="sms-provider-form">
         <el-form-item :label="t('system.sms.aliyunEnabled')" prop="providers.aliyun.enabled">
-            <el-switch v-model="config.enabled" />
+            <el-switch :model-value="config.enabled" @update:model-value="typeof $event === 'boolean' && (config.enabled = $event)" />
         </el-form-item>
         <el-row :gutter="16">
             <el-col :span="12">

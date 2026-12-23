@@ -13,16 +13,24 @@ import DictPage from './index.vue'
 
 describe('dictionary tab content', () => {
     it('places the visible list within the corresponding tab panel', async () => {
-        const wrapper = mount(DictPage, { global: { plugins: [ElementPlus], directives: { permission: () => undefined }, stubs: {
+        vi.mocked(fetchDictTypeList).mockResolvedValue({ list: [], total: 0, page: 1, pageSize: 200 })
+        const wrapper = mount(DictPage, { attachTo: document.body, global: { plugins: [ElementPlus], directives: { permission: () => undefined }, stubs: {
             XlProTable: { template: '<div data-list />' }, XlDrawer: true, XlActionButton: true, XlActionButtons: true, XlI18nInput: true,
         } } })
         await flushPromises()
-        expect(wrapper.get('#pane-type').find('[data-list]').exists()).toBe(true)
+        const typeList = wrapper.get('#pane-type [data-list]')
+        expect(typeList.isVisible()).toBe(true)
         expect(wrapper.findAll('[data-list]')).toHaveLength(1)
         await wrapper.get('#tab-item').trigger('click')
         await flushPromises()
-        expect(wrapper.get('#pane-item').find('[data-list]').exists()).toBe(true)
-        expect(wrapper.findAll('[data-list]')).toHaveLength(1)
+        expect(wrapper.get('#pane-item [data-list]').isVisible()).toBe(true)
+        expect(typeList.isVisible()).toBe(false)
+        expect(wrapper.findAll('[data-list]').filter((list) => list.isVisible())).toHaveLength(1)
+        await wrapper.get('#tab-type').trigger('click')
+        await flushPromises()
+        expect(wrapper.get('#pane-type [data-list]').element).toBe(typeList.element)
+        expect(typeList.isVisible()).toBe(true)
+        expect(wrapper.get('#pane-item [data-list]').isVisible()).toBe(false)
         wrapper.unmount()
     })
 })
@@ -110,9 +118,9 @@ it('keeps the second dictionary type identity and labels when the first request 
 })
 
 it.each([
-    { type_code: 'common_status', value: 0 },
-    { type_code: 'custom_code', value: '001' },
-])('编辑 $type_code 保留值 $value 的 JSON 类型', async ({ type_code, value }) => {
+    { type_code: 'common_status', value: 0, sort: null },
+    { type_code: 'custom_code', value: '001', sort: 0 },
+])('编辑 $type_code 保留值 $value 的 JSON 类型和排序值 $sort', async ({ type_code, value, sort }) => {
     vi.mocked(fetchDictTypeList).mockResolvedValue({ list: [], total: 0, page: 1, pageSize: 10 })
     const wrapper = mount(DictPage, { global: {
         plugins: [ElementPlus],
@@ -129,10 +137,12 @@ it.each([
         }
         await vm.openEditItemDrawer({
             id: 8, type_code, value, label: '测试', label_i18n: { 'zh-CN': '测试' },
-            is_default: 0, is_system: 0, status: 1, sort: 0,
+            is_default: 0, is_system: 0, status: 1, sort: 10,
         })
+        await wrapper.findAll('.el-input-number input').at(-1)?.setValue(sort === null ? '' : String(sort))
+        await wrapper.findAll('.el-switch').at(-1)?.trigger('click')
         await vm.submitItemForm()
-        expect(modifyDictItem).toHaveBeenCalledWith(expect.objectContaining({ id: 8, type_code, value }))
+        expect(modifyDictItem).toHaveBeenCalledWith(expect.objectContaining({ id: 8, type_code, value, sort, status: 0 }))
     } finally {
         wrapper.unmount()
     }

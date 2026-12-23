@@ -1,7 +1,7 @@
 <template>
     <div>
         <div class="xl-container xl-m-bottom-16">
-            <el-form ref="cronQueryFormRef" class="xl-search-form" :model="cronQuery" @submit.prevent="handleCronSearch" @keydown.enter.prevent="handleCronSearch">
+            <el-form ref="cronQueryFormRef" class="xl-search-form" :model="cronQuery" @submit.prevent="handleCronSearch">
                 <el-row id="cronSearchForm" :gutter="20">
                     <el-col :span="5">
                         <el-form-item :label="t('system.task.code')" prop="task_code">
@@ -15,7 +15,7 @@
                             </el-select>
                         </el-form-item>
                     </el-col>
-                    <xl-collapsible-search-btn :loading="cronLoading" :maxShow="2" @search="handleCronSearch" @reset="handleCronReset" :modelRef="cronQueryFormRef" nodeName="#cronSearchForm > .el-col" />
+                    <xl-collapsible-search-btn :loading="cronLoading" :maxShow="2" @reset="handleCronReset" :modelRef="cronQueryFormRef" nodeName="#cronSearchForm > .el-col" />
                 </el-row>
             </el-form>
         </div>
@@ -48,7 +48,7 @@ import { type FormInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import xlCollapsibleSearchBtn from '@/components/collapsibleSearchBtn/index.vue'
 import xlTableList from '@/components/tableList/index.vue'
-import { useListPage } from '@/composables/useListPage'
+import { emptyListPage, useListPage } from '@/composables/useListPage'
 import { useDictOptions } from '@/composables/useDictOptions'
 import { createCronTaskStateQuery } from '@/modules/system/model'
 import { SYSTEM_DICT_TYPES, taskRunStatusFallbackOptions } from '@/modules/system/dictOptions'
@@ -64,16 +64,17 @@ const cronRunStatusOptions = computed(() => taskRunStatusOptions.value.filter((i
 const cronQueryFormRef = ref<FormInstance>()
 const cronQuery = reactive(createCronTaskStateQuery())
 
+const appliedCronQuery = { ...cronQuery }
 const {
     loading: cronLoading,
     items: cronList,
     pagination: cronPagination,
     getList: getCronList,
-    handleSearch: handleCronSearch,
+    handleSearch: searchFirstPage,
     handleSortChange: handleCronSortChange,
     handleReset: handleCronReset,
 } = useListPage<CronTaskState, typeof cronQuery>({
-    query: cronQuery,
+    query: appliedCronQuery,
     sortFields: ['id', 'task_code', 'next_run_at', 'updated_at'],
     queryFormRef: cronQueryFormRef,
     fetcher: async (params) => {
@@ -81,15 +82,15 @@ const {
             return await fetchCronTaskStateList(params)
         } catch (error) {
             Logger.error('获取定时任务状态失败:', error)
-            return {
-                list: [],
-                total: 0,
-                page: params.page ?? 1,
-                pageSize: params.per_page ?? 10,
-            }
+            return emptyListPage(params)
         }
     },
 })
+
+const handleCronSearch = () => {
+    Object.assign(appliedCronQuery, cronQuery)
+    return searchFirstPage()
+}
 
 const cronTableTitle = computed(
     () =>
@@ -124,7 +125,7 @@ const cronTableTitle = computed(
             { prop: 'last_stats_window_start', h_label: t('system.task.lastStatsWindowStart'), width: 170, align: 'center' },
             { prop: 'updated_at', sortable: 'custom', h_label: t('common.labels.updatedAt'), width: 160, align: 'center' },
             { prop: 'last_error', h_label: t('system.task.lastError'), minWidth: 200, overflow: true },
-        ] as TableColumn<CronTaskState>[]
+        ] satisfies TableColumn<CronTaskState>[]
 )
 
 onMounted(async () => {

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { CheckboxGroupValueType } from 'element-plus'
 import { requestArticleSuggestion, type ArticleAIAction, type ArticleAIInput, type ArticleAIResult } from '@/api/aiProvider'
+import { panelSelectProps } from '@/modules/shared/form'
 
 const props = defineProps<{
     articleId?: number
@@ -20,6 +22,10 @@ const suggestion = ref<{ input: ArticleAIInput; result: ArticleAIResult; summary
 const selected = ref<string[]>([])
 const hasRequiredInputs = computed(() => Boolean((props.articleId || props.deptId) && props.content.trim()))
 let controller: AbortController | undefined
+
+function selectTags(values: CheckboxGroupValueType) {
+    selected.value = values.filter((value) => typeof value === 'string')
+}
 
 function cancel() {
     controller?.abort()
@@ -79,7 +85,7 @@ function apply() {
         <p class="scope">{{ t('ai.disclosure') }}</p>
         <div class="assist-setup">
             <slot name="department" />
-            <el-select v-model="action" :aria-label="t('ai.action')" :disabled="busy" @change="clearSuggestion">
+            <el-select v-bind="panelSelectProps" v-model="action" :aria-label="t('ai.action')" :disabled="busy" @change="clearSuggestion">
                 <el-option v-for="value in [1, 2, 3]" :key="value" :label="t(`ai.actions.${value}`)" :value="value" />
             </el-select>
             <div class="buttons">
@@ -91,7 +97,7 @@ function apply() {
         <p v-if="failed" role="alert" class="scope">{{ t('ai.failed') }}</p>
         <section v-if="suggestion" :aria-label="t('ai.result')" class="result">
             <h3>{{ t('ai.result') }}</h3>
-            <el-checkbox-group v-if="suggestion.input.action === 3" v-model="selected" :aria-label="t('ai.actions.3')">
+            <el-checkbox-group v-if="suggestion.input.action === 3" :model-value="selected" :aria-label="t('ai.actions.3')" @update:model-value="selectTags">
                 <el-checkbox v-for="tag in suggestion.result.tags" :key="tag" :value="tag">{{ tag }}</el-checkbox>
             </el-checkbox-group>
             <pre v-else>{{ suggestion.result.text }}</pre>

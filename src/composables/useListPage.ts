@@ -36,6 +36,8 @@ interface UseListPageOptions<T, Q extends Record<string, unknown> & PaginationQu
      * 业务层无需再写 try/catch。仅当需要额外提示/上报时使用。
      */
     onError?: (err: unknown) => void
+    /** 同一查询的后台刷新失败时可保留上次结果及分页，默认仍清空。 */
+    keepPreviousOnError?: () => boolean
     /** 仅在当前请求结果被接收时执行，用于网格分页累积等状态更新。 */
     onSuccess?: (result: ListPageResult<T>, params: Q) => void
     /**
@@ -50,7 +52,7 @@ interface ResetOptions {
     refetch?: boolean
 }
 
-const EMPTY_RESULT = <T>(query: PaginationQuery): ListPageResult<T> => ({
+export const emptyListPage = <T>(query: PaginationQuery): ListPageResult<T> => ({
     list: [],
     total: 0,
     page: query.page ?? 1,
@@ -76,10 +78,13 @@ export function useListPage<T = unknown, Q extends Record<string, unknown> & Pag
     defaultQuery,
     sortFields,
     onError,
+    keepPreviousOnError,
     onSuccess,
     delayFirstFetch = true,
 }: UseListPageOptions<T, Q>) {
-    const initialQuery = JSON.parse(JSON.stringify(query))
+    const initialQuery = JSON.stringify(query)
+    // JSON 会省略 undefined 字段，重置时需要显式清除这些筛选条件。
+    const unsetFields = Object.fromEntries(Object.entries(query).filter(([, value]) => value === undefined))
     const loading = ref(false)
     const items = shallowRef<T[]>([])
     const isFirstFetch = ref(true)
@@ -104,7 +109,7 @@ export function useListPage<T = unknown, Q extends Record<string, unknown> & Pag
         loading.value = true
         try {
             syncQueryPagination(query, pagination)
-            const params = { ...buildParams() } as Q
+            const params = buildParams()
 
             // 首次请求且启用了动画避让，则等待浏览器完成首屏渲染帧。
             if (delayFirstFetch && isFirstFetch.value) {
@@ -115,7 +120,7 @@ export function useListPage<T = unknown, Q extends Record<string, unknown> & Pag
             }
 
             if (currentVersion !== requestVersion) {
-                return EMPTY_RESULT<T>(params)
+                return emptyListPage<T>(params)
             }
 
             const result = await load(params)
@@ -128,7 +133,7 @@ export function useListPage<T = unknown, Q extends Record<string, unknown> & Pag
             return result
         } catch (error) {
             if (currentVersion !== requestVersion) {
-                return EMPTY_RESULT<T>(query)
+                return emptyListPage<T>(query)
             }
             Logger.error('useListPage fetcher 失败:', error)
             if (typeof onError === 'function') {
@@ -138,9 +143,11 @@ export function useListPage<T = unknown, Q extends Record<string, unknown> & Pag
                     Logger.error('useListPage onError 回调失败:', callbackError)
                 }
             }
-            const fallback = EMPTY_RESULT<T>(query)
-            items.value = fallback.list
-            applyPaginationResult(pagination, fallback)
+            const fallback = emptyListPage<T>(query)
+            if (!keepPreviousOnError?.()) {
+                items.value = fallback.list
+                applyPaginationResult(pagination, fallback)
+            }
             return fallback
         } finally {
             if (currentVersion === requestVersion) {
@@ -149,24 +156,31 @@ export function useListPage<T = unknown, Q extends Record<string, unknown> & Pag
         }
     }
 
+    // 查询范围已改变，下一次请求可能仍在等待输入防抖。
+    const clearList = () => {
+        requestVersion++
+        loading.value = false
+        items.value = []
+        pagination.page = 1
+        pagination.total = 0
+    }
+
     const getList = async () => {
         await runFetch()
     }
 
     const pagination: PaginationState = createPaginationState(runFetch, {
-        page: query?.page ?? 1,
-        pageSize: query?.per_page ?? 10,
+        page: query.page,
+        pageSize: query.per_page,
     })
 
     const fetchFirstPage = async (load = fetcher) => {
         pagination.page = 1
-        query.page = 1
-        query.per_page = pagination.pageSize
         await runFetch(load)
     }
 
-    const handleSortChange = async ({ prop, order }: { prop: string; order: 'ascending' | 'descending' | null }) => {
-        sortBy = order && sortFields?.includes(prop) ? prop : ''
+    const handleSortChange = async ({ prop, order }: { prop: string | null; order: 'ascending' | 'descending' | null }) => {
+        sortBy = prop && order && sortFields?.includes(prop) ? prop : ''
         sortOrder = sortBy ? (order === 'ascending' ? 1 : 2) : null
         await fetchFirstPage()
     }
@@ -180,7 +194,7 @@ export function useListPage<T = unknown, Q extends Record<string, unknown> & Pag
             queryFormRef.value.resetFields()
         }
 
-        Object.assign(query, JSON.parse(JSON.stringify(initialQuery)))
+        Object.assign(query, unsetFields, JSON.parse(initialQuery))
 
         if (defaultQuery) {
             Object.assign(query, JSON.parse(JSON.stringify(defaultQuery)))
@@ -195,6 +209,7 @@ export function useListPage<T = unknown, Q extends Record<string, unknown> & Pag
         loading,
         items,
         pagination,
+        clearList,
         getList,
         handleSearch: () => fetchFirstPage(searchFetcher),
         handleSortChange,

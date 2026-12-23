@@ -5,7 +5,7 @@
         </div>
 
         <div class="xl-action-item" @click="openExportCenter">
-            <div class="xl-theme-trigger xl-cursor-pointer" role="button" tabindex="0" :aria-label="t('layout.exportCenter')" @keydown.enter="openExportCenter">
+            <div class="xl-theme-trigger xl-cursor-pointer" role="button" tabindex="0" :aria-label="t('layout.exportCenter')" @keydown.enter="openExportCenter" @keydown.space.prevent="openExportCenter">
                 <el-tooltip :content="t('layout.exportCenter')" placement="bottom" :show-after="200">
                     <div class="tooltip-trigger-area">
                         <el-icon size="20">

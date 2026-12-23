@@ -54,7 +54,7 @@
                             </div>
 
                             <div class="profile-actions-wrapper">
-                                <el-button type="primary" class="edit-btn" @click="openEditDrawer" :icon="Edit">
+                                <el-button type="primary" class="edit-btn" :disabled="loading || isSubmitting" @click="openEditDrawer" :icon="Edit">
                                     {{ t('profile.editProfile') }}
                                 </el-button>
                             </div>
@@ -99,12 +99,17 @@
                                 <div class="item-content">
                                     <span class="item-label">{{ t('common.labels.phone') }}</span>
                                     <div class="item-value-wrapper">
-                                        <span class="item-value" :title="String(userInfo.phone_number || '')">
-                                            {{ phoneVisible ? userInfo.phone_number || '-' : maskPhone(String(userInfo.phone_number || '')) }}
-                                        </span>
-                                        <el-icon class="eye-icon" @click="phoneVisible = !phoneVisible">
-                                            <component :is="phoneVisible ? View : Hide" />
-                                        </el-icon>
+                                        <span class="item-value" :title="phoneText">{{ phoneText }}</span>
+                                        <button
+                                            v-if="userInfo.phone_number"
+                                            type="button"
+                                            class="eye-icon"
+                                            :aria-label="t('common.actions.toggleField', { field: t('common.labels.phone') })"
+                                            :aria-pressed="phoneVisible"
+                                            @click="phoneVisible = !phoneVisible"
+                                        >
+                                            <el-icon><component :is="phoneVisible ? View : Hide" /></el-icon>
+                                        </button>
                                         <el-button link type="primary" @click="openPhoneDrawer">{{ t('profile.changePhone') }}</el-button>
                                     </div>
                                 </div>
@@ -117,12 +122,17 @@
                                 <div class="item-content">
                                     <span class="item-label">{{ t('common.labels.email') }}</span>
                                     <div class="item-value-wrapper">
-                                        <span class="item-value" :title="String(userInfo.email || '')">
-                                            {{ emailVisible ? userInfo.email || '-' : maskEmail(String(userInfo.email || '')) }}
-                                        </span>
-                                        <el-icon class="eye-icon" @click="emailVisible = !emailVisible">
-                                            <component :is="emailVisible ? View : Hide" />
-                                        </el-icon>
+                                        <span class="item-value" :title="emailText">{{ emailText }}</span>
+                                        <button
+                                            v-if="userInfo.email"
+                                            type="button"
+                                            class="eye-icon"
+                                            :aria-label="t('common.actions.toggleField', { field: t('common.labels.email') })"
+                                            :aria-pressed="emailVisible"
+                                            @click="emailVisible = !emailVisible"
+                                        >
+                                            <el-icon><component :is="emailVisible ? View : Hide" /></el-icon>
+                                        </button>
                                     </div>
                                 </div>
                             </div>
@@ -143,12 +153,12 @@
         </div>
 
         <!-- 编辑抽屉 -->
-        <xl-drawer v-model="showDrawer" :title="formTitle" :formRef="formDataRef" :onConfirm="editConfirmSubmit" :before-close="confirmProfileClose" :isSubmitting="isSubmitting" size="md">
+        <xl-drawer v-model="showDrawer" :title="formTitle" :formRef="formDataRef" :onConfirm="editConfirmSubmit" :before-close="confirmProfileClose" :isSubmitting="isSubmitting" :loading="avatarUploadRef?.loading" size="md">
             <el-form ref="formDataRef" size="default" :model="formData" label-width="auto" :rules="formRules" :key="formKey">
                 <el-row>
                     <el-col :span="12">
                         <el-form-item :label="t('common.labels.avatar')" prop="avatar">
-                            <AvatarUpload v-model="formData.avatar" :max-size="PROFILE_AVATAR_CONFIG.MAX_SIZE" />
+                            <AvatarUpload v-if="showDrawer" ref="avatarUploadRef" v-model="formData.avatar" :disabled="isSubmitting" :max-size="PROFILE_AVATAR_CONFIG.MAX_SIZE" />
                         </el-form-item>
                     </el-col>
                 </el-row>
@@ -174,7 +184,7 @@
                 <el-divider />
                 <el-form-item label="" prop="change_password" class="change-password-toggle">
                     <div class="change-password-row">
-                        <el-switch v-model="formData.change_password" @update:model-value="toggleChangePassword" />
+                        <el-switch :model-value="formData.change_password" @update:model-value="toggleChangePassword($event === true)" />
                         <span class="change-password-label">{{ t('profile.changePassword') }}</span>
                         <span class="change-password-tip">{{ t('profile.changePasswordTip') }}</span>
                     </div>
@@ -231,7 +241,7 @@ import { User, Phone, Message, OfficeBuilding, Calendar, Location, Clock, Edit, 
 const { t, locale } = useI18n()
 // 动态密码字段不参与上方资料表单的自动标签宽度计算。
 const passwordLabelWidth = computed(() => locale.value === 'zh-CN' ? '90px' : '150px')
-const { userInfo, showDrawer, formDataRef, formTitle, isSubmitting, formKey, formData, formRules, showPasswordFields, smsVerificationRequired, codeSending, sendPasswordCode, showPhoneDrawer, phoneDataRef, phoneData, phoneRules, phoneSaving, phoneCodeSending, openPhoneDrawer, sendPhoneCode, changePhoneConfirm, formatDepartments, formatDateTime, openEditDrawer, editConfirmSubmit, confirmProfileClose, toggleChangePassword } = useProfilePage()
+const { userInfo, loading, showDrawer, formDataRef, avatarUploadRef, formTitle, isSubmitting, formKey, formData, formRules, showPasswordFields, smsVerificationRequired, codeSending, sendPasswordCode, showPhoneDrawer, phoneDataRef, phoneData, phoneRules, phoneSaving, phoneCodeSending, openPhoneDrawer, sendPhoneCode, changePhoneConfirm, formatDepartments, formatDateTime, openEditDrawer, editConfirmSubmit, confirmProfileClose, toggleChangePassword } = useProfilePage()
 
 const phoneVisible = ref(false)
 const emailVisible = ref(false)
@@ -255,6 +265,8 @@ const maskEmail = (email?: string) => {
     }
     return `${name.substring(0, 3)}***${name.substring(name.length - 1)}@${domain}`
 }
+const phoneText = computed(() => phoneVisible.value ? String(userInfo.value.phone_number || '-') : maskPhone(String(userInfo.value.phone_number || '')))
+const emailText = computed(() => emailVisible.value ? String(userInfo.value.email || '-') : maskEmail(String(userInfo.value.email || '')))
 </script>
 
 <style lang="scss" scoped>
@@ -602,6 +614,8 @@ const maskEmail = (email?: string) => {
             }
 
             .eye-icon {
+                border: 0;
+                background: transparent;
                 cursor: pointer;
                 color: var(--el-text-color-placeholder);
                 font-size: 16px;

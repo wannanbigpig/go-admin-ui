@@ -1,6 +1,7 @@
 import { defineComponent, h, nextTick, reactive, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createRequire } from 'node:module'
 
 const mocks = vi.hoisted(() => ({
     getList: vi.fn().mockResolvedValue(undefined),
@@ -83,6 +84,45 @@ const ActionButtonsStub = defineComponent({
     name: 'XlActionButtonsStub',
     props: ['buttons', 'scope'],
     template: '<div />',
+})
+
+it('产品价格按整分校验，输入框清空后保留 null，零分有效', async () => {
+    // Node 下使用 Element Plus 的 CommonJS 入口，保证 async-validator 的默认导出可构造。
+    const { ElForm, ElFormItem, ElInput, ElInputNumber } = createRequire(import.meta.url)('element-plus') as typeof import('element-plus')
+    const wrapper = mount(ProductPage, {
+        global: {
+            directives: { permission: () => undefined },
+            components: { ElForm, ElFormItem, ElInput, ElInputNumber },
+            stubs: {
+                xlProTable: true,
+                xlDrawer: { template: '<div><slot /></div>' },
+                ElTableColumn: true,
+                ElLabelWrap: true,
+                ElSelect: true,
+                ElOption: true,
+                DeptTreeSelect: true,
+            },
+        },
+    })
+    try {
+        const input = wrapper.getComponent(ElInputNumber).get('input')
+        await input.setValue('')
+        const form = wrapper.getComponent(ElForm)
+        expect(form.props('model')?.price).toBeNull()
+        await expect(form.vm.validateField('price')).rejects.toHaveProperty('price')
+        expect(form.vm.getField('price')?.validateMessage).toBe('zh-CN:product.priceInvalid')
+        await input.setValue('-1')
+        await expect(form.vm.validateField('price')).rejects.toHaveProperty('price')
+        await input.setValue('1.5')
+        await expect(form.vm.validateField('price')).rejects.toHaveProperty('price')
+        await input.setValue('9007199254740992')
+        await expect(form.vm.validateField('price')).rejects.toHaveProperty('price')
+        expect(form.vm.getField('price')?.validateMessage).toBe('zh-CN:product.priceTooLarge')
+        await input.setValue('0')
+        await expect(form.vm.validateField('price')).resolves.toBe(true)
+    } finally {
+        wrapper.unmount()
+    }
 })
 
 describe('product page permissions', () => {

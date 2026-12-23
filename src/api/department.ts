@@ -1,7 +1,7 @@
 import { get, post } from '@/utils/request'
 import { apiCache } from '@/utils/apiCache'
 import { API_CACHE_PREFIX, buildApiCacheKey } from '@/utils/apiCacheKeys'
-import type { Department, DepartmentPayload } from '@/types/department'
+import type { Department, CreateDepartmentPayload, UpdateDepartmentPayload } from '@/types/department'
 
 // 获取部门列表
 export function getDepartmentList(params?: Record<string, unknown>, refresh = false) {
@@ -18,7 +18,7 @@ export function getDepartmentDetail(params: { id: number | string }) {
 }
 
 // 新增部门
-export function createDepartment(data: DepartmentPayload) {
+export function createDepartment(data: CreateDepartmentPayload) {
     return post<unknown>('/v1/department/create', data).then((res) => {
         apiCache.deleteByPrefix(API_CACHE_PREFIX.DEPARTMENT_LIST)
         return res
@@ -26,7 +26,7 @@ export function createDepartment(data: DepartmentPayload) {
 }
 
 // 更新部门
-export function updateDepartment(data: DepartmentPayload) {
+export function updateDepartment(data: UpdateDepartmentPayload) {
     return post<unknown>('/v1/department/update', data).then((res) => {
         apiCache.deleteByPrefix(API_CACHE_PREFIX.DEPARTMENT_LIST)
         return res

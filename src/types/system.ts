@@ -41,9 +41,12 @@ export interface SystemConfigPayload {
     is_visible?: number
     manage_tab?: string
     status?: number
-    sort?: number
+    sort?: number | null
     remark?: string
 }
+
+export type CreateSystemConfigPayload = Omit<SystemConfigPayload, 'id'> & { id?: never }
+export type UpdateSystemConfigPayload = WithId & Omit<CreateSystemConfigPayload, 'id'>
 
 export interface DictType extends WithId, WithTimestamp {
     type_code: string
@@ -66,7 +69,7 @@ export interface DictTypePayload {
     type_code: string
     type_name_i18n: LocaleTextMap
     status?: number
-    sort?: number
+    sort?: number | null
     remark?: string
 }
 
@@ -100,9 +103,14 @@ export interface DictItemPayload {
     tag_type?: string
     is_default?: number
     status?: number
-    sort?: number
+    sort?: number | null
     remark?: string
 }
+
+export type CreateDictTypePayload = Omit<DictTypePayload, 'id'> & { id?: never }
+export type UpdateDictTypePayload = WithId & Omit<CreateDictTypePayload, 'id' | 'type_code'> & { type_code?: never }
+export type CreateDictItemPayload = Omit<DictItemPayload, 'id'> & { id?: never }
+export type UpdateDictItemPayload = WithId & Omit<CreateDictItemPayload, 'id'>
 
 export interface DictOption {
     label: string
@@ -122,6 +130,7 @@ export interface TaskDefinition extends WithId, WithTimestamp {
     handler?: string
     status: number
     allow_manual: number
+    business_submit_only?: boolean
     allow_retry: number
     is_high_risk: number
     record_success_mode?: TaskRecordSuccessMode
@@ -154,6 +163,10 @@ export interface TaskRun extends WithId, WithTimestamp {
     latest_retry_status?: 0 | TaskRunStatus
     can_retry?: boolean
     retry_block_reason?: string
+    can_cancel?: boolean
+    cancel_block_reason?: string
+    dispatch_status?: 'pending' | 'sent' | 'failed' | 'stopped'
+    cancel_sync_status?: 'pending' | 'sent' | 'failed'
     error_message?: string
     duration_ms: number
     started_at?: string
@@ -253,12 +266,16 @@ export interface SystemFilePayload {
     origin_name: string
 }
 
-export interface SystemFileFolderPayload {
-    id?: number | string
+export interface CreateSystemFileFolderPayload {
+    id?: never
     parent_id?: number | string | null
-    name?: string
-    sort?: number
-    target_parent_id?: number | string | null
+    name: string
+}
+
+export interface UpdateSystemFileFolderPayload extends WithId {
+    name: string
+    parent_id?: never
+    target_parent_id?: never
 }
 
 export interface SystemFileMovePayload {
@@ -637,8 +654,8 @@ export interface TaskRunStats {
     kind?: number
     source?: number
     detail_time_basis: 2
-    detail_start_time: string
-    detail_end_time: string
+    detail_start_time: string | null
+    detail_end_time: string | null
     detail_start_at?: string | null
     detail_end_at?: string | null
     total_count: number

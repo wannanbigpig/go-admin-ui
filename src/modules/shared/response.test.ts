@@ -1,10 +1,39 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import { extractListData, normalizeArrayData, normalizeDetailData, normalizeListData, unwrapResponseData } from '@/modules/shared/response'
 
 describe('modules/shared/response.ts', () => {
     it('unwrapResponseData 应返回 result 载荷', () => {
         const result = unwrapResponseData({ result: { id: 1 } })
+        expectTypeOf(result).toEqualTypeOf<{ id: number }>()
         expect(result).toEqual({ id: 1 })
+    })
+
+    it('unwrapResponseData 对带额外字段的响应只解包一层，保留空值和 0', () => {
+        const payload = { result: 0 }
+        const result = unwrapResponseData({ code: 0, result: payload })
+        expectTypeOf(result).toEqualTypeOf<typeof payload>()
+        expect(result).toBe(payload)
+        expect(unwrapResponseData(payload)).toBe(0)
+        expect(unwrapResponseData({ result: null })).toBeNull()
+        expect(unwrapResponseData({ result: undefined })).toBeUndefined()
+    })
+
+    it('unwrapResponseData 兼容显式泛型和两种响应格式的联合类型', () => {
+        type Row = { id: number }
+        const row = { id: 1 }
+        const unwrap = (response: Row | { result: Row }) => unwrapResponseData(response)
+        expectTypeOf(unwrap).returns.toEqualTypeOf<Row>()
+        expect(unwrap(row)).toBe(row)
+        expect(unwrap({ result: row })).toBe(row)
+        expect(unwrapResponseData<Row>(row)).toBe(row)
+        expect(unwrapResponseData<Row>({ result: row })).toBe(row)
+    })
+
+    it('unwrapResponseData 原样返回数组，即使它有 result 属性', () => {
+        const rows = Object.assign([1, 2], { result: 0 })
+        const result = unwrapResponseData(rows)
+        expectTypeOf(result).toEqualTypeOf<typeof rows>()
+        expect(result).toBe(rows)
     })
 
     it('normalizeDetailData 应处理 fallback、数组和嵌套 data', () => {
@@ -86,6 +115,16 @@ describe('modules/shared/response.ts', () => {
                 },
             })
         ).toEqual([5, 6])
+    })
+
+    it('空列表保留原数组和字段优先级，无效响应的兜底数组相互独立', () => {
+        const rows: number[] = []
+        for (const payload of [rows, { list: rows, data: [1] }, { data: rows }, { data: { list: rows } }]) {
+            expect(extractListData<number>({ result: payload })).toBe(rows)
+        }
+        const fallback = extractListData<number>(null)
+        fallback.push(1)
+        expect(extractListData<number>(undefined)).toEqual([])
     })
 
     it('normalizeListData 在无效输入时应返回空结果', () => {

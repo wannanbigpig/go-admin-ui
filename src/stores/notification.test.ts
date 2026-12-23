@@ -91,6 +91,13 @@ const sentActions = (socket: MockWebSocket, action: string) => socket.sent.map((
 import { subscribeChannel, unsubscribeChannel, useNotificationStore } from '@/stores/notification'
 
 describe('stores/notification.ts', () => {
+    it('统一纯文本和嵌套通知，保留数字 ID 与空消息回退', async () => {
+        const { normalizeNotification } = await import('./notification')
+        expect(normalizeNotification({ id: 42, message: '正文' })).toMatchObject({ id: '42', message: '正文' })
+        expect(normalizeNotification({ message: { subject: '标题', body: '详情' } })).toMatchObject({ title: '标题', message: '详情' })
+        expect(normalizeNotification({ message: null, content: '备用正文' }).message).toBe('备用正文')
+    })
+
     beforeEach(() => {
         setActivePinia(createPinia())
         Object.defineProperty(globalThis, 'WebSocket', {
@@ -257,6 +264,23 @@ describe('stores/notification.ts', () => {
         expect(store.unreadCount).toBe(2)
     })
 
+    it('同一批缺少创建时间的通知跨毫秒处理时仍保持列表顺序，保留已知创建时间', async () => {
+        const store = useNotificationStore()
+        store.start('valid-token', 'zh-CN')
+        await vi.waitFor(() => expect(store.connectionStatus).toBe('connected'))
+        const originalTime = '2026-06-01T00:00:00.000Z'
+        hoisted.mockGetNotificationList.mockResolvedValueOnce({ list: [{ id: 99 }, { id: 98 }, { id: 97, created_at: originalTime }], total: 3 })
+        const timestamp = vi.spyOn(Date.prototype, 'toISOString').mockReturnValueOnce('2026-06-02T00:00:00.000Z').mockReturnValue('2026-06-02T00:00:00.001Z')
+        try {
+            await store.loadNotifications()
+            expect(store.notifications.map(item => item.id)).toEqual(['99', '98', '97'])
+            expect(store.notifications[0].created_at).toBe(store.notifications[1].created_at)
+            expect(store.notifications[2].created_at).toBe(originalTime)
+        } finally {
+            timestamp.mockRestore()
+        }
+    })
+
     it('reloads notifications after the first registered socket and retries if a push invalidates its snapshot', async () => {
         const store = useNotificationStore()
         store.start('valid-token', 'zh-CN')
@@ -395,6 +419,106 @@ describe('stores/notification.ts', () => {
         expect(success).toBe(false)
         expect(store.notifications[0].read).toBe(false)
         expect(store.unreadCount).toBe(1)
+    })
+
+    it.each(['markRead', 'deleteNotification'] as const)('%s 乱序返回时不回写旧未读数，最后重新同步一次', async (action) => {
+        const store = useNotificationStore()
+        store.start('valid-token', 'zh-CN')
+        await vi.waitFor(() => expect(store.connectionStatus).toBe('connected'))
+        const socket = mockSockets[0]
+        for (const id of [1, 2]) {
+            socket.emitMessage(JSON.stringify({ event: 'message_created', message: { id, title: String(id) }, unread_count: id }))
+        }
+        const old = Promise.withResolvers<{ unread_count: number }>()
+        const request = action === 'markRead' ? hoisted.mockMarkNotificationRead : hoisted.mockDeleteNotification
+        request.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ unread_count: 0 })
+        const first = store[action]('1')
+        expect(await store[action]('2')).toBe(true)
+        old.resolve({ unread_count: 1 })
+
+        expect(await first).toBe(true)
+        expect(store.notifications).toEqual([])
+        expect(store.unreadCount).toBe(0)
+        expect(hoisted.mockGetNotificationList).toHaveBeenCalledTimes(2)
+        expect(hoisted.mockGetNotificationUnreadCount).toHaveBeenCalledTimes(2)
+    })
+
+    it('已读失败不得恢复已被同一会话删除的通知', async () => {
+        const store = useNotificationStore()
+        store.start('valid-token', 'zh-CN')
+        await vi.waitFor(() => expect(store.connectionStatus).toBe('connected'))
+        mockSockets[0].emitMessage(JSON.stringify({ event: 'message_created', message: { id: 1, title: '即将删除' }, unread_count: 1 }))
+        const read = Promise.withResolvers<never>()
+        hoisted.mockMarkNotificationRead.mockReturnValueOnce(read.promise)
+        const pending = store.markRead('1')
+        hoisted.mockDeleteNotification.mockResolvedValueOnce({ deleted: true, unread_count: 0 })
+        expect(await store.deleteNotification('1')).toBe(true)
+        read.reject(new Error('read failed'))
+
+        expect(await pending).toBe(false)
+        expect(store.notifications).toEqual([])
+        expect(store.unreadCount).toBe(0)
+    })
+
+    it('较早的删除响应不能覆盖推送产生的新未读数，补读期间有新消息则重新同步', async () => {
+        const store = useNotificationStore()
+        store.start('valid-token', 'zh-CN')
+        await vi.waitFor(() => expect(store.connectionStatus).toBe('connected'))
+        const remove = Promise.withResolvers<{ unread_count: number }>()
+        hoisted.mockDeleteNotification.mockReturnValueOnce(remove.promise)
+        const pending = store.deleteNotification('1')
+        const row = { id: 2, title: '新通知' }
+        mockSockets[0].emitMessage(JSON.stringify({ event: 'message_created', message: row, unread_count: 1 }))
+        const snapshot = Promise.withResolvers<{ unread_count: number }>()
+        hoisted.mockGetNotificationUnreadCount.mockReturnValueOnce(snapshot.promise)
+        hoisted.mockGetNotificationList.mockResolvedValueOnce({ list: [row], total: 1 })
+        remove.resolve({ unread_count: 0 })
+        await vi.waitFor(() => expect(hoisted.mockGetNotificationUnreadCount).toHaveBeenCalledTimes(2))
+        expect(store.unreadCount).toBe(1)
+        mockSockets[0].emitMessage(JSON.stringify({ event: 'message_read', message_id: 2, unread_count: 0 }))
+        snapshot.resolve({ unread_count: 1 })
+
+        expect(await pending).toBe(true)
+        expect(store.notifications).toEqual([])
+        expect(store.unreadCount).toBe(0)
+        expect(hoisted.mockGetNotificationUnreadCount).toHaveBeenCalledTimes(3)
+    })
+
+    it('全部已读的旧响应不能清空期间打开通知面板回读的新未读项', async () => {
+        const { markAllNotificationsRead } = await import('@/api/system')
+        const store = useNotificationStore()
+        store.start('valid-token', 'zh-CN')
+        await vi.waitFor(() => expect(store.connectionStatus).toBe('connected'))
+        const old = Promise.withResolvers<{ affected: number; unread_count: number }>()
+        vi.mocked(markAllNotificationsRead).mockReturnValueOnce(old.promise)
+        const pending = store.markAllRead()
+        hoisted.mockGetNotificationList.mockResolvedValue({ list: [{ id: 3, title: '稍后收到' }], total: 1 })
+        hoisted.mockGetNotificationUnreadCount.mockResolvedValue({ unread_count: 1 })
+        await Promise.all([store.loadNotifications(), store.refreshUnreadCount()])
+        old.resolve({ affected: 1, unread_count: 0 })
+
+        expect(await pending).toBe(true)
+        expect(store.notifications.map((item) => item.id)).toEqual(['3'])
+        expect(store.unreadCount).toBe(1)
+    })
+
+    it('切换账号后，旧账号尚未结束的操作不得阻塞新账号或启动同步', async () => {
+        const store = useNotificationStore()
+        store.start('old-token', 'zh-CN')
+        await vi.waitFor(() => expect(store.connectionStatus).toBe('connected'))
+        const read = Promise.withResolvers<{ unread_count: number }>()
+        hoisted.mockMarkNotificationRead.mockReturnValueOnce(read.promise)
+        const pending = store.markRead('1')
+        store.stop()
+        store.start('new-token', 'zh-CN')
+        await vi.waitFor(() => expect(store.connectionStatus).toBe('connected'))
+        hoisted.mockDeleteNotification.mockResolvedValueOnce({ deleted: true, unread_count: 2 })
+        expect(await store.deleteNotification('2')).toBe(true)
+        read.resolve({ unread_count: 0 })
+
+        expect(await pending).toBe(false)
+        expect(store.unreadCount).toBe(2)
+        expect(hoisted.mockGetNotificationUnreadCount).toHaveBeenCalledTimes(2)
     })
 
     it('message_read 事件不应被频道分发逻辑吞掉', async () => {

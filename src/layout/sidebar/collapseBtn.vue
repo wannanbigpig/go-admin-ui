@@ -8,6 +8,7 @@
         :title="settingStore.isCollapse ? t('common.actions.expand') : t('common.actions.collapse')"
         @click="handleToggleCollapse"
         @keydown.enter="handleToggleCollapse"
+        @keydown.space.prevent="handleToggleCollapse"
     >
         <svg class="collapse-btn-bg" viewBox="0 0 10 50" preserveAspectRatio="none">
             <path d="M 0,0 C 0,8 9.5,15 9.5,25 C 9.5,35 0,42 0,50 Z" class="collapse-btn-path" />

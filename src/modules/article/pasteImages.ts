@@ -224,7 +224,7 @@ export function createArticleImagePaste(options: ArticleImagePasteOptions) {
 
         const notices = new Set<ArticlePasteNotice>()
         if (omittedImages) notices.add('limit')
-        const capacity = Math.min(maxPasteImages, Math.max(0, (options.remainingAttachments?.() ?? 50) - queue.length), Math.max(0, maxPasteImages - queue.length))
+        const capacity = Math.max(0, Math.min(maxPasteImages, options.remainingAttachments?.() ?? 50) - queue.length)
         const allowed = options.allowed()
         const tr = view.state.tr
         if (slice.size) tr.replaceSelection(slice)

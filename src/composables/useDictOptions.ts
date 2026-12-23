@@ -3,6 +3,7 @@ import { fetchDictOptions } from '@/modules/system/service'
 import { DEFAULT_LOCALE } from '@/locales'
 import { useSettingStore } from '@/stores/setting'
 import { Logger } from '@/utils/logger'
+import type { TagProps } from 'element-plus'
 import type { DictOption } from '@/types/system'
 
 interface DictOptionsCacheEntry {
@@ -217,10 +218,14 @@ export function invalidateDictOptionsCache(typeCode?: string) {
     removeLocalStorageCache(typeCode)
 }
 
+export function normalizeTagType(type?: string): NonNullable<TagProps['type']> {
+    return type === 'success' || type === 'primary' || type === 'warning' || type === 'danger' ? type : 'info'
+}
+
 export function buildDictTagMap(options: DictOption[]) {
-    return options.reduce<Record<string, { type: string; text: string }>>((result, option) => {
+    return options.reduce<Record<string, { type: NonNullable<TagProps['type']>; text: string }>>((result, option) => {
         result[String(option.value)] = {
-            type: option.tag_type || 'info',
+            type: normalizeTagType(option.tag_type),
             text: option.label,
         }
         return result

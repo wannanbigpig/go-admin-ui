@@ -1,13 +1,15 @@
 <script setup lang="ts">
+import { useDialogSession } from '@/composables/useDialogSession'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type RadioGroupProps } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { listAIProviders, createAIProvider, updateAIProvider, deleteAIProvider, setDefaultAIProvider, type AIProtocol, type AIProviderRow } from '@/api/aiProvider'
 import PageHeading from '@/components/pageHeading/index.vue'
 import xlDrawer from '@/components/drawer/index.vue'
 import xlProTable from '@/components/proTable/index.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
-import xlActionButtons, { type ActionButtonConfig } from '@/components/actionButtons/index.vue'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
+import type { ActionButtonConfig } from '@/components/actionButtons/index.vue'
 import type { ProTableColumns } from '@/components/proTable/types'
 import { useListPage } from '@/composables/useListPage'
 import { useSubmitLock } from '@/composables/useSubmitLock'
@@ -17,6 +19,7 @@ const { t } = useI18n()
 const { items, loading, pagination, getList } = useListPage({ query: reactive({ page: 1, per_page: 15 }), fetcher: listAIProviders })
 const { isSubmitting, runWithSubmitLock } = useSubmitLock()
 const editing = ref(false)
+const captureSession = useDialogSession(editing)
 const current = ref<AIProviderRow>()
 const formRef = ref<FormInstance>()
 const fields = reactive({ name: '', protocol: 1 as AIProtocol, base_url: '', model: '', api_key: '', enabled: 1 as 0 | 1 })
@@ -47,6 +50,10 @@ const rules = computed<FormRules>(() => ({
     model: [{ required: true, whitespace: true, message: t('ai.requiredModel'), trigger: 'blur' }],
     api_key: [{ required: !keepExistingKey.value, whitespace: true, message: t('ai.requiredKey'), trigger: 'blur' }],
 }))
+function updateEnabled(value: RadioGroupProps['modelValue']) {
+    if (value === 0 || value === 1) fields.enabled = value
+}
+
 function open(row?: AIProviderRow) {
     current.value = row
     Object.assign(fields, { name: row?.name ?? '', protocol: row?.protocol ?? 1, base_url: row?.base_url ?? '', model: row?.model ?? '', api_key: '', enabled: row?.enabled ?? 1 })
@@ -57,7 +64,8 @@ watch(editing, (value) => {
 })
 
 async function save() {
-    if (!(await validateFormSafely(formRef.value, 'AIProvider'))) return
+    const isCurrent = captureSession()
+    if (!(await validateFormSafely(formRef.value, 'AIProvider')) || !isCurrent()) return
     await runWithSubmitLock(async () => {
         const { api_key, ...config } = fields
         try {
@@ -67,7 +75,7 @@ async function save() {
             // 请求层已反馈失败，含密钥的请求配置不交给抽屉的通用错误日志。
             return
         }
-        editing.value = false
+        if (isCurrent()) editing.value = false
         ElMessage.success(t('ai.saved'))
         await getList()
     })
@@ -100,9 +108,8 @@ onMounted(getList)
         <xl-pro-table :columns="columns" :loading="loading" :data="items" :pagination="pagination">
             <template #actions><xl-action-button v-permission="'aiProvider:create'" code="aiProvider:create" :text="t('ai.add')" type="primary" @click="open()" /></template>
             <template #operation>
-                <el-table-column fixed="right" align="center" width="185" :label="t('common.labels.operation')">
-                    <template #default="scope"><xl-action-buttons :buttons="actions" :scope="scope" /></template>
-                </el-table-column>
+                <!-- @vue-generic {AIProviderRow} -->
+                <xl-action-column :width="185" :buttons="actions" />
             </template>
         </xl-pro-table>
         <xl-drawer v-if="editing" v-model="editing" :title="t(current ? 'ai.edit' : 'ai.add')" size="sm" :with-reset="false" :is-submitting="isSubmitting" :on-confirm="save">
@@ -120,7 +127,7 @@ onMounted(getList)
                     <small v-if="current?.has_api_key && !keepExistingKey">{{ t('ai.newOrigin') }}</small>
                 </el-form-item>
                 <el-form-item :label="t('common.labels.status')">
-                    <el-radio-group v-model="fields.enabled"
+                    <el-radio-group :model-value="fields.enabled" @update:model-value="updateEnabled"
                         ><el-radio-button :value="1">{{ t('common.status.enabled') }}</el-radio-button
                         ><el-radio-button :value="0">{{ t('common.status.disabled') }}</el-radio-button></el-radio-group
                     >

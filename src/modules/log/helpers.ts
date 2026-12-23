@@ -6,8 +6,8 @@ function toAbsoluteInstant(value: string): string | null {
     return Number.isNaN(date.getTime()) ? null : date.toISOString()
 }
 
-export function applyDateRangeToQuery(query: Record<string, unknown>, dateRange: [string, string] | null) {
-    if (dateRange && dateRange.length === 2) {
+export function applyDateRangeToQuery(query: Record<string, unknown>, dateRange: [string, string] | [] | null) {
+    if (dateRange?.length === 2) {
         query.start_time = toAbsoluteInstant(dateRange[0])
         query.end_time = toAbsoluteInstant(dateRange[1])
     } else {

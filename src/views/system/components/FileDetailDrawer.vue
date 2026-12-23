@@ -20,8 +20,7 @@
                 <el-link
                     v-if="!isFolderDetail(file) && file.url"
                     :href="Number(file.is_public) === 1 && isSafeUrl(file.url) ? file.url : undefined"
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    v-bind="originalLinkAttrs"
                     type="primary"
                     class="detail-link"
                     :disabled="loading"
@@ -106,9 +105,9 @@ import CodeValue from '@/components/detailDrawer/CodeValue.vue'
 import DetailGrid from '@/components/detailGrid/index.vue'
 import DetailItem from '@/components/detailGrid/DetailItem.vue'
 import { Document, FolderOpened, Link, TopRight, Download } from '@element-plus/icons-vue'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, type AnchorHTMLAttributes } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, type TagProps } from 'element-plus'
 import { downloadFileBlob, fetchSystemFileBlob } from '@/modules/system/service'
 import { formatFileSize } from '@/utils/helper'
 import type { SystemFile, SystemFileReference } from '@/types/system'
@@ -124,6 +123,7 @@ interface Props {
 }
 
 const props = defineProps<Props>()
+const originalLinkAttrs = { target: '_blank', rel: 'noopener noreferrer' } satisfies Pick<AnchorHTMLAttributes, 'target' | 'rel'>
 const emit = defineEmits<{
     (e: 'update:modelValue', value: boolean): void
 }>()
@@ -226,7 +226,7 @@ const getStorageDriverLabel = (value?: string) => {
 }
 
 const getStorageDriverTagType = (value?: string) => {
-    const typeMap: Record<string, string> = {
+    const typeMap: Record<string, TagProps['type']> = {
         local: 'info',
         aliyun_oss: 'success',
     }
@@ -244,7 +244,7 @@ const getStorageStatusLabel = (value?: number) => {
 }
 
 const getStorageStatusTagType = (value?: number) => {
-    const typeMap: Record<string, string> = {
+    const typeMap: Record<string, TagProps['type']> = {
         [FileState.stored]: 'success',
         [FileState.uploading]: 'warning',
         [FileState.delete_failed]: 'danger',

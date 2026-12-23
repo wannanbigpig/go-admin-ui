@@ -12,6 +12,12 @@ import { Logger, sanitizeLogValue, setupGlobalErrorHandlers } from '@/utils/logg
 import { i18n, ENABLE_I18N, DEFAULT_LOCALE } from '@/locales'
 import type { LocaleCode } from '@/types/i18n'
 
+declare global {
+    interface Window {
+        __LAST_APP_ERROR__?: { err: unknown; componentName: string | undefined; info: string; timestamp: number }
+    }
+}
+
 const app = createApp(App)
 
 // 注册全局错误处理
@@ -22,7 +28,7 @@ app.config.errorHandler = (err: unknown, vm: ComponentPublicInstance | null, inf
     Logger.error('[错误信息]:', info)
     // 开发环境的最近错误也只保留日志可输出的诊断字段。
     if (import.meta.env.DEV) {
-        ;(window as unknown as Record<string, unknown>).__LAST_APP_ERROR__ = { err: sanitizeLogValue(err), componentName, info, timestamp: Date.now() }
+        window.__LAST_APP_ERROR__ = { err: sanitizeLogValue(err), componentName, info, timestamp: Date.now() }
     }
 }
 

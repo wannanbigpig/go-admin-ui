@@ -1,5 +1,5 @@
 import { post, get, request } from '@/utils/request'
-import type { ChangePhonePayload, ProfileCodePayload, ProfileSecurityOptions, SmsCodeSendResult, TokenResult, UpdateProfilePayload, UserInfo, UserPermission } from '@/types/auth'
+import type { ChangePhonePayload, ProfileCodePayload, ProfileSecurityOptions, SessionTiming, SmsCodeSendResult, TokenResult, UpdateProfilePayload, UserInfo, UserPermission } from '@/types/auth'
 
 // 退出登录
 export function logout() {
@@ -13,6 +13,11 @@ export function refreshAccessToken() {
         authErrorMode: 'refresh',
         withCredentials: true,
     })
+}
+
+// 仅由登录会话的用户交互监听器调用。
+export function reportActivity() {
+    return request<SessionTiming>('/v1/auth/activity', 'POST', { silent: true })
 }
 
 // 校验当前 access token 是否仍有效

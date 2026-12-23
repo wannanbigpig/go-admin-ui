@@ -33,6 +33,7 @@ export default {
         avatarSizeInvalid: 'Avatar size cannot exceed 2MB',
     },
     department: {
+        invalidBinding: 'Remove invalid departments and select them again.',
         nameRequired: 'Department name is required',
         sortRequired: 'Sort is required',
         formName: 'Department Form',

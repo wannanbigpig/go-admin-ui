@@ -1,4 +1,12 @@
 export default {
+    timeout: {
+        title: 'Your session is about to expire',
+        idle: 'You will be signed out in {time} due to inactivity. Stay signed in?',
+        absolute: 'Your session ends in {time}. Save your work before signing in again.',
+        logout: 'Sign out now',
+        resume: 'Stay signed in',
+        dismiss: 'Got it',
+    },
     title: 'User Login',
     appTitle: 'X-L-Admin Admin System',
     subtitle: 'Sign in securely with your administration account',

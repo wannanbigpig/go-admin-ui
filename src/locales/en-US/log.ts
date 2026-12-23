@@ -1,5 +1,6 @@
 export default {
     title: 'Log Management',
+    detailLoadFailed: 'Failed to load log details',
     request: {
         requestInfo: 'Request information',
         terminalSession: 'Client and session',

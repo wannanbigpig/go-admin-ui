@@ -316,6 +316,10 @@ export function mountRichArticle(host: HTMLElement, source: string, options: Ric
     }
     if (options.toolbar) options.toolbar(toolbarState(editor))
     return {
+        // 退格键打开源码时传给输入框的内容已被编辑，需与原始段落比较。
+        hasMarkdownBlockChange(source: string) {
+            return activeMarkdownBlock !== undefined && source !== activeMarkdownBlock.source
+        },
         replaceMarkdownBlock(source: string): 'applied' | 'unsupported' | 'stale' | 'tooLong' {
             if (!isMarkdownVisual() || !editor.markdown || !activeMarkdownBlock || activeMarkdownBlock.doc !== editor.state.doc) return 'stale'
             if (source === activeMarkdownBlock.source) {

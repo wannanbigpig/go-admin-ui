@@ -1,4 +1,12 @@
 export default {
+    timeout: {
+        title: '登录即将到期',
+        idle: '由于长时间未操作，系统将在 {time} 后自动退出。需要继续使用吗？',
+        absolute: '将在 {time} 后达到最长登录时间。请及时保存工作，届时需要重新登录。',
+        logout: '立即退出',
+        resume: '继续使用',
+        dismiss: '知道了',
+    },
     title: '用户登录',
     appTitle: 'X-L-Admin 后台管理系统',
     subtitle: '使用你的管理账号安全进入工作台',

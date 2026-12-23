@@ -82,8 +82,8 @@ src
 
 - `src/modules/system`：系统参数、字典、存储配置、任务、通知、文件资源等接口服务。
 - `src/modules/exportCenter`：导出任务提交、当前用户导出记录和实时进度联动。
-- `src/views/system/task/index.vue`：任务中心分为 `definition`、`run`、`cron` 三个运维 Tab。
-- `src/views/system/export/index.vue`：独立的“我的导出”页面，通过顶部入口进入；只展示当前用户的记录，不展示任务运行 ID 或队列信息。
+- `src/views/system/task/index.vue`：任务中心分为任务定义、执行记录、Cron 状态和定时任务记录异常四个 Tab。执行记录的队列投递、取消和结果通知见[任务中心接入](./runtime-guide.md#任务中心接入)。
+- `src/views/system/export/index.vue`：独立的“我的导出”页面，通过顶部入口进入；只展示当前用户的记录。排队导出耗尽投递次数时提示「投递未确认」，保留公开导出编号，不展示运行 ID 或内部错误。
 - `src/views/system/storage/index.vue`：作为兼容路由入口，进入后会重定向到 `/system/config?tab=storage`。
 
 ### 文件中心
@@ -102,7 +102,8 @@ src
 
 - `src/modules/log`：请求日志、登录日志、在线会话查询。
 - `src/stores/notification.ts`：通知列表、未读数、WebSocket 连接、频道订阅与心跳重连。
-- `src/modules/dashboard`：首页概览、统计图表和监控数据处理。
+- `src/modules/dashboard`：首页概览、统计图表和监控数据处理。「今日概览」显示当天数据，「我的工作」保留个人待办和最近操作。日期只控制访问趋势、请求耗时与错误分布，存储量和监控值仍显示当前快照。
+- `src/views/home/index.vue`：可单独查看请求、错误、登录趋势或对比三项，单日直接显示计数。HTTP 错误按返回的前 10 项展示，占比随选中项变化，区间失败请求总量独立展示。历史空数组保持空态。
 
 ## 5. 通用基础设施
 

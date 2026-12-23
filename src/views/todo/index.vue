@@ -48,10 +48,10 @@
                 >{{ group.name }}</el-button>
             </div>
             <div class="todo-group-bar__actions">
-                <el-button link type="primary" @click="createGroup">{{ t('todo.group.create') }}</el-button>
+                <el-button link type="primary" :disabled="groupsBusy || groupsFailed" @click="createGroup">{{ t('todo.group.create') }}</el-button>
                 <template v-if="selectedGroup">
-                    <el-button link @click="renameGroup">{{ t('todo.group.rename') }}</el-button>
-                    <el-button link type="danger" @click="deleteGroup">{{ t('todo.group.delete') }}</el-button>
+                    <el-button link :disabled="groupsBusy || groupsFailed" @click="renameGroup">{{ t('todo.group.rename') }}</el-button>
+                    <el-button link type="danger" :disabled="groupsBusy || groupsFailed" @click="deleteGroup">{{ t('todo.group.delete') }}</el-button>
                 </template>
             </div>
         </div>
@@ -139,11 +139,8 @@
             </template>
 
             <template #operation>
-                <el-table-column width="200" :label="t('common.labels.operation')" align="center" fixed="right">
-                    <template #default="scope">
-                        <xl-action-buttons :buttons="todoActionButtons" :scope="scope" :max-visible-buttons="3" />
-                    </template>
-                </el-table-column>
+                <!-- @vue-generic {TodoItem} -->
+                <xl-action-column :width="200" :buttons="todoActionButtons" :max-visible-buttons="3" />
             </template>
             <template #empty>
                 <div class="todo-empty-state">
@@ -220,16 +217,18 @@
 </template>
 
 <script setup lang="ts">
+import { useDialogSession } from '@/composables/useDialogSession'
 import { TodoState, Priority, DueScope, enumKey } from '@/constants/businessEnums'
 import PageHeading from '@/components/pageHeading/index.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type TagProps } from 'element-plus'
 import { ArrowDown, Calendar, Clock, Timer, Warning } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import xlProTable from '@/components/proTable/index.vue'
 import xlDrawer from '@/components/drawer/index.vue'
-import xlActionButtons, { type ActionButtonConfig } from '@/components/actionButtons/index.vue'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
+import type { ActionButtonConfig } from '@/components/actionButtons/index.vue'
 import { useListPage } from '@/composables/useListPage'
 import { useSubmitLock } from '@/composables/useSubmitLock'
 import { validateFormSafely } from '@/modules/shared/form'
@@ -265,16 +264,20 @@ const failed = ref(false)
 const summaryFailed = ref(false)
 const groupsFailed = ref(false)
 const groups = ref<TodoGroup[]>([])
+// 读取和增删改共用互斥锁，筛选仍允许随时切换。
+const { isSubmitting: groupsBusy, runWithSubmitLock: runGroupTask } = useSubmitLock(0)
 const { isSubmitting: saving, runWithSubmitLock: runSave } = useSubmitLock()
 const { isSubmitting: changingStatus, runWithSubmitLock: runStatusChange } = useSubmitLock()
 const { isSubmitting: removing, runWithSubmitLock: runRemove } = useSubmitLock()
 const summary = ref<TodoSummary>({ total: 0, pending: 0, processing: 0, completed: 0, canceled: 0, overdue: 0, due_today: 0 })
 const drawerVisible = ref(false)
+const captureEditSession = useDialogSession(drawerVisible)
 const reminderDialogVisible = ref(false)
 const editingId = ref<number | string | null>(null)
 const formRef = ref<FormInstance>()
 const form = reactive<TodoWritePayload>({ title: '', description: '', priority: Priority.normal, due_at: '', group_id: 0 })
 const moveDialogVisible = ref(false)
+const captureMoveSession = useDialogSession(moveDialogVisible)
 const moving = ref(false)
 const movingTodoID = ref<number | string | null>(null)
 const moveGroupID = ref(0)
@@ -340,7 +343,7 @@ const toggleMetricFilter = async (key: string) => {
     await handleSearch()
 }
 
-const getPriorityTagType = (priority: TodoPriority): '' | 'primary' | 'success' | 'warning' | 'danger' | 'info' => {
+const getPriorityTagType = (priority: TodoPriority): TagProps['type'] => {
     switch (priority) {
         case Priority.urgent: return 'danger'
         case Priority.high: return 'warning'
@@ -350,7 +353,7 @@ const getPriorityTagType = (priority: TodoPriority): '' | 'primary' | 'success' 
     }
 }
 
-const getStatusTagType = (status: TodoStatus): '' | 'primary' | 'success' | 'warning' | 'danger' | 'info' => {
+const getStatusTagType = (status: TodoStatus): TagProps['type'] => {
     switch (status) {
         case TodoState.pending: return 'info'
         case TodoState.processing: return 'warning'
@@ -419,7 +422,7 @@ const getDueHint = (row: TodoItem) => {
     return ''
 }
 
-const columns = computed<ProTableColumns<TodoItem>>(() => [
+const columns = computed<ProTableColumns<TodoItem, typeof queryWhere>>(() => [
     { prop: 'title', label: t('todo.title'), h_label: t('todo.title'), minWidth: 260, customRow: true },
     { prop: 'priority', label: t('todo.priority'), h_label: t('todo.priority'), width: 110, align: 'center', customRow: true },
     { prop: 'status', label: t('todo.status'), h_label: t('todo.status'), width: 140, align: 'center', customRow: true },
@@ -428,7 +431,7 @@ const columns = computed<ProTableColumns<TodoItem>>(() => [
     { prop: 'due_at', sortable: 'custom', label: t('todo.dueAt'), h_label: t('todo.dueAt'), width: 180, align: 'center' },
 ])
 
-const searchSchema = computed<ProTableSearchSchema>(() => [
+const searchSchema = computed<ProTableSearchSchema<typeof queryWhere>>(() => [
     {
         prop: 'keyword',
         label: t('todo.keyword'),
@@ -463,7 +466,7 @@ const searchSchema = computed<ProTableSearchSchema>(() => [
     },
 ])
 
-const onSearch = async (model: Record<string, unknown>) => {
+const onSearch = async (model: Partial<typeof queryWhere>) => {
     Object.assign(queryWhere, model)
     if (queryWhere.due_scope === DueScope.overdue) {
         activeMetricKey.value = 'overdue'
@@ -484,7 +487,7 @@ const handleReset = async () => {
     await resetList()
 }
 
-const loadGroups = async () => {
+const loadGroups = () => runGroupTask(async () => {
     try {
         groups.value = await fetchTodoGroups()
         groupsFailed.value = false
@@ -492,7 +495,7 @@ const loadGroups = async () => {
         groupsFailed.value = true
         Logger.error('获取待办分组失败:', error)
     }
-}
+})
 
 const reloadPage = async () => {
     await Promise.all([getList(), loadGroups()])
@@ -508,17 +511,18 @@ const validateGroupName = (value: string) => {
     return length >= 1 && length <= 40 ? true : t('todo.group.invalidName')
 }
 
-const createGroup = async () => {
+const createGroup = () => runGroupTask(async () => {
     const result = await ElMessageBox.prompt(t('todo.group.namePrompt'), t('todo.group.create'), {
         inputValidator: validateGroupName,
     }).catch(() => null)
     if (!result) return
+    const previous = queryWhere.group_id
     const created = await submitTodoGroupCreate(result.value)
     groups.value = [...groups.value, created]
-    await selectGroup(created.id)
-}
+    if (queryWhere.group_id === previous) await selectGroup(created.id)
+})
 
-const renameGroup = async () => {
+const renameGroup = () => runGroupTask(async () => {
     const group = selectedGroup.value
     if (!group) return
     const result = await ElMessageBox.prompt(t('todo.group.namePrompt'), t('todo.group.rename'), {
@@ -529,17 +533,18 @@ const renameGroup = async () => {
     const updated = await submitTodoGroupRename(group.id, result.value)
     groups.value = groups.value.map((item) => item.id === updated.id ? updated : item)
     ElMessage.success(t('todo.group.saved'))
-}
+})
 
-const deleteGroup = async () => {
+const deleteGroup = () => runGroupTask(async () => {
     const group = selectedGroup.value
     if (!group) return
     const confirmed = await ElMessageBox.confirm(t('todo.group.deleteConfirm'), group.name, { type: 'warning' }).then(() => true).catch(() => false)
     if (!confirmed) return
     await submitTodoGroupDelete(group.id)
     groups.value = groups.value.filter((item) => item.id !== group.id)
-    await selectGroup('')
-}
+    if (queryWhere.group_id === group.id) await selectGroup('')
+    else await getList()
+})
 
 const resetForm = () => {
     Object.assign(form, { title: '', description: '', priority: Priority.normal, due_at: '', group_id: typeof queryWhere.group_id === 'number' ? queryWhere.group_id : 0 })
@@ -565,16 +570,19 @@ const openEdit = (item: TodoItem) => {
 }
 
 const save = async () => {
+    const isCurrent = captureEditSession()
     await runSave(async () => {
-        if (!(await validateFormSafely(formRef.value, 'Todo'))) return
+        if (!(await validateFormSafely(formRef.value, 'Todo')) || !isCurrent()) return
         try {
+            // 日期控件清空时给出 null，更新接口用空串显式清除截止时间。
+            const payload = { ...form, due_at: form.due_at ?? '' }
             if (editingId.value !== null) {
-                await submitTodoUpdate({ ...form, id: editingId.value })
+                await submitTodoUpdate({ ...payload, id: editingId.value })
             } else {
-                await submitTodoCreate({ ...form })
+                await submitTodoCreate(payload)
             }
             ElMessage.success(t('todo.saveSuccess'))
-            drawerVisible.value = false
+            if (isCurrent()) drawerVisible.value = false
             await getList()
         } catch (error) {
             Logger.error('保存待办失败:', error)
@@ -602,11 +610,12 @@ const openMoveGroup = (item: TodoItem) => {
 }
 
 const saveMoveGroup = async () => {
+    const isCurrent = captureMoveSession()
     if (movingTodoID.value === null || moving.value) return
     moving.value = true
     try {
         await submitTodoGroupMove(movingTodoID.value, moveGroupID.value)
-        moveDialogVisible.value = false
+        if (isCurrent()) moveDialogVisible.value = false
         ElMessage.success(t('todo.group.saved'))
         await getList()
     } finally {

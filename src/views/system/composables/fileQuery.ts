@@ -10,6 +10,6 @@ export function buildFileQueryParams<Q extends Record<string, unknown>>(query: Q
         params.folder_id = folderId || undefined
         params.include_subfolder = 1
     }
-    applyDateRangeToQuery(params, dateRange?.length === 2 ? dateRange : null)
+    applyDateRangeToQuery(params, dateRange)
     return params as Q
 }

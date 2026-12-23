@@ -17,14 +17,12 @@
                 <el-tag v-if="item.tag" :type="item.tag[val as keyof typeof item.tag]?.type || 'info'">
                     {{ item.tag[val as keyof typeof item.tag]?.text || val }}
                 </el-tag>
-                <el-tooltip v-else-if="item.copy" trigger="click" effect="customized" :content="t('common.actions.copySuccess')" placement="left">
-                    <span @click="copyText(String(val))" class="xl-cursor-pointer"> {{ val }}</span>
-                </el-tooltip>
                 <span v-else>
                     {{ val }}
                 </span>
             </template>
             <template #operation>
+                <!-- @vue-generic {LoginLog} -->
                 <el-table-column width="100" :label="t('common.labels.operation')" align="center" fixed="right">
                     <template #default="scope">
                         <xl-action-button v-permission="'adminLoginLog:detail'" :button-info="detailButtonInfo" type="primary" link :show-icon="false" @click="openDetailDrawer(scope.row)" />
@@ -35,7 +33,10 @@
 
         <el-drawer v-model="showDetailDrawer" class="xl-detail-drawer" :title="t('log.login.detailTitle')" direction="rtl" size="var(--xl-drawer-md)" destroy-on-close>
             <div v-loading="detailLoading" :element-loading-text="t('log.login.loadingText')" class="detail-content">
-                <template v-if="currentDetail">
+                <el-alert v-if="detailFailed" type="error" :title="t('log.detailLoadFailed')" :closable="false" show-icon>
+                    <el-button link type="primary" @click="retryDetail">{{ t('common.actions.retry') }}</el-button>
+                </el-alert>
+                <template v-else-if="currentDetail">
                     <DetailHero
                         :title="currentDetail.username || '-'"
                         :subtitle="
@@ -110,7 +111,6 @@ import xlProTable from '@/components/proTable/index.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
 import { computed, onMounted, reactive } from 'vue'
 import { usePermission } from '@/composables/usePermission'
-import { useClipboard } from '@/composables/useClipboard'
 import { useAdminLoginLogPage } from '@/modules/log/useAdminLoginLogPage'
 import type { ProTableSearchSchema } from '@/components/proTable/types'
 import type { TableColumn } from '@/types/common'
@@ -118,34 +118,45 @@ import type { LoginLog } from '@/types/log'
 import { useI18n } from 'vue-i18n'
 
 const { getButtonInfoFull } = usePermission()
-const { copyText } = useClipboard()
 const detailButtonInfo = getButtonInfoFull('adminLoginLog:detail')
 const { t } = useI18n()
 
-const { loading, logList, pagination, queryWhere, dateRange, showDetailDrawer, currentDetail, detailLoading, formatIpAddress, handleSearch, handleSortChange, handleReset, getList, openDetailDrawer } =
-    useAdminLoginLogPage()
+const {
+    loading,
+    logList,
+    pagination,
+    queryWhere,
+    dateRange,
+    showDetailDrawer,
+    currentDetail,
+    detailLoading,
+    detailFailed,
+    retryDetail,
+    formatIpAddress,
+    handleSearch,
+    handleSortChange,
+    handleReset,
+    getList,
+    openDetailDrawer,
+} = useAdminLoginLogPage()
 
 const revokedReason = computed(() => {
     const detail = currentDetail.value
     return detail?.revoked_reason || (detail?.revoked_code === 6 ? t('log.login.ownCredentialsChanged') : '')
 })
 
-const searchModel = reactive({
+const searchModel = reactive<{ username: string; ip: string; login_status: '' | 0 | 1; dateRange: [] | [string, string] }>({
     username: '',
     ip: '',
     login_status: '',
-    dateRange: [] as string[],
+    dateRange: [],
 })
 
-const onSearch = (model: Record<string, unknown>) => {
-    queryWhere.username = (model.username as string) || null
-    queryWhere.ip = (model.ip as string) || null
-    queryWhere.login_status = model.login_status !== undefined && model.login_status !== '' ? (model.login_status as number) : null
-    if (Array.isArray(model.dateRange) && model.dateRange.length === 2) {
-        dateRange.value = model.dateRange as [string, string]
-    } else {
-        dateRange.value = []
-    }
+const onSearch = (model: Partial<typeof searchModel>) => {
+    queryWhere.username = model.username || null
+    queryWhere.ip = model.ip || null
+    queryWhere.login_status = model.login_status !== undefined && model.login_status !== '' ? model.login_status : null
+    dateRange.value = model.dateRange ?? []
     handleSearch()
 }
 
@@ -158,7 +169,7 @@ onMounted(() => {
     getList()
 })
 
-const searchSchema = computed<ProTableSearchSchema>(() => [
+const searchSchema = computed<ProTableSearchSchema<typeof searchModel>>(() => [
     {
         prop: 'username',
         label: t('log.login.username'),
@@ -219,7 +230,7 @@ const tableTitle = computed(
                     0: { type: 'danger', text: t('common.status.failed') },
                 },
             },
-            { prop: 'ip', h_label: t('log.login.ipAddress'), minWidth: 130, customRow: true, copy: true },
+            { prop: 'ip', h_label: t('log.login.ipAddress'), minWidth: 130, overflow: true, copy: true },
             { prop: 'os', h_label: t('log.login.os'), width: 120, overflow: true },
             { prop: 'browser', h_label: t('log.login.browser'), width: 120, overflow: true },
             { prop: 'execution_time', sortable: 'custom', h_label: t('log.login.durationMs'), align: 'center', width: 100 },
@@ -235,7 +246,7 @@ const tableTitle = computed(
                 },
             },
             { prop: 'created_at', sortable: 'custom', h_label: t('log.login.time'), align: 'center', width: 160 },
-        ] as TableColumn<LoginLog>[]
+        ] satisfies TableColumn<LoginLog>[]
 )
 </script>
 
@@ -245,6 +256,7 @@ const tableTitle = computed(
 }
 .detail-content {
     min-width: 0;
+    min-height: 120px;
 }
 .fingerprint-grid :deep(.detail-item) {
     grid-template-columns: 136px minmax(0, 1fr);

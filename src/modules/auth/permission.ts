@@ -14,7 +14,6 @@ export interface ButtonPermissionInfo {
     icon: string
     title: string
     is_show: boolean
-    [key: string]: unknown
 }
 
 export function extractButtonPermissions(menuTree: UserPermission[] = []): string[] {

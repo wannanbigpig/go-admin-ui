@@ -2,6 +2,8 @@ import { nextTick, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance } from 'element-plus'
 import { createProduct, getProductDetail, updateProduct, type Product, type ProductPayload } from '@/api/product'
 import { useSubmitLock } from '@/composables/useSubmitLock'
+import { numericDepartmentId } from '@/modules/department/selection'
+import { validateFormSafely } from '@/modules/shared/form'
 import { translate } from '@/locales'
 import { Logger } from '@/utils/logger'
 
@@ -10,7 +12,9 @@ interface UseProductFormOptions {
     refreshList: () => Promise<void>
 }
 
-const createEmptyProductForm = (): ProductPayload & { id: number } => ({
+type ProductFormData = Omit<ProductPayload, 'price'> & { id: number; price: number | null }
+
+const createEmptyProductForm = (): ProductFormData => ({
     id: 0,
     name: '',
     description: '',
@@ -36,7 +40,7 @@ export function useProductForm({ getDefaultDepartmentId, refreshList }: UseProdu
         detailRequestVersion += 1
         isEditMode.value = false
         resetForm()
-        formData.dept_id = getDefaultDepartmentId()
+        formData.dept_id = numericDepartmentId(getDefaultDepartmentId())
         showDrawer.value = true
         await nextTick()
         formDataRef.value?.setInitialValues(formData)
@@ -58,7 +62,7 @@ export function useProductForm({ getDefaultDepartmentId, refreshList }: UseProdu
                 description: detail.description || '',
                 price: detail.price ?? 0,
                 status: detail.status ?? 1,
-                dept_id: detail.dept_id ?? 0,
+                dept_id: numericDepartmentId(detail.dept_id ?? 0),
             })
             isEditMode.value = true
             showDrawer.value = true
@@ -72,9 +76,11 @@ export function useProductForm({ getDefaultDepartmentId, refreshList }: UseProdu
     }
 
     const handleSubmit = async () => {
+        const requestVersion = detailRequestVersion
         await runWithSubmitLock(async () => {
-            const valid = await formDataRef.value?.validate().catch(() => false)
-            if (!valid) return
+            const valid = await validateFormSafely(formDataRef.value, translate('product.title'))
+            if (!valid || !showDrawer.value || detailRequestVersion !== requestVersion) return
+            if (formData.price === null || !Number.isSafeInteger(formData.price) || formData.price < 0) return
 
             const data: ProductPayload = {
                 name: formData.name,
@@ -91,7 +97,7 @@ export function useProductForm({ getDefaultDepartmentId, refreshList }: UseProdu
                 await createProduct(data)
                 ElMessage.success(translate('product.createSuccess'))
             }
-            showDrawer.value = false
+            if (requestVersion === detailRequestVersion) showDrawer.value = false
             await refreshList()
         }).catch((error) => {
             Logger.error('提交失败:', error)

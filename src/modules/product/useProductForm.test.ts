@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { formValidator } from '@/test/formValidation'
 
 const mocks = vi.hoisted(() => ({
     getProductDetail: vi.fn(),
@@ -67,6 +68,16 @@ const detail: Product = {
 describe('useProductForm', () => {
     beforeEach(() => {
         vi.clearAllMocks()
+    })
+
+    it.each(['8', '0'])('详情部门 %s 回填及提交使用数字 ID', async (deptId) => {
+        mocks.getProductDetail.mockResolvedValueOnce({ ...detail, dept_id: deptId })
+        const form = useProductForm({ getDefaultDepartmentId: () => 3, refreshList: vi.fn() })
+        await form.openEditDrawer(detail)
+        expect(form.formData.dept_id).toBe(Number(deptId))
+        form.formDataRef.value = formValidator({}, form.formData)
+        await form.handleSubmit()
+        expect(mocks.updateProduct).toHaveBeenCalledWith(expect.objectContaining({ id: detail.id, dept_id: Number(deptId) }))
     })
 
     it('loads product detail instead of editing the list snapshot', async () => {
@@ -149,6 +160,28 @@ describe('useProductForm', () => {
             dept_id: 8,
         })
     })
+
+    it('清空价格不提交也不关闭编辑抽屉，明确输入 0 可以保存', async () => {
+        mocks.getProductDetail.mockResolvedValue(detail)
+        mocks.updateProduct.mockResolvedValue(undefined)
+        const refreshList = vi.fn().mockResolvedValue(undefined)
+        const form = useProductForm({ getDefaultDepartmentId: () => 3, refreshList })
+        form.formDataRef.value = { validate: vi.fn().mockResolvedValue(true), clearValidate: vi.fn(), setInitialValues: vi.fn() } as never
+        await form.openEditDrawer(detail)
+        for (const price of [null, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+            form.formData.price = price
+            await form.handleSubmit()
+            expect(mocks.updateProduct).not.toHaveBeenCalled()
+        }
+        expect(refreshList).not.toHaveBeenCalled()
+        expect(form.showDrawer.value).toBe(true)
+
+        form.formData.price = 0
+        await form.handleSubmit()
+        expect(mocks.updateProduct).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: detail.id, price: 0 }))
+        expect(form.showDrawer.value).toBe(false)
+        expect(refreshList).toHaveBeenCalledOnce()
+    })
 })
 
 it('captures the current detail as the reset baseline on each edit', async () => {
@@ -161,4 +194,17 @@ it('captures the current detail as the reset baseline on each edit', async () =>
     mocks.getProductDetail.mockResolvedValue({ ...detail, id: 13, name: 'another product' })
     await form.openEditDrawer({ ...detail, id: 13 })
     expect(setInitialValues).toHaveBeenLastCalledWith(expect.objectContaining({ id: 13, name: 'another product' }))
+})
+
+it('产品校验期间重开表单不会提交新的草稿', async () => {
+    vi.clearAllMocks()
+    const form = useProductForm({ getDefaultDepartmentId: () => 3, refreshList: vi.fn() })
+    await form.openCreateDrawer()
+    form.formDataRef.value = Object.assign(formValidator({}, form.formData), { clearValidate: vi.fn(), setInitialValues: vi.fn() })
+    const saving = form.handleSubmit()
+    form.showDrawer.value = false
+    await form.openCreateDrawer()
+    await saving
+    expect(mocks.createProduct).not.toHaveBeenCalled()
+    expect(form.showDrawer.value).toBe(true)
 })

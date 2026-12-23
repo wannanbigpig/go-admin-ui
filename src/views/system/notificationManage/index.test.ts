@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import type { NotificationAudienceType } from '@/types/notification'
 import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 
-const mocks = vi.hoisted(() => ({ send: vi.fn(), push: vi.fn(), validate: vi.fn() }))
+const mocks = vi.hoisted(() => ({ send: vi.fn(), push: vi.fn(), validate: vi.fn(), hasPermission: vi.fn() }))
 vi.mock('@/modules/system/service', () => ({ dispatchSystemNotification: mocks.send }))
+vi.mock('@/utils/auth', () => ({ hasPermission: mocks.hasPermission }))
 vi.mock('@/router', () => ({ default: { push: mocks.push } }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/utils/logger', () => ({ Logger: { error: vi.fn(), warn: vi.fn() } }))
@@ -31,6 +32,7 @@ interface PageVM {
 describe('notification send confirmation', () => {
     beforeEach(() => {
         vi.clearAllMocks()
+        mocks.hasPermission.mockReturnValue(true)
         mocks.validate.mockResolvedValue(true)
         mocks.send.mockResolvedValue({})
     })
@@ -79,6 +81,63 @@ describe('notification send confirmation', () => {
             confirm.mockRestore()
             warning.mockRestore()
             success.mockRestore()
+        }
+    })
+
+    it('locks the form through confirmation and dispatch, then restores the draft on failure', async () => {
+        const confirmation = Promise.withResolvers<Awaited<ReturnType<typeof ElMessageBox.confirm>>>()
+        const send = Promise.withResolvers<never>()
+        const spy = vi.spyOn(ElMessageBox, 'confirm').mockReturnValueOnce(confirmation.promise)
+        mocks.send.mockReturnValueOnce(send.promise)
+        const wrapper = mount(NotificationManage, { global: { plugins: [ElementPlus], directives: { permission: () => undefined } } })
+        try {
+            const title = wrapper.get<HTMLInputElement>('input[maxlength="120"]')
+            const body = wrapper.get<HTMLTextAreaElement>('textarea')
+            await title.setValue('Important')
+            await body.setValue('Body')
+            await wrapper.get('form').trigger('submit')
+            await flushPromises()
+            expect(spy).toHaveBeenCalledOnce()
+            expect(title.element.disabled).toBe(true)
+            confirmation.resolve('confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
+            await flushPromises()
+            expect(mocks.send).toHaveBeenCalledOnce()
+            expect(body.element.disabled).toBe(true)
+            expect(wrapper.get<HTMLInputElement>('input[type="radio"]').element.disabled).toBe(true)
+            send.reject(new Error('send failed'))
+            await flushPromises()
+            expect(title.element.disabled).toBe(false)
+            expect(title.element.value).toBe('Important')
+            expect(body.element.value).toBe('Body')
+        } finally {
+            wrapper.unmount()
+            spy.mockRestore()
+        }
+    })
+
+    it('blocks implicit form submission when send is hidden and rechecks after confirmation', async () => {
+        const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
+        const wrapper = mountPage()
+        try {
+            const hidden = (_code: string, checkShow = false) => !checkShow
+            mocks.hasPermission.mockImplementation(hidden)
+            await wrapper.get('form').trigger('submit')
+            await flushPromises()
+            expect(confirm).not.toHaveBeenCalled()
+            expect(mocks.send).not.toHaveBeenCalled()
+
+            mocks.hasPermission.mockReturnValue(true)
+            confirm.mockImplementationOnce(async () => {
+                mocks.hasPermission.mockImplementation(hidden)
+                return 'confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>
+            })
+            await wrapper.get('form').trigger('submit')
+            await flushPromises()
+            expect(confirm).toHaveBeenCalledOnce()
+            expect(mocks.send).not.toHaveBeenCalled()
+        } finally {
+            wrapper.unmount()
+            confirm.mockRestore()
         }
     })
 

@@ -2,6 +2,7 @@ import { computed, ref, shallowRef } from 'vue'
 import { getRoleOptions, type RoleOption } from '@/api/permission'
 import { normalizeArrayData } from '@/modules/shared/response'
 import { Logger } from '@/utils/logger'
+import { parseBindingId } from './bindingIds'
 
 export function useRoleBindingOptions(selectedIds: () => number[]) {
     const matches = shallowRef<RoleOption[]>([])
@@ -21,9 +22,9 @@ export function useRoleBindingOptions(selectedIds: () => number[]) {
         retained.value = new Map([...retained.value, ...options.map((role) => [role.id, role] as const)])
     }
 
-    function resetRoleOptions() {
+    function resetRoleOptions(options: RoleOption[] = []) {
         searchVersion++
-        matches.value = []
+        matches.value = options
         retained.value = new Map()
         searchingRoleOptions.value = false
     }
@@ -39,8 +40,8 @@ export function useRoleBindingOptions(selectedIds: () => number[]) {
             const selected = new Set(selectedIds())
             retained.value = new Map(roleOptions.value.filter((role) => selected.has(role.id)).map((role) => [role.id, role]))
             matches.value = normalizeArrayData<RoleOption>(results).flatMap((role) => {
-                const id = Number(role.id)
-                return Number.isSafeInteger(id) && id > 0 ? [{ ...role, id }] : []
+                const id = parseBindingId(role?.id)
+                return id !== null ? [{ ...role, id }] : []
             })
         } catch (error) {
             if (requestVersion === searchVersion) Logger.error('搜索可绑定角色失败', error)

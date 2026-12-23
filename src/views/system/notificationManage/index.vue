@@ -14,9 +14,9 @@
             <div class="notification-manage-page__main">
                 <el-alert :title="t('system.notification.manageNotice')" type="info" show-icon :closable="false" />
 
-                <el-form ref="formRef" class="notification-manage-form" :model="form" :rules="rules" label-width="120px" @submit.prevent="handleSubmit">
+                <el-form ref="formRef" class="notification-manage-form" :disabled="submitting" :model="form" :rules="rules" label-position="top" @submit.prevent="handleSubmit">
                     <el-form-item :label="t('system.notification.audienceType')" prop="audience_type">
-                        <el-radio-group v-model="form.audience_type">
+                        <el-radio-group :model-value="form.audience_type" @update:model-value="updateAudience">
                             <el-radio-button :value="Audience.all">{{ t('system.notification.audienceOptions.all') }}</el-radio-button>
                             <el-radio-button :value="Audience.user_ids">{{ t('system.notification.audienceOptions.userIds') }}</el-radio-button>
                         </el-radio-group>
@@ -105,11 +105,12 @@
 import { Audience } from '@/constants/businessEnums'
 import { ArrowRight, Bell, Position, Warning } from '@element-plus/icons-vue'
 import { computed, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type RadioGroupProps } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import router from '@/router'
 import { useSubmitLock } from '@/composables/useSubmitLock'
 import { validateFormSafely } from '@/modules/shared/form'
+import { hasPermission } from '@/utils/auth'
 import { Logger } from '@/utils/logger'
 import { dispatchSystemNotification } from '@/modules/system/service'
 import type { NotificationAudienceType, NotificationSendPayload } from '@/types/notification'
@@ -140,6 +141,10 @@ const createInitialForm = (): NotificationManageFormState => ({
 })
 
 const form = reactive<NotificationManageFormState>(createInitialForm())
+
+const updateAudience = (value: RadioGroupProps['modelValue']) => {
+    if (value === Audience.all || value === Audience.user_ids) form.audience_type = value
+}
 
 const categoryOptions = useManualNotificationCategoryOptions()
 
@@ -249,6 +254,8 @@ function buildPayload(): NotificationSendPayload {
 }
 
 const handleSubmit = async () => {
+    // 隐藏按钮不会阻止表单隐式提交，确认期间权限也可能刷新。
+    if (!hasPermission('notification:send', true)) return
     await runWithSubmitLock(async () => {
         if (!(await validateFormSafely(formRef.value, 'NotificationManage'))) return
         const payload = buildPayload()
@@ -257,6 +264,7 @@ const handleSubmit = async () => {
         } catch {
             return
         }
+        if (!hasPermission('notification:send', true)) return
         try {
             const result = await dispatchSystemNotification(payload)
             const sent = result.success ?? 0
@@ -343,7 +351,6 @@ const openNotificationCenter = async () => {
     display: flex;
     align-items: center;
     gap: var(--xl-space-3);
-    padding-left: 120px;
 }
 
 .notification-preview-card {
@@ -455,10 +462,6 @@ const openNotificationCenter = async () => {
 @media (max-width: 768px) {
     .notification-manage-page__header {
         flex-direction: column;
-    }
-
-    .notification-manage-form__actions {
-        padding-left: 0;
     }
 }
 </style>

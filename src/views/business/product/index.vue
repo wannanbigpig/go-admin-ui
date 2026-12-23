@@ -6,11 +6,8 @@
                 <xl-action-button v-permission="'product:create'" code="product:create" type="primary" :show-icon="false" @click="openCreateDrawer" />
             </template>
             <template #operation>
-                <el-table-column width="200" :label="t('common.labels.operation')" align="center" fixed="right">
-                    <template #default="scope">
-                        <xl-action-buttons :buttons="actionButtons" :scope="scope" />
-                    </template>
-                </el-table-column>
+                <!-- @vue-generic {Product} -->
+                <xl-action-column :width="200" :buttons="actionButtons" />
             </template>
         </xl-pro-table>
 
@@ -32,7 +29,7 @@
                     <el-input v-model.trim="formData.description" :placeholder="t('product.descriptionPlaceholder')" type="textarea" />
                 </el-form-item>
                 <el-form-item :label="t('product.price')" prop="price">
-                    <el-input-number v-model="formData.price" :min="0" :placeholder="t('product.pricePlaceholder')" />
+                    <el-input-number :model-value="formData.price" :max="Number.MAX_VALUE" :placeholder="t('product.pricePlaceholder')" style="width: 100%" @update:model-value="formData.price = $event ?? null" />
                 </el-form-item>
                 <el-form-item :label="t('common.labels.status')" prop="status">
                     <el-select v-model="formData.status" :placeholder="t('common.placeholders.selectStatus')">
@@ -54,7 +51,8 @@ import { computed, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormRules } from 'element-plus'
 import xlProTable from '@/components/proTable/index.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
-import xlActionButtons, { type ActionButtonConfig } from '@/components/actionButtons/index.vue'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
+import type { ActionButtonConfig } from '@/components/actionButtons/index.vue'
 import xlDrawer from '@/components/drawer/index.vue'
 import DeptTreeSelect from '@/components/DeptTreeSelect.vue'
 import { getProductList, deleteProduct, type Product } from '@/api/product'
@@ -106,10 +104,14 @@ const { showDrawer, isEditMode, isSubmitting: submitting, formDataRef: formRef, 
 
 const formRules = computed<FormRules>(() => ({
     name: [{ required: true, message: t('product.nameRequired'), trigger: 'blur' }],
+    price: [
+        { required: true, type: 'integer', min: 0, message: t('product.priceInvalid'), trigger: 'blur' },
+        { type: 'number', max: Number.MAX_SAFE_INTEGER, message: t('product.priceTooLarge'), trigger: 'blur' },
+    ],
 }))
 
 // 表格列定义
-const columns = computed<ProTableColumns<Product>>(() => [
+const columns = computed<ProTableColumns<Product, typeof queryWhere>>(() => [
     { prop: 'id', sortable: 'custom', h_label: 'ID', width: 80 },
     { prop: 'name', sortable: 'custom', h_label: t('product.name'), label: t('product.name'), search: { type: 'input' as const, placeholder: t('product.namePlaceholder'), span: 6 } },
     { prop: 'description', h_label: t('common.labels.description'), overflow: true },
@@ -136,7 +138,7 @@ const actionButtons = computed<ActionButtonConfig<Product>[]>(() => [
 ])
 
 // 搜索
-const onSearch = async (model: Record<string, unknown>) => {
+const onSearch = async (model: Partial<typeof queryWhere>) => {
     Object.assign(queryWhere, model)
     await handleSearch()
 }

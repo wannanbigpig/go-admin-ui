@@ -2,7 +2,7 @@
     <div>
         <PageHeading :title="t('system.task.operationsTitle')" :description="activeTabDescription" />
 
-        <el-tabs v-model="activeTab" class="xl-container xl-tabs xl-m-bottom-16">
+        <el-tabs :model-value="activeTab" @update:model-value="activeTab = normalizeTaskTab($event)" class="xl-container xl-tabs xl-m-bottom-16">
             <el-tab-pane :label="t('system.task.definitionTab')" name="definition">
                 <KeepAlive>
                     <TaskDefinitionPanel v-if="activeTab === 'definition'" key="definition" @triggered="handleTriggered" />
@@ -47,8 +47,7 @@ const route = useRoute()
 const router = useRouter()
 
 const normalizeTaskTab = (value: unknown): TaskTab => {
-    if (typeof value !== 'string') return DEFAULT_TASK_TAB
-    return TASK_TABS.includes(value as TaskTab) ? (value as TaskTab) : DEFAULT_TASK_TAB
+    return TASK_TABS.find((tab) => tab === value) ?? DEFAULT_TASK_TAB
 }
 
 const activeTab = ref<TaskTab>(normalizeTaskTab(route.query.tab))

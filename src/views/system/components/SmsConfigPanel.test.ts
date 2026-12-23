@@ -1,3 +1,5 @@
+/// <reference types="node" />
+import { createRequire } from 'node:module'
 import { SmsScene } from '@/constants/businessEnums'
 import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -21,7 +23,7 @@ vi.mock('@/modules/system/service', () => ({
     updateSmsConfig: mocks.updateConfig,
     testSmsConnection: mocks.testConfig,
 }))
-vi.mock('@/utils/logger', () => ({ Logger: { error: vi.fn() } }))
+vi.mock('@/utils/logger', () => ({ Logger: { error: vi.fn(), warn: vi.fn() } }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn() }, ElMessageBox: { prompt: mocks.prompt } }))
 
 import SmsConfigPanel from './SmsConfigPanel.vue'
@@ -80,9 +82,30 @@ const mountPanel = () =>
         global: {
             config: { warnHandler: vi.fn() },
             directives: { permission: () => undefined },
-            stubs: { XlActionButton: ActionButtonStub, ElForm: { template: '<form><slot /></form>' }, ElInput: InputStub, ElSelect: SelectStub },
+            stubs: {
+                XlActionButton: ActionButtonStub,
+                ElForm: { template: '<form><slot /></form>' },
+                ElInput: InputStub,
+                ElSelect: SelectStub,
+                ElSwitch: { name: 'ElSwitch', emits: ['update:modelValue'], template: '<div />' },
+                ElInputNumber: { name: 'ElInputNumber', emits: ['update:modelValue'], template: '<div />' },
+            },
         },
     })
+
+const mountRealPanel = async () => {
+    // Node 下使用 CJS 入口，让 Element Plus 能正确构造 async-validator。
+    const { default: ElementPlus }: typeof import('element-plus') = createRequire(import.meta.url)('element-plus')
+    const { validateFormSafely } = await vi.importActual<typeof import('@/modules/shared/form')>('@/modules/shared/form')
+    mocks.validateForm.mockImplementation(validateFormSafely)
+    return mount(SmsConfigPanel, {
+        global: {
+            plugins: [ElementPlus],
+            directives: { permission: () => undefined },
+            stubs: { XlActionButton: ActionButtonStub },
+        },
+    })
+}
 
 describe('sms config panel', () => {
     beforeEach(() => {
@@ -92,6 +115,114 @@ describe('sms config panel', () => {
         mocks.testConfig.mockResolvedValue({ success: true, message: 'ok' })
         mocks.validateForm.mockResolvedValue(true)
         mocks.prompt.mockResolvedValue({ value: '+86 13800138000' })
+    })
+
+    it('checks all OTP integers before testing and saving and revalidates the resend interval after TTL changes', async () => {
+        const wrapper = await mountRealPanel()
+        try {
+            await flushPromises()
+            const vm = wrapper.vm as unknown as { handleSave: () => Promise<void>; handleTest: () => Promise<void> }
+            const inputs = wrapper.findAll<HTMLInputElement>('.el-input-number input')
+            const setFields = async (values: string[]) => {
+                for (const [i, value] of values.entries()) await inputs[i].setValue(value)
+                await flushPromises()
+            }
+            wrapper.findAll<HTMLElement>('.el-form-item').forEach(({ element }) => (element.scrollIntoView = vi.fn()))
+            await setFields(['901', '29', '11', '', '0', '1.5'])
+            await vm.handleTest()
+            await vm.handleSave()
+            expect(mocks.prompt).not.toHaveBeenCalled()
+            expect(mocks.updateConfig).not.toHaveBeenCalled()
+            expect(wrapper.findAll('.el-form-item.is-error')).toHaveLength(6)
+
+            const overflow = '9007199254740992'
+            await setFields(['60', '30', '1', overflow, overflow, overflow])
+            for (const input of inputs.slice(3)) await input.trigger('change')
+            await vm.handleSave()
+            expect(mocks.updateConfig).not.toHaveBeenCalled()
+            expect(wrapper.findAll('.el-form-item.is-error')).toHaveLength(3)
+            await setFields(['59', '30', '0', '1', '1', '1'])
+            await vm.handleTest()
+            expect(wrapper.findAll('.el-form-item.is-error')).toHaveLength(2)
+            await setFields(['60', '30', '1'])
+            const prompt = Promise.withResolvers<{ value: string }>()
+            mocks.prompt.mockReturnValueOnce(prompt.promise)
+            const test = vm.handleTest()
+            await flushPromises()
+            expect(mocks.prompt).toHaveBeenCalledOnce()
+            await inputs[1].setValue('900')
+            prompt.resolve({ value: '+86 13800138000' })
+            await test
+            expect(mocks.testConfig).toHaveBeenCalledWith(expect.objectContaining({ config: expect.objectContaining({ otp: expect.objectContaining({ ttl_seconds: 60, resend_interval_seconds: 30 }) }) }))
+            await vm.handleSave()
+            expect(mocks.updateConfig).not.toHaveBeenCalled()
+            expect(wrapper.findAll('.el-form-item.is-error')).toHaveLength(1)
+            await inputs[0].setValue('900')
+            await flushPromises()
+            expect(wrapper.find('.el-form-item.is-error').exists()).toBe(false)
+            await inputs[2].setValue('10')
+            await vm.handleSave()
+            expect(mocks.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ otp: expect.objectContaining({ ttl_seconds: 900, resend_interval_seconds: 900, max_attempts: 10 }) }))
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('can turn SMS off with an incomplete OTP draft and cannot send a disabled test', async () => {
+        const wrapper = await mountRealPanel()
+        try {
+            await flushPromises()
+            const vm = wrapper.vm as unknown as { handleSave: () => Promise<void>; handleTest: () => Promise<void> }
+            const inputs = wrapper.findAll('.el-input-number input')
+            await inputs[0].setValue('')
+            await inputs[1].setValue('5')
+            await inputs[1].trigger('blur')
+            await flushPromises()
+            expect(wrapper.find('.el-form-item.is-error').exists()).toBe(true)
+            await wrapper.get('.el-switch').trigger('click')
+            await flushPromises()
+            expect(wrapper.find('.el-form-item.is-error').exists()).toBe(false)
+            await vm.handleTest()
+            expect(mocks.prompt).not.toHaveBeenCalled()
+            await inputs[0].setValue('9007199254740992')
+            await inputs[0].trigger('change')
+            await vm.handleSave()
+            expect(mocks.updateConfig).not.toHaveBeenCalled()
+            await inputs[0].setValue('')
+            await vm.handleSave()
+            expect(mocks.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, otp: expect.objectContaining({ ttl_seconds: 0, resend_interval_seconds: 5 }) }))
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('locks the panel including provider fields from validation through save and releases it after failure', async () => {
+        const validation = Promise.withResolvers<boolean>()
+        const save = Promise.withResolvers<never>()
+        mocks.validateForm.mockReturnValueOnce(validation.promise)
+        mocks.updateConfig.mockReturnValueOnce(save.promise)
+        const wrapper = await mountRealPanel()
+        try {
+            await flushPromises()
+            const vm = wrapper.vm as unknown as { handleSave: () => Promise<void>; handleTest: () => Promise<void> }
+            const field = wrapper.get<HTMLInputElement>('input[type="password"]')
+            const first = vm.handleSave()
+            await flushPromises()
+            expect(field.element.disabled).toBe(true)
+            await vm.handleTest()
+            await vm.handleSave()
+            expect(mocks.validateForm).toHaveBeenCalledOnce()
+            validation.resolve(true)
+            await flushPromises()
+            expect(mocks.updateConfig).toHaveBeenCalledOnce()
+            expect(wrapper.get<HTMLInputElement>('.el-input-number input').element.disabled).toBe(true)
+            save.reject(new Error('save failed'))
+            await first
+            expect(field.element.disabled).toBe(false)
+            expect(mocks.fetchConfig).toHaveBeenCalledOnce()
+        } finally {
+            wrapper.unmount()
+        }
     })
 
     it('blocks save and test after initial load failure until retry succeeds', async () => {
@@ -127,6 +258,17 @@ describe('sms config panel', () => {
         await (wrapper.vm as unknown as { handleSave: () => Promise<void> }).handleSave()
 
         expect(mocks.updateConfig).toHaveBeenCalledWith(config)
+    })
+
+    it('keeps the boolean switch values and normalizes a cleared numeric field on save', async () => {
+        const wrapper = mountPanel()
+        await flushPromises()
+        wrapper.getComponent({ name: 'ElSwitch' }).vm.$emit('update:modelValue', false)
+        wrapper.getComponent({ name: 'ElInputNumber' }).vm.$emit('update:modelValue', null)
+        await wrapper.findAllComponents(ActionButtonStub)[1].trigger('click')
+        await flushPromises()
+        expect(mocks.updateConfig).toHaveBeenCalledWith({ ...config, enabled: false, otp: { ...config.otp, ttl_seconds: 0 } })
+        wrapper.unmount()
     })
 
     it('submits an explicitly cleared secret instead of restoring the mask', async () => {

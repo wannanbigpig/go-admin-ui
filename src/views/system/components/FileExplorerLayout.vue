@@ -72,7 +72,8 @@ onBeforeUnmount(() => {
 
 .file-explorer-container {
     display: grid;
-    grid-template-columns: 240px 1fr;
+    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     height: 100%;
     background: var(--el-bg-color);
     border-radius: var(--xl-radius-lg);
@@ -81,20 +82,23 @@ onBeforeUnmount(() => {
     padding: 0;
 
     &.is-compact {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 }
 
 .file-main {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     background: var(--el-bg-color);
     min-width: 0;
     min-height: 0;
+    overflow: auto;
 }
 
 .file-compact-trigger {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     padding: var(--xl-space-2) var(--xl-space-4);
     border-bottom: 1px solid var(--el-border-color-lighter);

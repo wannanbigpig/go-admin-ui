@@ -1,10 +1,13 @@
+import { hasPermission } from '@/utils/auth'
 import { defineComponent, h, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { buildFolderIndexKey, isSameUploadTaskBatch, useFileUploadFlow } from './useFileUploadFlow'
 import type { UploadTask } from '@/composables/useFileUpload'
 
 const mocks = vi.hoisted(() => ({ addFolder: vi.fn(), runQueue: vi.fn(), retryOne: vi.fn() }))
+vi.mock('@/utils/auth', () => ({ hasPermission: vi.fn(() => true) }))
 vi.mock('@/modules/system/service', () => ({ addSystemFileFolder: mocks.addFolder }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
@@ -33,6 +36,37 @@ vi.mock('@/composables/useFileUpload', async () => {
 })
 
 describe('views/system/composables/useFileUploadFlow.ts', () => {
+    it('拖放和失败重试检查上传权限，目录上传还需要新建目录权限', async () => {
+        const allowed = ref<string[]>([])
+        vi.mocked(hasPermission).mockImplementation((code, visible) => !!visible && typeof code === 'string' && allowed.value.includes(code))
+        const loadFolderTree = vi.fn()
+        let flow!: ReturnType<typeof useFileUploadFlow>
+        const host = mount(defineComponent({
+            setup() {
+                flow = useFileUploadFlow({ selectedFolderId: ref(null), folderTree: ref([]), getList: vi.fn(), loadFolderTree })
+                return () => h('div')
+            },
+        }))
+        try {
+            const file = new File(['one'], 'one.txt')
+            const drag = { dataTransfer: { types: ['Files'], files: [file] } } as unknown as DragEvent
+            flow.handleUploadDragEnter(drag)
+            expect(flow.isDraggingUpload.value).toBe(false)
+            await flow.handleUploadDrop(drag)
+            await flow.retryUploadTask({ id: 'retry', file, name: file.name, size: 3, progress: 0, status: 'error' })
+            expect(mocks.runQueue).not.toHaveBeenCalled()
+            expect(mocks.retryOne).not.toHaveBeenCalled()
+            allowed.value = ['file:create']
+            flow.handleUploadDragEnter(drag)
+            expect(flow.isDraggingUpload.value).toBe(true)
+            await flow.handleDirectoryInputChange({ target: { files: [file], value: '' } } as unknown as Event)
+            expect(loadFolderTree).not.toHaveBeenCalled()
+        } finally {
+            vi.mocked(hasPermission).mockReset()
+            host.unmount()
+        }
+    })
+
     it.each(['folder', 'upload'])('blocks another retry and new files while retry awaits %s', async (stage) => {
         mocks.addFolder.mockReset().mockRejectedValue(new Error('folder unavailable'))
         mocks.runQueue.mockReset().mockResolvedValue(undefined)
@@ -165,4 +199,41 @@ describe('views/system/composables/useFileUploadFlow.ts', () => {
         expect(mocks.runQueue.mock.calls[0][0]).toHaveLength(8)
         host.unmount()
     })
+})
+
+it('上一批目录刷新完成时不会解除下一批的上传保护', async () => {
+    vi.clearAllMocks()
+    const refresh = Promise.withResolvers<void>()
+    const preparing = Promise.withResolvers<void>()
+    const loadFolderTree = vi.fn().mockResolvedValueOnce(undefined).mockReturnValueOnce(refresh.promise).mockReturnValueOnce(preparing.promise).mockResolvedValue(undefined)
+    mocks.runQueue.mockReset().mockImplementation(async (tasks: UploadTask[]) => {
+        tasks.forEach((task) => { task.status = task.name === 'a.txt' ? 'error' : 'success' })
+    })
+    let flow!: ReturnType<typeof useFileUploadFlow>
+    const host = mount(defineComponent({
+        setup() {
+            flow = useFileUploadFlow({ selectedFolderId: ref(null), folderTree: ref([]), getList: vi.fn(), loadFolderTree })
+            return () => h('div')
+        },
+    }))
+    const input = (name: string) => Object.defineProperty(new Event('change'), 'target', { value: { files: [new File(['x'], name)], value: name } })
+    try {
+        const first = flow.handleDirectoryInputChange(input('a.txt'))
+        await flushPromises()
+        expect(ElMessage.error).toHaveBeenCalledWith('system.file.uploadSummaryAllFailed')
+        const second = flow.handleDirectoryInputChange(input('b.txt'))
+        expect(loadFolderTree).toHaveBeenCalledTimes(3)
+        refresh.resolve()
+        await first
+        const unload = new Event('beforeunload', { cancelable: true })
+        window.dispatchEvent(unload)
+        expect(unload.defaultPrevented).toBe(true)
+        await flow.handleFileInputChange(input('c.txt'))
+        expect(mocks.runQueue).toHaveBeenCalledTimes(1)
+        preparing.resolve()
+        await second
+        expect(flow.uploadTasks.value.map((task) => task.name)).toEqual(['b.txt'])
+    } finally {
+        host.unmount()
+    }
 })

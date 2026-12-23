@@ -9,10 +9,10 @@
         </el-alert>
         <xl-pro-table :search-model="query" :search-schema="schema" :columns="columns" :loading="loading" :data="items" :pagination="pagination" @search="search" @reset="reset">
             <template #actions><xl-action-button v-permission="'article:create'" code="article:create" :text="t('article.create')" :disabled="!departments" type="primary" @click="openWriter()" /></template>
-            <template #operation
-                ><el-table-column fixed="right" align="center" width="165" :label="t('common.labels.operation')"
-                    ><template #default="scope"><xl-action-buttons :buttons="actions" :scope="scope" /></template></el-table-column
-            ></template>
+            <template #operation>
+                <!-- @vue-generic {ArticleRow} -->
+                <xl-action-column :width="165" :buttons="actions" />
+            </template>
         </xl-pro-table>
         <ArticleReview
             v-if="detailId"
@@ -31,7 +31,8 @@ import { useRoute, useRouter } from 'vue-router'
 import PageHeading from '@/components/pageHeading/index.vue'
 import xlProTable from '@/components/proTable/index.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
-import xlActionButtons, { type ActionButtonConfig } from '@/components/actionButtons/index.vue'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
+import type { ActionButtonConfig } from '@/components/actionButtons/index.vue'
 import type { ProTableColumns, ProTableSearchSchema } from '@/components/proTable/types'
 import { ArticleOperation, ArticleScope, ArticleState, enumKey } from '@/constants/businessEnums'
 import { getArticles, getArticleDepartments, getArticleTaxonomy, type ArticleStatus, type ArticleTaxonomy, type ArticleRow, type ArticleDepartments } from '@/api/article'
@@ -54,7 +55,7 @@ async function loadTaxonomy() {
         taxonomyFailed.value = true
     }
 }
-const schema = computed<ProTableSearchSchema>(() => [
+const schema = computed<ProTableSearchSchema<typeof query>>(() => [
     { prop: 'keyword', label: t('article.keyword'), type: 'input' },
     { prop: 'category_id', label: t('article.category'), type: 'select', options: taxonomy.value.categories.map((item) => ({ value: item.id, label: item.name })) },
     { prop: 'tag_id', label: t('article.tags'), type: 'select', options: taxonomy.value.tags.map((item) => ({ value: item.id, label: item.name })) },
@@ -62,7 +63,7 @@ const schema = computed<ProTableSearchSchema>(() => [
     { prop: 'dept_id', label: t('article.dept'), type: 'select', options: (departments.value?.reader_departments || []).map((d) => ({ value: d.id, label: d.name })) },
     { prop: 'category', label: t('article.categoryName'), type: 'input' },
 ])
-const columns = computed<ProTableColumns<ArticleRow>>(() => [
+const columns = computed<ProTableColumns<ArticleRow, typeof query>>(() => [
     { prop: 'title', h_label: t('article.title'), minWidth: 185, overflow: true },
     { prop: 'category', h_label: t('article.category'), minWidth: 100, overflow: true },
     { prop: 'tags', h_label: t('article.tags'), minWidth: 125, overflow: true, formatter: (row) => row.tags?.map((item) => item.name).join(' · ') || '—' },
@@ -87,7 +88,7 @@ const actions = computed<ActionButtonConfig<ArticleRow>[]>(() => [
         click: (row) => openWriter(row.id),
     },
 ])
-function search(values: Record<string, unknown>) {
+function search(values: Partial<typeof query>) {
     Object.assign(query, values)
     void handleSearch()
 }

@@ -1,7 +1,8 @@
 import { reactive, ref } from 'vue'
 import { Logger } from '@/utils/logger'
-import { useListPage } from '@/composables/useListPage'
+import { emptyListPage, useListPage } from '@/composables/useListPage'
 import { fetchLoginLogList, fetchLoginLogDetail } from '@/modules/log/service'
+import { useLogDetail } from '@/modules/log/useLogDetail'
 import { createAdminLoginLogQuery } from '@/modules/log/model'
 import { applyDateRangeToQuery, formatIpAddress } from '@/modules/log/helpers'
 import type { LoginLog } from '@/types/log'
@@ -12,9 +13,7 @@ export function useAdminLoginLogPage() {
     const queryWhere = reactive(createAdminLoginLogQuery())
     const dateRange = ref<[string, string] | []>([])
 
-    const showDetailDrawer = ref(false)
-    const currentDetail = ref<LoginLog | null>(null)
-    const detailLoading = ref(false)
+    const detail = useLogDetail(fetchLoginLogDetail)
 
     const {
         loading,
@@ -30,8 +29,7 @@ export function useAdminLoginLogPage() {
         queryFormRef,
         transformParams: (query) => {
             const params = { ...query }
-            const selectedDateRange = dateRange.value.length === 2 ? dateRange.value : null
-            applyDateRangeToQuery(params, selectedDateRange)
+            applyDateRangeToQuery(params, dateRange.value)
             return params
         },
         fetcher: async (params) => {
@@ -39,12 +37,7 @@ export function useAdminLoginLogPage() {
                 return await fetchLoginLogList(params)
             } catch (error) {
                 Logger.error('获取登录日志失败:', error)
-                return {
-                    list: [],
-                    total: 0,
-                    page: params.page ?? 1,
-                    pageSize: params.per_page ?? 10,
-                }
+                return emptyListPage(params)
             }
         },
     })
@@ -52,18 +45,6 @@ export function useAdminLoginLogPage() {
     const handleReset = async () => {
         dateRange.value = []
         await rawHandleReset()
-    }
-
-    const openDetailDrawer = async (row: LoginLog) => {
-        showDetailDrawer.value = true
-        detailLoading.value = true
-        try {
-            currentDetail.value = await fetchLoginLogDetail(row.id)
-        } catch (error) {
-            Logger.error('获取详情失败:', error)
-        } finally {
-            detailLoading.value = false
-        }
     }
 
     return {
@@ -77,10 +58,7 @@ export function useAdminLoginLogPage() {
         handleSearch,
         handleSortChange,
         handleReset,
-        showDetailDrawer,
-        currentDetail,
-        detailLoading,
+        ...detail,
         formatIpAddress,
-        openDetailDrawer,
     }
 }

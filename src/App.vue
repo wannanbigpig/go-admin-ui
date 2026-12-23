@@ -2,6 +2,7 @@
     <el-config-provider :locale="elementLocale">
         <ErrorBoundary>
             <router-view />
+            <SessionTimeout />
         </ErrorBoundary>
     </el-config-provider>
 </template>
@@ -11,6 +12,7 @@ import { computed } from 'vue'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import en from 'element-plus/es/locale/lang/en'
 import { useSettingStore } from '@/stores/setting'
+import SessionTimeout from '@/components/SessionTimeout.vue'
 import ErrorBoundary from '@/components/errorBoundary/index.vue'
 
 const settingStore = useSettingStore()

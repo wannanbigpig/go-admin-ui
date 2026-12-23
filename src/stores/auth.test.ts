@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { createApp, nextTick } from 'vue'
 import { createPersistedState } from 'pinia-plugin-persistedstate'
+import type { Action, ElMessageBoxOptions } from 'element-plus'
+
+type AlertOptions = ElMessageBoxOptions & { callback: (action: Action) => void }
 
 const hoisted = vi.hoisted(() => {
     const mockFetchCurrentUser = vi.fn()
@@ -41,6 +44,7 @@ const hoisted = vi.hoisted(() => {
         mockLocalStorage,
         mockRefreshAccessTokenApi,
         mockApiCacheClear,
+        mockAlert: vi.fn<(message: string, title: string, options: AlertOptions) => void>(),
         mockRouter: {
             push: vi.fn(),
             currentRoute: {
@@ -98,7 +102,7 @@ vi.mock('@/router/dynamicRoutes', () => ({
 
 vi.mock('element-plus', () => ({
     ElMessageBox: {
-        alert: vi.fn(),
+        alert: hoisted.mockAlert,
     },
 }))
 
@@ -132,6 +136,7 @@ describe('stores/auth.ts', () => {
         hoisted.mockRouter.push.mockReset()
         hoisted.mockRefreshAccessTokenApi.mockReset()
         hoisted.mockApiCacheClear.mockReset()
+        hoisted.mockAlert.mockReset()
     })
 
     it('refreshUserInfo 应在菜单刷新后立即同步动态路由', async () => {
@@ -359,19 +364,13 @@ describe('stores/auth.ts', () => {
         const store = useAuthStore()
         store.updateToken('test-access', Math.floor(Date.now() / 1000) + 3600)
 
-        const { ElMessageBox } = await import('element-plus')
         const { logout } = await import('@/api/auth')
         vi.mocked(logout).mockResolvedValue(undefined)
-        vi.mocked(ElMessageBox.alert).mockImplementation((msg, title, options) => {
-            if (options && typeof options.callback === 'function') {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                options.callback('confirm', {} as any)
-            }
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            return Promise.resolve({ action: 'confirm', value: '' } as any)
-        })
 
         store.handleTokenExpired()
+        expect(hoisted.mockAlert).toHaveBeenCalledTimes(1)
+        expect(store.access_token).toBe('test-access')
+        hoisted.mockAlert.mock.calls[0][2].callback('confirm')
         await vi.waitFor(() => {
             expect(store.access_token).toBe('')
         })

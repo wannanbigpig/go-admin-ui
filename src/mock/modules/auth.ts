@@ -1,6 +1,11 @@
 import type { MockRoute } from '../index'
+import { mockPage, mockParams } from '../helpers'
+import type { ApiOption, RoleOption } from '@/api/permission'
+import type { Menu } from '@/types/menu'
+import type { Role } from '@/types/role'
+import { parseBindingId } from '@/modules/permission/bindingIds'
 
-const menuList = [
+const menuList: Menu[] = [
     {
         id: 1,
         icon: 'ep:menu',
@@ -2279,7 +2284,7 @@ const deptList = [
         level: 1,
         sort: 100,
         children_num: 0,
-        role_list: [],
+        role_list: [] as number[],
         user_number: 1,
         created_at: '2026-06-09 18:38:42',
         updated_at: '2026-06-10 16:56:54',
@@ -2439,20 +2444,71 @@ const permissionList = [
     },
 ]
 
-const mockProfile = {
+const roleList = [
+    { id: 1, name: '任务运维', code: 'task_operator', status: 1, data_scope: 3, sort: 100, menu_list: [56, 57, 58, 59, 60, 89] },
+    { id: 2, name: '任务查看', code: 'task_viewer', status: 1, data_scope: 4, sort: 90, menu_list: [56, 60] },
+] satisfies Role[]
+
+const menuApis: Record<string, number[]> = {
+    'task:trigger': [124],
+    'task:retry': [122],
+    'task:cancel': [123],
+    'task:update': [127, 128],
+}
+
+function flattenMenus(menus: Menu[]): Menu[] {
+    return menus.flatMap(({ children, ...menu }) => [menu, ...flattenMenus(children ?? [])])
+}
+const menuDetails = flattenMenus(menuList)
+
+export const mockProfile = {
     id: 1,
     username: 'admin',
     nickname: '超级管理员 (Mock)',
     email: 'admin@example.com',
     avatar: '',
-    role_ids: [],
+    role_list: [] as number[],
+    status: 1,
     is_super_admin: 1,
     dept_id: 1,
+    departments: [{ id: deptList[0].id, name: deptList[0].name }],
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
 }
 
+export function findMockRow<T extends { id: string | number }>(rows: T[], value: unknown): T {
+    const id = parseBindingId(value)
+    const row = rows.find((item) => item.id === id)
+    if (!row) throw new Error('未找到对应的模拟记录')
+    return row
+}
+
+export function bindMockRoles(rows: { id: number; role_list: number[] }[], key: 'user_id' | 'dept_id', data: unknown) {
+    const params = mockParams(data)
+    const row = findMockRow(rows, params[key])
+    const ids = params.role_ids
+    if (!Array.isArray(ids) || !ids.every((id: unknown): id is number => roleList.some((role) => role.id === id))) throw new Error('无效的角色列表')
+    row.role_list = [...new Set(ids)]
+    return {}
+}
+
+let mockSession = createMockSession()
+
+function createMockSession() {
+    const now = Math.floor(Date.now() / 1000)
+    return { session_id: 'mock-session-' + Date.now(), server_time: now, idle_expires_at: now + 7200, session_expires_at: now + 259200, access_seconds: 7200, refresh_seconds: 86400, warning_seconds: 180 }
+}
+
 export const authMock: MockRoute[] = [
+    {
+        pattern: /^\/v1\/auth\/activity$/,
+        method: 'POST',
+        handler: () => {
+            const now = Math.floor(Date.now() / 1000)
+            mockSession = { ...mockSession, server_time: now, idle_expires_at: now + mockSession.access_seconds }
+            return mockSession
+        },
+    },
     {
         pattern: /^\/v1\/login\/options$/,
         method: 'GET',
@@ -2471,6 +2527,7 @@ export const authMock: MockRoute[] = [
         pattern: /^\/v1\/login$/,
         method: 'POST',
         handler: () => ({
+            session: (mockSession = createMockSession()),
             access_token: 'mock-access-token-987654321',
             token_type: 'Bearer',
             expires_at: Math.floor(Date.now() / 1000) + 7200,
@@ -2485,6 +2542,7 @@ export const authMock: MockRoute[] = [
         pattern: /^\/v1\/login\/sms$/,
         method: 'POST',
         handler: () => ({
+            session: (mockSession = createMockSession()),
             access_token: 'mock-sms-access-token-987654321',
             token_type: 'Bearer',
             expires_at: Math.floor(Date.now() / 1000) + 7200,
@@ -2494,6 +2552,7 @@ export const authMock: MockRoute[] = [
         pattern: /^\/v1\/auth\/refresh$/,
         method: 'POST',
         handler: () => ({
+            session: { ...mockSession, server_time: Math.floor(Date.now() / 1000) },
             access_token: `mock-access-token-${Date.now()}`,
             token_type: 'Bearer',
             expires_at: Math.floor(Date.now() / 1000) + 7200,
@@ -2507,7 +2566,7 @@ export const authMock: MockRoute[] = [
     {
         pattern: /^\/v1\/admin-user\/get$/,
         method: 'GET',
-        handler: () => ({ ...mockProfile }),
+        handler: () => ({ ...structuredClone(mockProfile), can_bind_direct_roles: true, can_bind_department_roles: true }),
     },
     {
         pattern: /^\/v1\/admin-user\/update-profile$/,
@@ -2541,27 +2600,49 @@ export const authMock: MockRoute[] = [
     {
         pattern: /^\/v1\/department\/list$/,
         method: 'GET',
-        handler: () => ({
-            result: deptList,
-        }),
+        handler: () => ({ result: structuredClone(deptList) }),
+    },
+    {
+        pattern: /^\/v1\/department\/detail$/,
+        method: 'GET',
+        handler: (params) => structuredClone(findMockRow(deptList, mockParams(params).id)),
+    },
+    {
+        pattern: /^\/v1\/department\/bind-role$/,
+        method: 'POST',
+        handler: (data) => bindMockRoles(deptList, 'dept_id', data),
     },
     {
         pattern: /^\/v1\/role\/list$/,
         method: 'GET',
-        handler: () => ({
-            total: 0,
-            per_page: 10,
-            current_page: 1,
-            last_page: 1,
-            data: [],
-        }),
+        handler: (params) => {
+            const query = mockParams(params)
+            const name = String(query.name ?? '')
+                .trim()
+                .toLowerCase()
+            const code = String(query.code ?? '')
+                .trim()
+                .toLowerCase()
+            return mockPage(
+                roleList.filter((role) => role.name.toLowerCase().includes(name) && role.code.toLowerCase().includes(code)),
+                query
+            )
+        },
+    },
+    {
+        pattern: /^\/v1\/role\/detail$/,
+        method: 'GET',
+        handler: (params) => structuredClone(findMockRow(roleList, mockParams(params).id)),
     },
     {
         pattern: /^\/v1\/role\/options$/,
         method: 'GET',
-        handler: () => ({
-            result: [],
-        }),
+        handler: (params): RoleOption[] => {
+            const keyword = String(mockParams(params).keyword ?? '')
+                .trim()
+                .toLowerCase()
+            return roleList.filter(({ name, code }) => name.toLowerCase().includes(keyword) || code.toLowerCase().includes(keyword)).map(({ id, name, code }) => ({ id, name, code }))
+        },
     },
     {
         pattern: /^\/v1\/menu\/list$/,
@@ -2569,6 +2650,30 @@ export const authMock: MockRoute[] = [
         handler: () => ({
             result: menuList,
         }),
+    },
+    {
+        pattern: /^\/v1\/menu\/detail$/,
+        method: 'GET',
+        handler: (params): Menu => {
+            const menu = findMockRow(menuDetails, mockParams(params).id)
+            return { ...menu, title_i18n: { 'zh-CN': menu.title ?? '' }, api_list: [...(menuApis[menu.code] ?? [])] }
+        },
+    },
+    {
+        pattern: /^\/v1\/permission\/options$/,
+        method: 'GET',
+        handler: (params): ApiOption[] => {
+            const query = mockParams(params)
+            const keyword = String(query.keyword ?? '')
+                .trim()
+                .toLowerCase()
+            const start = ((parseBindingId(query.page) ?? 1) - 1) * 200
+            return permissionList
+                .filter((item) => query.is_auth == null || item.is_auth === Number(query.is_auth))
+                .filter(({ name, code, route }) => [name, code, route].some((value) => value.toLowerCase().includes(keyword)))
+                .slice(start, start + 200)
+                .map(({ id, name, code, method, route }) => ({ id, name, code, method, route }))
+        },
     },
     {
         pattern: /^\/v1\/permission\/list$/,

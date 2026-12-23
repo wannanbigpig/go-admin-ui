@@ -1,10 +1,10 @@
 <template>
     <div class="xl-i18n-input-container">
         <template v-if="isSingleLocale && singleLocale">
-            <el-input v-model="singleLocaleValue" :placeholder="placeholder || t('common.placeholders.input')" v-bind="$attrs" />
+            <el-input v-model="singleLocaleValue" :placeholder="placeholder || t('common.placeholders.input')" :maxlength="maxlength" :show-word-limit="showWordLimit" v-bind="$attrs" />
         </template>
         <template v-else>
-            <el-input readonly :model-value="previewText" :placeholder="placeholder || t('common.placeholders.input')" @click="openDialog" v-bind="$attrs">
+            <el-input readonly :model-value="previewText" :placeholder="placeholder || t('common.placeholders.input')" @click="openDialog" :maxlength="maxlength" :show-word-limit="showWordLimit" v-bind="$attrs">
                 <template #append>
                     <el-button @click="openDialog">
                         {{ t('common.actions.edit') }}
@@ -26,7 +26,7 @@
                         :id="`${inputId}-${locale.value}`"
                         v-model="draftValue[locale.value]"
                         :placeholder="itemPlaceholder ? itemPlaceholder.replace('{lang}', locale.label) : t('common.i18n.localePlaceholder', { lang: locale.label })"
-                        maxlength="60"
+                        :maxlength="maxlength ?? 60"
                         show-word-limit
                         clearable
                     />
@@ -55,9 +55,14 @@ const props = defineProps<{
     itemPlaceholder?: string
     dialogTitle?: string
     showTip?: boolean
+    maxlength?: number | string
+    showWordLimit?: boolean
 }>()
 
-const emit = defineEmits(['update:modelValue', 'change'])
+const emit = defineEmits<{
+    'update:modelValue': [value: Record<string, string>]
+    change: [value: Record<string, string>]
+}>()
 
 const { t } = useI18n()
 const inputId = useId()
@@ -83,7 +88,7 @@ const singleLocaleValue = computed({
         const key = singleLocale.value?.value
         if (!key) return
         const newValue = {
-            ...(props.modelValue || {}),
+            ...props.modelValue,
             [key]: val,
         }
         emit('update:modelValue', newValue)

@@ -14,7 +14,7 @@ for (const viewport of [
         await page.getByPlaceholder('请输入密码').fill('123456')
         await page.locator('input[name="captcha"]').fill('1234')
         await page.getByRole('button', { name: '登录', exact: true }).click()
-        await expect(page.getByRole('heading', { name: /欢迎回来/ })).toBeVisible()
+        await expect(page.getByRole('heading', { name: '今日工作台', exact: true })).toBeVisible()
 
         // 在覆盖式滚动条也可能启用的系统上，固定复现会占用宽度的滚动条。
         await page.addStyleTag({
@@ -38,7 +38,7 @@ for (const viewport of [
         expect(headerBounds.top).toBe(0)
         expect(headerBounds.right).toBeCloseTo(viewport.width, 0)
         expect(await main.evaluate((element) => element.getBoundingClientRect().top)).toBeCloseTo(headerBounds.bottom, 0)
-        await expect.poll(() => main.evaluate((element) => element.offsetWidth - element.clientWidth)).toBeGreaterThan(0)
+        await expect.poll(() => main.evaluate((element) => (element instanceof HTMLElement ? element.offsetWidth - element.clientWidth : 0))).toBeGreaterThan(0)
 
         await page.mouse.move(viewport.width - 32, headerBounds.bottom + 8)
         await page.mouse.wheel(0, 300)

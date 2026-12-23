@@ -1,7 +1,7 @@
 <template>
     <div>
         <!-- 最小化悬浮球：页面常驻，默认最小化 -->
-        <div v-if="minimized" class="floating-upload-badge" @click="minimized = false">
+        <div v-if="minimized" class="floating-upload-badge" role="button" tabindex="0" :aria-label="t('system.file.uploadTasks')" @click="minimized = false" @keydown.enter="minimized = false" @keydown.space.prevent="minimized = false">
             <el-tooltip :content="t('system.file.uploadTasks')" placement="top">
                 <el-badge :value="activeTasksCount" :hidden="activeTasksCount === 0" type="primary">
                     <div class="badge-icon-wrapper" :class="{ 'is-uploading': uploading }">
@@ -20,7 +20,9 @@
                         {{ expanded ? t('common.actions.collapse') : t('common.actions.expand') }}
                     </button>
                     <!-- 仅保留最小化折叠按钮，移除清空关闭按钮 -->
-                    <el-icon class="close-icon" :title="t('common.actions.collapse')" @click="minimized = true"><Minus /></el-icon>
+                    <button type="button" class="close-icon" :aria-label="t('common.actions.collapse')" :title="t('common.actions.collapse')" @click="minimized = true">
+                        <el-icon><Minus /></el-icon>
+                    </button>
                 </div>
             </div>
             <div class="queue-body">
@@ -34,7 +36,7 @@
                         <!-- 上传失败展示重试 -->
                         <div v-if="task.status === 'error'" class="task-error-row">
                             <span class="task-error-msg" :title="task.error">{{ task.error || t('system.file.uploadTaskFailed') }}</span>
-                            <button type="button" class="task-retry" @click="emit('retry', task)">{{ t('system.file.retry') }}</button>
+                            <button v-if="canRetry(task)" type="button" class="task-retry" @click="emit('retry', task)">{{ t('system.file.retry') }}</button>
                         </div>
 
                         <!-- 正常进度条展示 -->
@@ -65,6 +67,7 @@ const { t } = useI18n()
 
 interface Props {
     tasks: UploadTask[]
+    canRetry: (task: UploadTask) => boolean
     uploading: boolean
     finishedCount: number
     uploadFinished: boolean
@@ -242,6 +245,10 @@ watch(
     }
 
     .close-icon {
+        display: inline-flex;
+        background: transparent;
+        border: 0;
+        padding: 4px;
         cursor: pointer;
         font-size: 14px;
         color: var(--el-text-color-secondary);

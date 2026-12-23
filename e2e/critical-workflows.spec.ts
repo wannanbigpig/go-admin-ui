@@ -25,13 +25,8 @@ const navigateWithCronIncidentFixture = (page: Page, available: boolean) =>
             const items = incidents.filter((item) => !params?.phase || item.phase === params.phase)
             return { available: true, incidents: { start_count: 1, finish_count: 1, items, total: items.length, page: 1, per_page: 10 } }
         }
-        const runRoute = find('/v1/task/run/list')
-        const runList = runRoute.handler
-        runRoute.pattern = /^\/v1\/task\/run\/(?:list|detail|events)$/
-        runRoute.handler = (params: { id?: number; run_id?: number }) => {
-            if (params?.id) return { id: 573, task_code: 'cron:todo-reminder', source: 2, status: 2, kind: 2, record_incident: incidents[1] }
-            return params?.run_id ? [] : runList(params)
-        }
+        find('/v1/task/run/detail').handler = () => ({ id: 573, task_code: 'cron:todo-reminder', source: 2, status: 2, kind: 2, record_incident: incidents[1] })
+        find('/v1/task/run/events').handler = () => []
         const { default: router } = await import(routerModule)
         await router.push('/task/stats')
     }, available)
@@ -78,6 +73,8 @@ test('短信配置页应加载掩码配置并提供权限化操作', async ({ pa
 })
 
 test('任务异常统计应携带全量统计窗口下钻到执行记录', async ({ page }) => {
+    // 演示记录在 6 月 9–10 日，固定页面时钟后验证默认近七天的完整统计窗口。
+    await page.clock.setFixedTime(new Date(2026, 5, 10, 23, 59, 59))
     await loginWithPassword(page)
     await page.goto('/task/stats')
     await page.getByTestId('task-stats-failed').click()
@@ -92,11 +89,43 @@ test('任务异常统计应携带全量统计窗口下钻到执行记录', async
             tab: 'run',
             status: '4',
             time_basis: '2',
-            detail_start_time: '2026-06-09 00:00:00',
+            detail_start_time: '2026-06-04 00:00:00',
             detail_end_time: '2026-06-10 23:59:59',
         })
     await expect(page.getByRole('heading', { name: '任务运维' })).toBeVisible()
     await expect(page.getByRole('tab', { name: '执行记录' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('row').filter({ hasText: /cron:demo|cron:cleanup/ })).toHaveCount(2)
+})
+
+test('执行记录区分投递和取消通知，按业务策略限制取消并保留重发入口', async ({ page }) => {
+    await loginWithPassword(page)
+    await page.evaluate(async () => {
+        const mockModule = '/src/mock/modules/system.ts'
+        const routerModule = '/src/router/index.ts'
+        const { systemMock } = await import(mockModule)
+        const find = (path: string) => systemMock.find((item: { pattern: RegExp }) => item.pattern.test(path))
+        const runs = [
+            { id: 41, task_code: 'report:pending', kind: 1, source: 1, status: 1, dispatch_status: 'pending', can_cancel: false, cancel_block_reason: '请在报表页面取消' },
+            { id: 42, task_code: 'report:running', kind: 1, source: 1, status: 9, dispatch_status: 'sent', can_cancel: true },
+            { id: 43, task_code: 'report:canceled', kind: 1, source: 1, status: 5, dispatch_status: 'stopped', cancel_sync_status: 'failed', can_cancel: false },
+        ]
+        find('/v1/task/run/list').handler = () => ({ data: runs, total: runs.length })
+        find('/v1/task/run/detail').handler = ({ id }: { id: number }) => runs.find((item) => item.id === Number(id))
+        find('/v1/task/run/events').handler = () => []
+        const { default: router } = await import(routerModule)
+        await router.push('/task/center?tab=run')
+    })
+    const row = (taskCode: string) => page.getByRole('row').filter({ hasText: taskCode })
+    const pending = row('report:pending')
+    await expect(pending).toContainText('待投递')
+    await expect(pending.getByRole('button', { name: '取消', exact: true })).toBeDisabled()
+    await expect(row('report:running').getByRole('button', { name: '重发取消请求' })).toBeEnabled()
+    await expect(row('report:canceled')).toContainText('已取消')
+    await expect(row('report:canceled')).toContainText('通知同步失败')
+    await pending.getByRole('button', { name: '详情' }).click()
+    const detail = page.getByRole('dialog', { name: '执行记录详情' })
+    await expect(detail.getByText('请在报表页面取消')).toBeVisible()
+    await expect(detail.getByRole('button', { name: '取消', exact: true })).toBeDisabled()
 })
 
 test('定时任务记录异常应按阶段下钻、显示原因并打开执行详情', async ({ page }) => {
@@ -126,6 +155,7 @@ test('定时任务记录异常应按阶段下钻、显示原因并打开执行�
 test('定时任务异常源不可用时应显示缺口并保留原统计入口', async ({ page }) => {
     await page.route('**/admin/**', (route) => route.abort())
     await loginWithPassword(page)
+    await page.clock.setFixedTime(new Date(2026, 5, 10, 23, 59, 59))
     await navigateWithCronIncidentFixture(page, false)
     await expect(page.getByTestId('cron-incidents-unavailable')).toHaveText('异常数据暂不可用')
     await expect(page.getByTestId('cron-incident-start')).toHaveCount(0)

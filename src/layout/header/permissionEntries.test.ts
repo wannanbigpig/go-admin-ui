@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
     permissions: new Set<string>(),
+    hidden: new Set<string>(),
     routerPush: vi.fn(),
     notificationStart: vi.fn(),
     notificationStop: vi.fn(),
@@ -13,7 +14,7 @@ vi.mock('vue-i18n', async (importOriginal) => ({
     ...(await importOriginal<typeof import('vue-i18n')>()),
     useI18n: () => ({ t: (key: string) => key, locale: ref('zh-CN') }),
 }))
-vi.mock('@/utils/auth', () => ({ hasPermission: (permission: string) => mocks.permissions.has(permission) }))
+vi.mock('@/utils/auth', () => ({ hasPermission: (permission: string, checkShow = false) => mocks.permissions.has(permission) && (!checkShow || !mocks.hidden.has(permission)) }))
 vi.mock('@/router', () => ({
     default: {
         push: mocks.routerPush,
@@ -67,6 +68,7 @@ const ButtonStub = defineComponent({
 describe('header permission entries', () => {
     beforeEach(() => {
         mocks.permissions.clear()
+        mocks.hidden.clear()
         vi.clearAllMocks()
     })
 
@@ -105,6 +107,13 @@ describe('header permission entries', () => {
         withoutPermission.unmount()
 
         mocks.permissions.add('notification:send')
+        mocks.hidden.add('notification:send')
+        const hidden = mountCenter()
+        expect(hidden.text()).not.toContain('system.notification.manageEntry')
+        expect(hidden.text()).toContain('layout.notification.viewMore')
+        hidden.unmount()
+
+        mocks.hidden.clear()
         const withPermission = mountCenter()
         expect(withPermission.text()).toContain('system.notification.manageEntry')
         withPermission.unmount()

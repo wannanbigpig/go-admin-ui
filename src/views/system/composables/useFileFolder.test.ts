@@ -68,3 +68,21 @@ describe('file folder creation target', () => {
         expect(flow.folderForm.parent_id).toBe(1)
     })
 })
+
+it('创建完成时刷新目录且保留随后重新打开的草稿', async () => {
+    const savingRequest = Promise.withResolvers<void>()
+    mocks.create.mockReturnValueOnce(savingRequest.promise)
+    mocks.tree.mockResolvedValue([])
+    const flow = useFileFolder()
+    flow.openCreateFolderDialog()
+    flow.folderForm.name = 'A'
+    const saving = flow.submitFolderDialog()
+    flow.showFolderDialog.value = false
+    flow.openCreateFolderDialog()
+    flow.folderForm.name = 'B'
+    savingRequest.resolve()
+    await saving
+    expect(flow.showFolderDialog.value).toBe(true)
+    expect(flow.folderForm.name).toBe('B')
+    expect(mocks.tree).toHaveBeenCalled()
+})

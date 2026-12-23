@@ -6,7 +6,14 @@ import { translate } from '@/locales'
 
 interface PermissionHTMLElement extends HTMLElement {
     disabled?: boolean
-    [key: string]: unknown
+}
+
+type PermissionValue = string | string[] | null | undefined
+
+declare module 'vue' {
+    interface GlobalDirectives {
+        vPermission: typeof permissionDirective
+    }
 }
 
 /**
@@ -17,11 +24,11 @@ interface PermissionHTMLElement extends HTMLElement {
  * - `is_show=0` 表示“UI 不展示”，不是“无权限”：API/Casbin 仍以权限码为权威。
  * - 需要“有码即可见、隐藏只靠别的开关”时，用 `hasPermission(code)`（checkShow=false），不要改本指令默认行为。
  */
-const permissionDirective: Directive = {
-    mounted(el: PermissionHTMLElement, binding: DirectiveBinding) {
+const permissionDirective: Directive<PermissionHTMLElement, PermissionValue> = {
+    mounted(el: PermissionHTMLElement, binding: DirectiveBinding<PermissionValue>) {
         handlePermission(el, binding, true)
     },
-    updated(el: PermissionHTMLElement, binding: DirectiveBinding) {
+    updated(el: PermissionHTMLElement, binding: DirectiveBinding<PermissionValue>) {
         if (binding.modifiers.once) {
             return
         }
@@ -35,7 +42,7 @@ const permissionDirective: Directive = {
 /**
  * 处理权限逻辑
  */
-function handlePermission(el: PermissionHTMLElement, binding: DirectiveBinding, isMounted: boolean) {
+function handlePermission(el: PermissionHTMLElement, binding: DirectiveBinding<PermissionValue>, isMounted: boolean) {
     const { value, arg, modifiers } = binding
 
     try {

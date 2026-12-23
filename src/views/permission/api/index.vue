@@ -17,22 +17,16 @@
                 <el-icon v-if="item.icon" :color="item.icon[val as string | number]?.color">
                     <xl-icon :icon="item.icon[val as string | number]?.text" />
                 </el-icon>
-                <el-tooltip v-else-if="item.copy" trigger="click" effect="customized" :content="t('common.actions.copySuccess')" placement="left">
-                    <span @click="copyText(String(val))" class="xl-cursor-pointer"> {{ val }}</span>
-                </el-tooltip>
                 <span v-else>{{ val }}</span>
             </template>
             <template #operation>
-                <el-table-column width="120" :label="t('common.labels.operation')" align="center" fixed="right">
-                    <template #default="scope">
-                        <xl-action-buttons :buttons="actionButtons" :scope="scope" />
-                    </template>
-                </el-table-column>
+                <!-- @vue-generic {ApiPermission} -->
+                <xl-action-column :width="120" :buttons="actionButtons" />
             </template>
         </xl-pro-table>
         <!-- 编辑抽屉 -->
         <xl-drawer v-model="showDrawer" :title="t('permission.api.editTitle')" :formRef="currentRowRef" :onConfirm="editConfirmSubmit" :isSubmitting="isSubmitting">
-            <el-form ref="currentRowRef" size="default" :model="currentRow" label-width="auto" :rules="editFormRules" :key="currentIndex">
+            <el-form ref="currentRowRef" size="default" :model="currentRow" label-position="top" :rules="editFormRules">
                 <el-form-item label="CODE" for="api-edit-code">
                     <el-input id="api-edit-code" v-model.trim="currentRow.code" disabled></el-input>
                 </el-form-item>
@@ -40,7 +34,7 @@
                     <el-input id="api-edit-name" v-model.trim="currentRow.name" :placeholder="t('permission.api.namePlaceholder')"></el-input>
                 </el-form-item>
                 <el-row :gutter="20">
-                    <el-col :span="12">
+                    <el-col :span="16">
                         <el-form-item :label="t('permission.api.authMode')" for="api-edit-is-auth">
                             <template #label>
                                 <span class="xl-label-with-icon">
@@ -57,7 +51,7 @@
                             </el-select>
                         </el-form-item>
                     </el-col>
-                    <el-col :span="12">
+                    <el-col :span="8">
                         <el-form-item :label="t('permission.api.effective')" required for="api-edit-is-effective">
                             <el-select id="api-edit-is-effective" v-model="currentRow.is_effective" disabled>
                                 <el-option :label="t('common.yes')" :value="API_PERMISSION_SWITCH_VALUE.YES" />
@@ -67,7 +61,7 @@
                     </el-col>
                 </el-row>
                 <el-row :gutter="20">
-                    <el-col :span="12">
+                    <el-col :span="16">
                         <el-form-item prop="sort" for="api-edit-sort">
                             <template #label>
                                 <span class="xl-label-with-icon">
@@ -79,17 +73,10 @@
                                     </el-tooltip>
                                 </span>
                             </template>
-                            <el-input
-                                id="api-edit-sort"
-                                v-model.number="currentRow.sort"
-                                clearable
-                                :placeholder="t('permission.api.weightPlaceholder')"
-                                @input="handleSortNumberChange"
-                                @focus="sortNumericValue = currentRow.sort"
-                            ></el-input>
+                            <el-input id="api-edit-sort" :model-value="currentRow.sort" clearable :placeholder="t('permission.api.weightPlaceholder')" @update:model-value="handleSortNumberChange" />
                         </el-form-item>
                     </el-col>
-                    <el-col :span="12">
+                    <el-col :span="8">
                         <el-form-item :label="t('permission.api.method')" for="api-edit-method">
                             <el-select id="api-edit-method" v-model="currentRow.method" disabled>
                                 <el-option v-for="item in METHOD_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
@@ -122,10 +109,9 @@ import PageHeading from '@/components/pageHeading/index.vue'
 import { Icon as XlIcon } from '@iconify/vue'
 import xlProTable from '@/components/proTable/index.vue'
 import xlDrawer from '@/components/drawer/index.vue'
-import xlActionButtons from '@/components/actionButtons/index.vue'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
 import { onMounted, computed } from 'vue'
 import { usePermission } from '@/composables/usePermission'
-import { useClipboard } from '@/composables/useClipboard'
 import {
     useApiPermissionList,
     useApiPermissionForm,
@@ -139,7 +125,6 @@ import type { ProTableColumns, ProTableSearchSchema } from '@/components/proTabl
 import { useI18n } from 'vue-i18n'
 
 const { getButtonInfoFull } = usePermission()
-const { copyText } = useClipboard()
 const buttonInfo = getButtonInfoFull('api:update')
 const { t } = useI18n()
 
@@ -149,7 +134,7 @@ const actionButtons = computed(() => {
             permission: 'api:update',
             buttonInfo: buttonInfo || undefined,
             showIcon: false,
-            click: (row: ApiPermission, index: number) => openEditDrawer(2, row, index),
+            click: (row: ApiPermission) => openEditDrawer(2, row),
         },
     ]
 })
@@ -166,7 +151,7 @@ const AUTH_MODE_OPTIONS = computed(() => {
     })
 })
 
-const onSearch = (model: Record<string, unknown>) => {
+const onSearch = (model: Partial<typeof queryWhere>) => {
     Object.assign(queryWhere, model)
     handleSearch()
 }
@@ -174,13 +159,13 @@ const onSearch = (model: Record<string, unknown>) => {
 /* eslint-disable prefer-const */
 let { loading, permissionList, pagination, queryWhere, handleSearch, handleSortChange, handleReset, getList } = useApiPermissionList()
 /* eslint-enable prefer-const */
-const { showDrawer, currentRowRef, currentRow, currentIndex, isSubmitting, sortNumericValue, editFormRules, handleSortNumberChange, openEditDrawer, editConfirmSubmit } = useApiPermissionForm({ refreshList: getList })
+const { showDrawer, currentRowRef, currentRow, isSubmitting, editFormRules, handleSortNumberChange, openEditDrawer, editConfirmSubmit } = useApiPermissionForm({ refreshList: getList })
 
 onMounted(() => {
     getList()
 })
 
-const searchSchema = computed<ProTableSearchSchema>(() => [
+const searchSchema = computed<ProTableSearchSchema<typeof queryWhere>>(() => [
     {
         prop: 'keyword',
         label: t('permission.api.keyword'),
@@ -217,7 +202,7 @@ const searchSchema = computed<ProTableSearchSchema>(() => [
     },
 ])
 
-const columns = computed<ProTableColumns<ApiPermission>>(
+const columns = computed<ProTableColumns<ApiPermission, typeof queryWhere>>(
     () =>
         [
             {
@@ -228,7 +213,6 @@ const columns = computed<ProTableColumns<ApiPermission>>(
                 overflow: true,
                 h_tip: t('permission.api.codeTip'),
                 copy: true,
-                customRow: true,
             },
             { prop: 'name', h_label: t('permission.api.name'), minWidth: 220, overflow: true },
             { prop: 'route', sortable: 'custom', h_label: t('permission.api.route'), minWidth: 280, overflow: true },
@@ -287,6 +271,6 @@ const columns = computed<ProTableColumns<ApiPermission>>(
                 overflow: true,
             },
             { prop: 'description', h_label: t('common.labels.description'), minWidth: 260, overflow: true },
-        ] as ProTableColumns<ApiPermission>
+        ] satisfies ProTableColumns<ApiPermission, typeof queryWhere>
 )
 </script>

@@ -6,7 +6,7 @@ import router from '@/router'
 import * as systemApi from '@/api/system'
 import { useAuthStore } from '@/stores/auth'
 import { normalizeListData } from '@/modules/shared/response'
-import type { AppNotification, ExportProgressRealtimeEvent, NotificationConnectionStatus, NotificationLevel, NotificationSocketMessage } from '@/types/notification'
+import type { AppNotification, ExportProgressRealtimeEvent, NotificationConnectionStatus, NotificationLevel, NotificationSocketMessage, NotificationUnreadCount } from '@/types/notification'
 import { Logger } from '@/utils/logger'
 import { normalizeEnvValue, resolveBaseURL } from '@/utils/env'
 import { translate } from '@/locales'
@@ -135,7 +135,7 @@ function toPositiveInteger(value: unknown) {
     return numeric
 }
 
-function isExportMessage(input: Record<string, unknown>) {
+function isExportMessage(input: NotificationSocketMessage) {
     const type = String(input.type || input.event || '').toLowerCase()
     if (type.includes('export')) return true
     if (String(input.category || '').toLowerCase() === 'export') return true
@@ -150,7 +150,13 @@ function isExportMessage(input: Record<string, unknown>) {
     return false
 }
 
-export function normalizeNotification(input: Partial<AppNotification> & Record<string, unknown>): AppNotification {
+// 一次响应中的缺失时间共用同一回填值，避免逐条取时间后排序颠倒。
+export function normalizeNotificationList(items: readonly NotificationSocketMessage[]): AppNotification[] {
+    const receivedAt = new Date().toISOString()
+    return items.map((item) => normalizeNotification(item, receivedAt))
+}
+
+export function normalizeNotification(input: NotificationSocketMessage, receivedAt?: string): AppNotification {
     const exportMessage = isExportMessage(input)
 
     let msg = ''
@@ -161,7 +167,7 @@ export function normalizeNotification(input: Partial<AppNotification> & Record<s
     } else if (typeof input.body === 'string') {
         msg = input.body
     } else if (input.message && typeof input.message === 'object') {
-        const nested = input.message as Record<string, unknown>
+        const nested = input.message
         msg = String(nested.message || nested.content || nested.body || '')
     }
 
@@ -171,7 +177,7 @@ export function normalizeNotification(input: Partial<AppNotification> & Record<s
     } else if (typeof input.subject === 'string') {
         titleStr = input.subject
     } else if (input.message && typeof input.message === 'object') {
-        const nested = input.message as Record<string, unknown>
+        const nested = input.message
         titleStr = String(nested.title || nested.subject || '')
     }
     if (!titleStr) {
@@ -191,7 +197,7 @@ export function normalizeNotification(input: Partial<AppNotification> & Record<s
         level: toNotificationLevel(input.level || input.severity || input.status),
         source: exportMessage || input.source === 'export' ? 'export' : 'websocket',
         read: Boolean(input.read || input.is_read),
-        created_at: String(input.created_at || new Date().toISOString()),
+        created_at: String(input.created_at || receivedAt || new Date().toISOString()),
         action_url: actionURL || (exportMessage ? '/my-exports' : undefined),
         action_label: typeof input.action_label === 'string' ? input.action_label : exportMessage ? translate('layout.notification.viewExportCenter') : undefined,
         meta: typeof input.meta === 'object' && input.meta && !Array.isArray(input.meta) ? (input.meta as Record<string, unknown>) : undefined,
@@ -209,8 +215,8 @@ function normalizeSocketPayload(rawPayload: NotificationSocketMessage): AppNotif
     if (payload.message && typeof payload.message === 'object' && !Array.isArray(payload.message)) {
         payload = {
             ...payload,
-            ...(payload.message as Record<string, unknown>),
-            message_id: payload.message_id ?? String((payload.message as Record<string, unknown>).id || ''),
+            ...payload.message,
+            message_id: payload.message_id ?? String(payload.message.id || ''),
         }
     }
 
@@ -219,7 +225,7 @@ function normalizeSocketPayload(rawPayload: NotificationSocketMessage): AppNotif
         return null
     }
 
-    const notification = normalizeNotification(payload as Record<string, unknown>)
+    const notification = normalizeNotification(payload)
     if (!notification.message && eventType && eventType !== 'message_created') {
         return null
     }
@@ -307,7 +313,10 @@ export const useNotificationStore = defineStore(
         let listVersion = 0
         let listRequestVersion = 0
         let unreadCountRequestVersion = 0
-        let createdRefreshVersion = 0
+        let snapshotVersion = 0
+        let snapshotRefreshVersion = 0
+        let pendingChanges = 0
+        let resyncNeeded = false
         const pendingCreatedNotifications = new Set<string>()
 
         const hasUnread = computed(() => unreadCount.value > 0)
@@ -391,6 +400,7 @@ export const useNotificationStore = defineStore(
             try {
                 const result = await systemApi.getNotificationUnreadCount()
                 if (requestGeneration !== connectionGeneration || requestVersion !== unreadCountRequestVersion || notificationVersion !== listVersion || isStopping) return
+                snapshotVersion++
                 unreadCount.value = Math.max(0, Number(result?.unread_count ?? result?.count ?? 0))
             } catch (error) {
                 Logger.error('获取通知未读数失败:', error)
@@ -406,8 +416,8 @@ export const useNotificationStore = defineStore(
                 const response = await systemApi.getNotificationList({ page: 1, per_page: NOTIFICATION_PANEL_LIMIT, is_read: 0 })
                 if (requestGeneration !== connectionGeneration || requestVersion !== listRequestVersion || notificationVersion !== listVersion || isStopping) return
                 const normalized = normalizeListData<AppNotification>(response)
-                notifications.value = normalized.list
-                    .map((item) => normalizeNotification(item as unknown as Record<string, unknown>))
+                snapshotVersion++
+                notifications.value = normalizeNotificationList(normalized.list)
                     .filter((item) => !item.read)
                     .slice(0, NOTIFICATION_PANEL_LIMIT)
                     .sort((left, right) => new Date(right.created_at).getTime() - new Date(left.created_at).getTime())
@@ -437,8 +447,13 @@ export const useNotificationStore = defineStore(
             }
         }
 
+        const syncLatestSnapshot = () => {
+            const version = ++snapshotRefreshVersion
+            return refreshUnreadSnapshot(connectionGeneration, () => version === snapshotRefreshVersion)
+        }
+
         const refreshCreatedNotification = (payload: NotificationSocketMessage) => {
-            const messageID = toPositiveInteger(payload.message_id ?? payload.message?.id ?? payload.id)
+            const messageID = toPositiveInteger(payload.message_id ?? (typeof payload.message === 'object' ? payload.message?.id : undefined) ?? payload.id)
             if (messageID && !notifications.value.some((item) => item.id === String(messageID))) {
                 pendingCreatedNotifications.add(String(messageID))
                 if (pendingCreatedNotifications.size > NOTIFICATION_PANEL_LIMIT) {
@@ -447,92 +462,81 @@ export const useNotificationStore = defineStore(
                 }
             }
             listVersion++
-            const requestVersion = ++createdRefreshVersion
-            return refreshUnreadSnapshot(connectionGeneration, () => requestVersion === createdRefreshVersion)
+            return syncLatestSnapshot()
+        }
+
+        const removeUnread = (id: string) => {
+            pendingCreatedNotifications.delete(id)
+            const index = notifications.value.findIndex((item) => item.id === id)
+            if (index < 0) return
+            const [item] = notifications.value.splice(index, 1)
+            unreadCount.value = Math.max(0, unreadCount.value - 1)
+            return { item, index }
+        }
+
+        // 并发操作共享未读总数，响应顺序无法代表服务端执行顺序。等最后一个操作结束后统一补读。
+        const changeUnread = async (request: () => Promise<NotificationUnreadCount>, failureMessage: string, id?: string, removed?: ReturnType<typeof removeUnread>) => {
+            const generation = connectionGeneration
+            const version = listVersion
+            const snapshot = snapshotVersion
+            const isCurrent = () => generation === connectionGeneration && !isStopping
+            const hasConflict = () => pendingChanges > 1 || version !== listVersion || snapshot !== snapshotVersion
+            pendingChanges++
+            let success = false
+            try {
+                const result = await request()
+                if (!isCurrent()) return false
+                const conflict = hasConflict()
+                listVersion++
+                if (id !== undefined) removeUnread(id)
+                if (conflict) {
+                    resyncNeeded = true
+                } else {
+                    const remaining = Number(result?.unread_count ?? result?.count)
+                    if (Number.isFinite(remaining)) unreadCount.value = Math.max(0, remaining)
+                    if (id === undefined) {
+                        notifications.value = []
+                        if (remaining > 0) resyncNeeded = true
+                    }
+                }
+                success = true
+            } catch (error) {
+                if (!isCurrent()) return false
+                Logger.error(failureMessage, error)
+                if (removed && !notifications.value.some((item) => item.id === id)) {
+                    // 其他请求或推送可能已经删除或读过该通知，不能直接恢复旧副本。
+                    if (hasConflict()) {
+                        resyncNeeded = true
+                    } else {
+                        listVersion++
+                        notifications.value.splice(removed.index, 0, removed.item)
+                        unreadCount.value += 1
+                    }
+                }
+            }
+            pendingChanges--
+            if (!pendingChanges && resyncNeeded) {
+                resyncNeeded = false
+                await syncLatestSnapshot()
+            }
+            return success && isCurrent()
         }
 
         const markRead = async (id: string) => {
-            const requestGeneration = connectionGeneration
-            const targetIndex = notifications.value.findIndex((item) => item.id === id)
-            const target = notifications.value[targetIndex]
+            const removed = removeUnread(id)
+            if (removed) listVersion++
             const persistedID = toPositiveInteger(id)
-            if (!persistedID) {
-                if (!target) return false
-                listVersion++
-                notifications.value.splice(targetIndex, 1)
-                unreadCount.value = Math.max(0, unreadCount.value - 1)
-                return true
-            }
-            if (target) {
-                listVersion++
-                notifications.value.splice(targetIndex, 1)
-                unreadCount.value = Math.max(0, unreadCount.value - 1)
-            }
-            pendingCreatedNotifications.delete(id)
-            try {
-                const result = await systemApi.markNotificationRead({ id: persistedID })
-                if (requestGeneration !== connectionGeneration || isStopping) return false
-                listVersion++
-                notifications.value = notifications.value.filter((item) => item.id !== id)
-                const nextUnreadCount = Number(result?.unread_count ?? result?.count)
-                if (Number.isFinite(nextUnreadCount)) {
-                    unreadCount.value = Math.max(0, nextUnreadCount)
-                }
-                return true
-            } catch (error) {
-                if (requestGeneration !== connectionGeneration || isStopping) return false
-                Logger.error('标记通知已读失败:', error)
-                if (target && !notifications.value.some((item) => item.id === id)) {
-                    listVersion++
-                    notifications.value.splice(targetIndex, 0, target)
-                    unreadCount.value += 1
-                }
-                return false
-            }
+            if (!persistedID) return !!removed
+            return changeUnread(() => systemApi.markNotificationRead({ id: persistedID }), '标记通知已读失败:', id, removed)
         }
 
         const deleteNotification = async (id: string) => {
             const persistedID = toPositiveInteger(id)
             if (!persistedID) return false
-            const requestGeneration = connectionGeneration
-            try {
-                const result = await systemApi.deleteNotification({ id: persistedID })
-                if (requestGeneration !== connectionGeneration || isStopping) return false
-                listVersion++
-                pendingCreatedNotifications.delete(id)
-                notifications.value = notifications.value.filter((item) => item.id !== id)
-                const nextUnread = Number(result.unread_count)
-                if (Number.isFinite(nextUnread)) unreadCount.value = Math.max(0, nextUnread)
-                return true
-            } catch (error) {
-                Logger.error('删除通知失败:', error)
-                return false
-            }
+            return changeUnread(() => systemApi.deleteNotification({ id: persistedID }), '删除通知失败:', id)
         }
 
-        const markAllRead = async (): Promise<boolean> => {
-            const requestGeneration = connectionGeneration
-            const requestVersion = listVersion
-            try {
-                const result = await systemApi.markAllNotificationsRead()
-                if (requestGeneration !== connectionGeneration || isStopping) return false
-                const remaining = result?.unread_count ?? 0
-                // 等服务器确认后再清空，失败时无需恢复旧快照，也不会覆盖期间的 WebSocket 消息。
-                if (requestVersion === listVersion) {
-                    listVersion++
-                    notifications.value = []
-                    unreadCount.value = remaining
-                    if (remaining > 0) await loadNotifications(requestGeneration)
-                } else if (notifications.value.length > 0 || unreadCount.value > 0 || remaining > 0) {
-                    await Promise.all([loadNotifications(requestGeneration), refreshUnreadCount(requestGeneration)])
-                }
-                return requestGeneration === connectionGeneration && !isStopping
-            } catch (error) {
-                if (requestGeneration !== connectionGeneration || isStopping) return false
-                Logger.error('全部标记已读失败:', error)
-                return false
-            }
-        }
+        const markAllRead = () => changeUnread(systemApi.markAllNotificationsRead, '全部标记已读失败:')
 
         const handleSocketMessage = (event: MessageEvent<string>, onPong: () => void) => {
             try {
@@ -572,7 +576,7 @@ export const useNotificationStore = defineStore(
                 if (list) {
                     list.forEach((item) => {
                         if (!item || typeof item !== 'object' || Array.isArray(item)) return
-                        const normalized = normalizeSocketPayload(item as NotificationSocketMessage)
+                        const normalized = normalizeSocketPayload(item)
                         if (!normalized) return
                         upsertNotification(normalized, !normalized.read)
                     })
@@ -736,6 +740,8 @@ export const useNotificationStore = defineStore(
 
         const start = (token: string, locale: string) => {
             connectionGeneration++
+            pendingChanges = 0
+            resyncNeeded = false
             pendingCreatedNotifications.clear()
             currentToken = token
             currentLocale = locale

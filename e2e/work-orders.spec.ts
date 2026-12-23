@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { createServer, type ViteDevServer } from 'vite'
+import { collectResizeErrors } from './resize-observer'
 import type { FlowRow } from '../src/api/workflow'
 import type { OrderDetail } from '../src/api/workOrder'
 let server: ViteDevServer, origin: string
@@ -111,7 +112,7 @@ async function setup(page: Page, { applicationReady = true, allowTransfer = fals
             ],
         },
     ]
-    await page.routeWebSocket(/\/v1\/common\/ws\?/, () => {})
+    await page.routeWebSocket(/\/v1\/common\/ws\?/, () => undefined)
     await page.route('**/admin/**', async (route) => {
         const req = route.request(),
             url = new URL(req.url()),
@@ -203,6 +204,7 @@ async function go(page: Page, path: string) {
 test('配置岗位、预览办理路径后发布流程', async ({ page }) => {
     const { reports } = await setup(page)
     await go(page, '/work/flows')
+    const resizeErrors = await collectResizeErrors(page)
     await page.getByRole('row').filter({ hasText: '费用报销' }).getByRole('button', { name: '详情' }).click()
     const d = page.getByRole('dialog', { name: '费用报销' })
     await d
@@ -222,6 +224,7 @@ test('配置岗位、预览办理路径后发布流程', async ({ page }) => {
     const preview = d.getByRole('tabpanel', { name: '预览办理路径' })
     await expect(preview.getByText('陈平', { exact: true })).toBeVisible()
     await expect(preview.getByText('备用岗位人员：曾琳')).toBeVisible()
+    expect(await resizeErrors.jsonValue()).toEqual([])
     await page.screenshot({ path: test.info().outputPath('workflow-preview.png') })
     await d.getByRole('button', { name: '发布并启用' }).click()
     await page
@@ -317,13 +320,17 @@ test('从空列表切换标签时保留工单表头和分页', async ({ page }) 
         await go(page, '/work/orders')
         await expect.poll(() => requestedScopes).toEqual(['mine'])
         await expect(page.getByText('暂无数据', { exact: true })).toBeVisible()
+        await expect(page.locator('.xl-pro-table .el-pagination__sizes')).toHaveText(/15\s*条\/页/)
         const table = await page.locator('.xl-pro-table .el-table').elementHandle()
 
         await page.getByRole('tab', { name: '我已处理' }).click()
         await expect.poll(() => requestedScopes).toEqual(['mine', 'handled'])
         await expect(page.getByRole('columnheader', { name: '工单号' })).toBeVisible()
         await expect(page.locator('.xl-pro-table .el-pagination')).toBeVisible()
-        await expect(page.locator('.work-orders-table .el-loading-mask')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        // 已处理请求仍在等待，先等上一轮遮罩退场，再检查当前遮罩。
+        const mask = page.locator('.work-orders-table .el-loading-mask')
+        await expect(mask).toHaveCount(1)
+        await expect(mask).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
         expect(await table.evaluate((element) => element.isConnected)).toBe(true)
 
         handledResponse.resolve()
@@ -332,4 +339,84 @@ test('从空列表切换标签时保留工单表头和分页', async ({ page }) 
     } finally {
         handledResponse.resolve()
     }
+})
+
+test('已发布版本不被切换标签时的旧请求覆盖', async ({ page }) => {
+    const { flow } = await setup(page)
+    const pending = Promise.withResolvers<void>()
+    let reads = 0
+    await page.route('**/workflow/versions*', async (route) => {
+        const first = ++reads === 1
+        if (first) await pending.promise
+        const versions = (first ? [1] : [2, 1]).map((id) => ({ id, number: id, created_at: 'v' + id, definition: flow.draft, name: flow.name }))
+        await route.fulfill({ json: { code: 0, data: { versions } } })
+    })
+    await go(page, '/work/flows')
+    await page.getByRole('row').filter({ hasText: '费用报销' }).getByRole('button', { name: '详情' }).click()
+    const d = page.getByRole('dialog', { name: '费用报销' })
+    await d.getByRole('tab', { name: '已发布版本' }).click()
+    await expect.poll(() => reads).toBe(1)
+    await d.getByRole('button', { name: '发布并启用' }).click()
+    await page.getByRole('dialog', { name: '发布并启用' }).getByRole('button', { name: /确定|确认|OK/ }).click()
+    const latest = d.getByText('版本 2 · v2')
+    await expect(latest).toBeVisible()
+    const late = page.waitForResponse('**/workflow/versions*')
+    pending.resolve()
+    await (await late).finished()
+    await expect(latest).toBeVisible()
+})
+
+test('下载附件失败触发并发详情刷新，旧结果不能恢复审批操作', async ({ page }) => {
+    const { order } = await setup(page)
+    order.attachments = ['A', 'B'].map((name) => ({ uuid: name, name, mime_type: 'text/plain', size: 1 }))
+    const pending = Promise.withResolvers<void>()
+    const downloads = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    let reads = 0
+    let started = 0
+    await page.route('**/work-order/attachment*', async (route) => {
+        await downloads[started++].promise
+        await route.fulfill({ status: 500, body: 'failed' })
+    })
+    await page.route('**/work-order/detail*', async (route) => {
+        const current = ++reads
+        if (current === 2) await pending.promise
+        const data = current < 3 ? order : { ...order, title: '已完成的工单', status: 3, version: 4, allowed_actions: [] }
+        await route.fulfill({ json: { code: 0, data } })
+    })
+    await go(page, '/work/orders?id=21')
+    const detail = page.getByRole('dialog', { name: '工单详情' })
+    await detail.getByRole('button', { name: 'A', exact: true }).click()
+    await detail.getByRole('button', { name: 'B', exact: true }).click()
+    await expect.poll(() => started).toBe(2)
+    downloads[0].resolve()
+    await expect.poll(() => reads).toBe(2)
+    downloads[1].resolve()
+    await expect(detail.getByText('已完成的工单')).toBeVisible()
+    const late = page.waitForResponse('**/work-order/detail*')
+    pending.resolve()
+    await (await late).finished()
+    await expect(detail.getByText('已完成的工单')).toBeVisible()
+    await expect(detail.getByRole('button', { name: '通过', exact: true })).toHaveCount(0)
+})
+
+test('工单办理提交期间禁用整个编辑区，完成后恢复', async ({ page }) => {
+    await setup(page)
+    const pending = Promise.withResolvers<void>()
+    await page.route('**/work-order/approve', async (route) => {
+        await pending.promise
+        await route.fallback()
+    })
+    await go(page, '/work/orders?id=21')
+    const detail = page.getByRole('dialog', { name: '工单详情' })
+    await detail.getByRole('button', { name: '通过', exact: true }).click()
+    const comment = detail.locator('textarea')
+    await comment.fill('审批意见')
+    const posted = page.waitForRequest('**/work-order/approve')
+    await detail.getByRole('button', { name: '确认', exact: true }).click()
+    await posted
+    await expect(comment).toBeDisabled()
+    await expect(detail.locator('fieldset.drawer-content')).toHaveAttribute('inert', '')
+    pending.resolve()
+    await expect(comment).toHaveCount(0)
+    await expect(detail.locator('fieldset.drawer-content')).not.toHaveAttribute('inert', '')
 })

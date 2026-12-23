@@ -1,3 +1,4 @@
+import { useDialogSession } from '@/composables/useDialogSession'
 import { ref, computed, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
@@ -13,6 +14,7 @@ export function useFileFolder(options?: { onSelectFolder?: (folderId: number | s
     const folderTree = ref<SystemFileFolder[]>([])
     const selectedFolderId = ref<number | string | null>(null)
     const showFolderDialog = ref(false)
+    const captureFolderSession = useDialogSession(showFolderDialog)
     const folderSubmitting = ref(false)
     const folderForm = reactive<{ parent_id?: number | string | null; name: string }>({
         parent_id: null,
@@ -93,6 +95,14 @@ export function useFileFolder(options?: { onSelectFolder?: (folderId: number | s
         options?.onSelectFolder?.(selectedFolderId.value)
     }
 
+    // 删除成功后、重载目录树前，旧路径仍能判断级联删除是否包含当前目录。
+    const clearDeletedFolder = (id: number | string) => {
+        if (selectedFolderId.value === null) return false
+        if (String(selectedFolderId.value) !== String(id) && !folderPath.value.some((folder) => String(folder.id) === String(id))) return false
+        selectedFolderId.value = null
+        return true
+    }
+
     const openCreateFolderDialog = (folder?: SystemFileFolder) => {
         folderForm.parent_id = folder?.id ?? selectedFolderId.value
         folderForm.name = ''
@@ -100,6 +110,7 @@ export function useFileFolder(options?: { onSelectFolder?: (folderId: number | s
     }
 
     const submitFolderDialog = async () => {
+        const isCurrent = captureFolderSession()
         if (folderSubmitting.value) return
         if (!folderForm.name.trim()) {
             ElMessage.warning(t('system.file.folderNameRequired'))
@@ -109,7 +120,7 @@ export function useFileFolder(options?: { onSelectFolder?: (folderId: number | s
         try {
             await addSystemFileFolder({ name: folderForm.name.trim(), parent_id: normalizeFolderId(folderForm.parent_id) })
             ElMessage.success(t('common.result.addSuccess'))
-            showFolderDialog.value = false
+            if (isCurrent()) showFolderDialog.value = false
             await loadFolderTree()
         } catch (error) {
             Logger.error('保存文件目录失败:', error)
@@ -130,6 +141,7 @@ export function useFileFolder(options?: { onSelectFolder?: (folderId: number | s
         folderPath,
         loadFolderTree,
         handleFolderSelect,
+        clearDeletedFolder,
         openCreateFolderDialog,
         submitFolderDialog,
         normalizeFolderId,

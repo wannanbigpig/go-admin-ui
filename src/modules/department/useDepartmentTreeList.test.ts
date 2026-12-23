@@ -26,6 +26,19 @@ describe('department list and descendants', () => {
         const page = useDepartmentTreeList(null); await page.getList()
         expect(page.getChildrenIds(2)).toEqual([2, 3])
     })
+    it('表单刷新保留已查询的部门名，重置后不恢复历史条件', async () => {
+        fetchList.mockResolvedValue([])
+        const page = useDepartmentTreeList(null)
+        page.queryWhere.name = '已查询'
+        await page.handleSearch()
+        page.queryWhere.name = '草稿'
+        await page.refreshList()
+        expect(fetchList).toHaveBeenLastCalledWith({ name: '已查询' }, false)
+        expect(page.queryWhere.name).toBe('草稿')
+        await page.handleReset()
+        await page.refreshList()
+        expect(fetchList).toHaveBeenLastCalledWith({ name: '' }, false)
+    })
     it('preserves depth-first order and mixed IDs across duplicate links, cycles, and list refreshes', async () => {
         fetchList
             .mockResolvedValueOnce([dept('10', 0), dept(20, '10'), dept('30', 20), dept(10, '30'), dept('40', '10'), dept('20', '40'), dept(50, 20), dept(60, 0)])

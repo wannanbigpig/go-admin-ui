@@ -1,3 +1,4 @@
+import type { CascaderProps } from 'element-plus'
 import type { Menu } from '@/types/menu'
 import { LOCALE_OPTIONS } from '@/locales'
 
@@ -10,7 +11,7 @@ export function createEmptyTitleI18n(): Record<string, string> {
     }, {})
 }
 
-export function createMenuForm(): Menu {
+export function createMenuForm(): Menu & { title_i18n: Record<string, string> } {
     return {
         id: 0,
         pid: 0,
@@ -42,7 +43,7 @@ export const MENU_TYPE = {
     DIRECTORY: 1,
     MENU: 2,
     BUTTON: 3,
-}
+} as const
 
 export const MENU_OPERATION_TYPE = {
     ADD: 1,
@@ -72,4 +73,4 @@ export const MENU_CASCADER_PROPS = {
     value: 'id',
     emitPath: false,
     disabled: 'disabled',
-}
+} satisfies CascaderProps

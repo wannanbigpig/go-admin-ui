@@ -47,7 +47,7 @@
 
                     <div class="login-form">
                         <el-alert v-if="loginError" class="login-error" type="error" :title="loginError" :closable="false" show-icon />
-                        <el-tabs v-if="smsLoginEnabled" v-model="loginMode" class="login-mode-tabs" stretch>
+                        <el-tabs v-if="smsLoginEnabled" :model-value="loginMode" class="login-mode-tabs" stretch @update:model-value="setLoginMode">
                             <el-tab-pane :label="t('login.modes.password')" name="password" />
                             <el-tab-pane :label="t('login.modes.sms')" name="sms" />
                         </el-tabs>
@@ -185,7 +185,7 @@
 import { USERNAME_MIN_LENGTH, USERNAME_MAX_LENGTH, USERNAME_PATTERN, PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from '@/modules/auth/validation'
 import { fetchCaptcha, fetchLoginOptions, sendLoginSmsCode } from '@/modules/auth/service'
 import { useAuthStore } from '@/stores/auth'
-import { ElMessage, type FormInstance } from 'element-plus'
+import { ElMessage, type FormInstance, type TabPaneName } from 'element-plus'
 import router from '@/router'
 import { Logger } from '@/utils/logger'
 import { normalizeRedirectPath } from '@/utils/redirect'
@@ -218,6 +218,10 @@ const loginShellRef = ref<HTMLDivElement>()
 const authStore = useAuthStore()
 const settingStore = useSettingStore()
 const { t } = useI18n()
+
+const setLoginMode = (mode: TabPaneName) => {
+    if (mode === 'password' || mode === 'sms') loginMode.value = mode
+}
 
 const THEME_MODE = {
     LIGHT: 'light' as ThemeMode,

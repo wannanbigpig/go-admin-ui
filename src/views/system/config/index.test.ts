@@ -134,7 +134,7 @@ describe('system config permission tabs', () => {
         const wrapper = mountPage()
         await flushPromises()
 
-        expect(wrapper.findAll('.tab-pane').map((item) => item.attributes('data-name'))).toEqual(['normal'])
+        expect(wrapper.findAll('.tab-pane').map((item) => item.attributes('data-name'))).toEqual(['normal', 'session'])
         expect(wrapper.find('[data-testid="normal-panel"]').exists()).toBe(true)
         expect(wrapper.get('[data-testid="normal-panel"]').element.closest('.tab-pane')?.getAttribute('data-name')).toBe('normal')
         expect(mocks.getList).toHaveBeenCalledTimes(1)

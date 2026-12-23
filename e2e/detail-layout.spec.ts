@@ -158,14 +158,15 @@ for (const width of [1440, 390]) {
             fileRoute.handler = (params: unknown) => ({ ...original(params), references, reference_count: references.length })
             const runRoute = find('/v1/task/run/list')
             const row = {
-                ...runRoute.handler().data[0],
+                ...runRoute.handler().list[0],
                 source_id: source,
                 status: 4,
                 can_retry: true,
                 error_message: '导出服务暂不可用，请稍后重试',
             }
-            runRoute.pattern = /^\/v1\/task\/run\/(?:list|detail|events)$/
-            runRoute.handler = (params: { id?: number; run_id?: number } = {}) => (params.id ? row : params.run_id ? [] : { total: 1, data: [row] })
+            runRoute.handler = () => ({ total: 1, data: [row] })
+            find('/v1/task/run/detail').handler = () => row
+            find('/v1/task/run/events').handler = () => []
         }, longSource)
 
         await navigate(page, '/system/file')
@@ -181,7 +182,14 @@ for (const width of [1440, 390]) {
         await expect(fileDrawer).toBeHidden()
 
         await navigate(page, '/task/center?tab=run')
-        await page.getByRole('tabpanel', { name: '执行记录', exact: true }).getByRole('button', { name: '详情', exact: true }).first().click()
+        const runs = page.getByRole('tabpanel', { name: '执行记录', exact: true })
+        if (width === 390) {
+            await runs.getByRole('button', { name: '更多', exact: true }).first().click()
+            await expect(page.getByRole('menuitem', { name: '取消', exact: true })).toBeDisabled()
+            await page.getByRole('menuitem', { name: '详情', exact: true }).click()
+        } else {
+            await runs.getByRole('button', { name: '详情', exact: true }).first().click()
+        }
         const runDrawer = page.getByRole('dialog', { name: '执行记录详情' })
         await expect(runDrawer.getByText(longSource, { exact: true })).toBeVisible()
         const retry = runDrawer.getByRole('button', { name: '重试', exact: true })
@@ -202,7 +210,12 @@ for (const width of [1440, 390]) {
 
         await navigate(page, '/my-exports')
         await expect(page.getByRole('textbox', { name: '导出编号', exact: true })).toBeVisible()
-        await page.getByRole('button', { name: '详情', exact: true }).first().click()
+        if (width === 390) {
+            await page.getByRole('button', { name: '更多', exact: true }).first().click()
+            await page.getByRole('menuitem', { name: '详情', exact: true }).click()
+        } else {
+            await page.getByRole('button', { name: '详情', exact: true }).first().click()
+        }
         const exportDrawer = page.getByRole('dialog', { name: '导出记录详情' })
         await expect(exportDrawer.getByText('导出编号', { exact: true })).toBeVisible()
         await expect(exportDrawer.locator('code')).toContainText('cf70a3fa')

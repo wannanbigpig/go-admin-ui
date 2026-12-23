@@ -1,51 +1,73 @@
 import type { MockRoute } from '../index'
+import { mockPage, mockParams } from '../helpers'
+import type { AdminUser } from '@/types/adminUser'
+import { bindMockRoles, findMockRow, mockProfile } from './auth'
 
-// 简单的管理员列表模拟数据
-const adminUserList = Array.from({ length: 20 }, (_, i) => ({
-    id: i + 1,
-    username: `admin${i + 1}`,
-    nickname: `管理员 ${i + 1}`,
-    avatar: '',
-    role_ids: [],
-    is_super_admin: i === 0 ? 1 : 0,
-    dept_id: 1,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-}))
+export const adminUserList = [
+    mockProfile,
+    ...Array.from({ length: 19 }, (_, i) => ({
+        id: i + 2,
+        username: `admin${i + 2}`,
+        nickname: `管理员 ${i + 2}`,
+        avatar: '',
+        status: 1,
+        role_list: i === 0 ? [1] : [],
+        is_super_admin: 0,
+        dept_id: mockProfile.dept_id,
+        departments: mockProfile.departments,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+    })),
+] satisfies AdminUser[]
 
 export const adminUserMock: MockRoute[] = [
     {
         pattern: /^\/v1\/admin-user\/list$/,
         method: 'GET',
-        handler: (params: unknown) => {
-            const p = (params || {}) as { [key: string]: unknown }
-            const page = Number((p['page'] as string) || '1')
-            const pageSize = Number((p['pageSize'] as string) || '10')
-            const start = (page - 1) * pageSize
-            const end = start + pageSize
-            return {
-                total: adminUserList.length,
-                list: adminUserList.slice(start, end),
+        handler: (params) => {
+            const query = mockParams(params)
+            const username = String(query.username ?? '')
+                .trim()
+                .toLowerCase()
+            const rows = adminUserList.filter(
+                (user) => user.username.toLowerCase().includes(username) && (query.status == null || user.status === Number(query.status)) && (query.dept_id == null || user.dept_id === Number(query.dept_id))
+            )
+            const page = mockPage<AdminUser>(rows, query)
+            for (const user of page.list) {
+                if (!user.email) continue
+                const [name, domain] = user.email.split('@')
+                user.email = Array.from(name).slice(0, 2).join('') + '***' + (domain ? '@' + domain : '')
             }
+            return page
+        },
+    },
+    {
+        pattern: /^\/v1\/admin-user\/get-full-email$/,
+        method: 'GET',
+        handler: (params) => {
+            const user = findMockRow<AdminUser>(adminUserList, mockParams(params).id)
+            return { email: user.email ?? '' }
         },
     },
     {
         pattern: /^\/v1\/admin-user\/options$/,
         method: 'GET',
-        handler: (params: unknown) => {
-            const p = (params || {}) as { [key: string]: unknown }
-            const keyword = ((p['keyword'] as string) || '').toLowerCase()
+        handler: (params) => {
+            const keyword = String(mockParams(params).keyword ?? '')
+                .trim()
+                .toLowerCase()
             return adminUserList.filter((u) => u.username.toLowerCase().includes(keyword) || u.nickname.toLowerCase().includes(keyword)).map((u) => ({ id: u.id, username: u.username, nickname: u.nickname }))
         },
     },
     {
-        pattern: /^\/v1\/admin-user\/get$/,
+        pattern: /^\/v1\/admin-user\/detail$/,
         method: 'GET',
-        handler: (params: unknown) => {
-            const p = (params || {}) as { [key: string]: unknown }
-            const id = Number(p['id'] as string)
-            return adminUserList.find((u) => u.id === id) || null
-        },
+        handler: (params) => structuredClone(findMockRow(adminUserList, mockParams(params).id)),
+    },
+    {
+        pattern: /^\/v1\/admin-user\/bind-role$/,
+        method: 'POST',
+        handler: (data) => bindMockRoles(adminUserList, 'user_id', data),
     },
     {
         pattern: /^\/v1\/product\/list$/,

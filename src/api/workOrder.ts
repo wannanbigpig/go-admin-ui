@@ -1,4 +1,4 @@
-import { get, post, request } from '@/utils/request'
+import { get, post, request, requestFileBlob } from '@/utils/request'
 import type { PageData, PageParams } from '@/types/common'
 import type { FlowDefinition, FlowField, WorkOption } from './workflow'
 
@@ -99,4 +99,4 @@ export function uploadOrderFile(file: File, signal?: AbortSignal) {
     data.set('file', file)
     return request<WorkFile>(base + 'upload', 'POST', { data, signal })
 }
-export const readOrderFile = (id: number, uuid: string) => request<Blob>(base + 'attachment', 'GET', { params: { id, uuid }, responseType: 'blob', rawBlob: true })
+export const readOrderFile = (id: number, uuid: string) => requestFileBlob(base + 'attachment', { params: { id, uuid } })

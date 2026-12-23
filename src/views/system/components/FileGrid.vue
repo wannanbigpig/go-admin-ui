@@ -3,7 +3,7 @@
         class="file-grid-view"
         :class="{
             'is-empty': !files.length && (!folders.length || selectedCategory !== 'all'),
-            'has-selection': selectedFiles.length > 0,
+            'has-selection': hasSelection,
         }"
     >
         <!-- Folders first -->
@@ -15,7 +15,7 @@
                 :class="{ 'is-selected': isFolderSelected(folder), 'is-drop-target': isDropTarget(folder), 'is-dragging': isDraggedFolder(folder) }"
                 role="button"
                 tabindex="0"
-                draggable="true"
+                :draggable="canUpdate"
                 @click="handleFolderClick(folder)"
                 @dblclick="emit('folder-click', folder)"
                 @dragstart="handleFolderDragStart($event, folder)"
@@ -24,12 +24,12 @@
                 @dragover="handleFolderDragOver($event, folder)"
                 @dragleave="handleFolderDragLeave($event, folder)"
                 @drop="handleFolderDrop($event, folder)"
-                @keydown.enter="emit('folder-click', folder)"
-                @keydown.space.prevent="toggleFolderSelection(folder)"
-                @contextmenu.prevent.stop="openContextMenu($event, 'folder', folder)"
+                @keydown.enter.self="emit('folder-click', folder)"
+                @keydown.space.self.prevent="toggleFolderSelection(folder)"
+                @contextmenu.prevent.stop="openContextMenu($event, { type: 'folder', item: folder })"
             >
-                <div class="item-checkbox" @click.stop>
-                    <el-checkbox :model-value="isFolderSelected(folder)" @change="toggleFolderSelection(folder)" />
+                <div v-if="canSelect" class="item-checkbox" @click.stop @dblclick.stop>
+                    <el-checkbox :aria-label="folder.name" :model-value="isFolderSelected(folder)" @change="toggleFolderSelection(folder)" />
                 </div>
                 <div class="item-icon-box">
                     <div class="folder-icon">
@@ -38,22 +38,22 @@
                 </div>
                 <div class="item-name" :title="folder.name">{{ folder.name }}</div>
 
-                <!-- Hover actions (Dropdown) -->
-                <div class="item-actions" @click.stop>
-                    <el-dropdown trigger="click" @command="(cmd: string) => handleFolderCommand(cmd, folder)">
-                        <div class="action-btn">
+                <div v-if="folderActions.length" class="item-actions" @click.stop="closeContextMenu" @dblclick.stop>
+                    <el-dropdown trigger="click" @command="(cmd: string) => handleCommand(cmd, { type: 'folder', item: folder })">
+                        <button type="button" class="action-btn" :aria-label="t('layout.more') + ' ' + folder.name">
                             <el-icon><MoreFilled /></el-icon>
-                        </div>
+                        </button>
                         <template #dropdown>
                             <el-dropdown-menu>
-                                <el-dropdown-item command="rename">
-                                    <el-icon><Edit /></el-icon>{{ t('common.actions.rename') }}
-                                </el-dropdown-item>
-                                <el-dropdown-item command="move">
-                                    <el-icon><Rank /></el-icon>{{ t('system.file.moveFolder') }}
-                                </el-dropdown-item>
-                                <el-dropdown-item command="delete" divided class="text-danger">
-                                    <el-icon><Delete /></el-icon>{{ t('common.actions.delete') }}
+                                <el-dropdown-item
+                                    v-for="(action, index) in folderActions"
+                                    :key="action.command"
+                                    :command="action.command"
+                                    :disabled="isDisabled(action.command, { type: 'folder', item: folder })"
+                                    :divided="action.command === 'delete' && index > 0"
+                                    :class="{ 'text-danger': action.command === 'delete' }"
+                                >
+                                    <el-icon><component :is="action.icon" /></el-icon>{{ action.label }}
                                 </el-dropdown-item>
                             </el-dropdown-menu>
                         </template>
@@ -70,17 +70,17 @@
             :class="{ 'is-selected': isFileSelected(file), 'is-dragging': isDraggedFile(file) }"
             role="button"
             tabindex="0"
-            draggable="true"
-            @click="handleFileClick($event, file)"
+            :draggable="canUpdate"
+            @click="handleFileClick(file)"
             @dragstart="handleFileDragStart($event, file)"
             @dragend="handleDragEnd"
-            @keydown.enter="handleFileClick($event, file)"
-            @keydown.space.prevent="toggleFileSelection(file)"
-            @contextmenu.prevent.stop="openContextMenu($event, 'file', file)"
+            @keydown.enter.self="handleFileClick(file)"
+            @keydown.space.self.prevent="toggleFileSelection(file)"
+            @contextmenu.prevent.stop="openContextMenu($event, { type: 'file', item: file })"
         >
             <!-- Checkbox -->
-            <div class="item-checkbox" @click.stop>
-                <el-checkbox :model-value="isFileSelected(file)" @change="toggleFileSelection(file)" />
+            <div v-if="canSelect" class="item-checkbox" @click.stop @dblclick.stop>
+                <el-checkbox :aria-label="file.origin_name" :model-value="isFileSelected(file)" @change="toggleFileSelection(file)" />
             </div>
 
             <div class="item-icon-box">
@@ -99,25 +99,22 @@
             <div class="item-name" :title="file.origin_name">{{ file.origin_name }}</div>
             <div class="item-size">{{ formatFileSize(file.size) }}</div>
 
-            <!-- Hover actions (Dropdown) -->
-            <div class="item-actions" @click.stop>
-                <el-dropdown trigger="click" @command="(cmd: string) => handleFileCommand(cmd, file)">
-                    <div class="action-btn">
+            <div v-if="fileActions.length" class="item-actions" @click.stop="closeContextMenu" @dblclick.stop>
+                <el-dropdown trigger="click" @command="(cmd: string) => handleCommand(cmd, { type: 'file', item: file })">
+                    <button type="button" class="action-btn" :aria-label="t('layout.more') + ' ' + file.origin_name">
                         <el-icon><MoreFilled /></el-icon>
-                    </div>
+                    </button>
                     <template #dropdown>
                         <el-dropdown-menu>
-                            <el-dropdown-item command="detail">
-                                <el-icon><InfoFilled /></el-icon>{{ t('common.actions.detail') }}
-                            </el-dropdown-item>
-                            <el-dropdown-item command="rename">
-                                <el-icon><Edit /></el-icon>{{ t('common.actions.rename') }}
-                            </el-dropdown-item>
-                            <el-dropdown-item command="move">
-                                <el-icon><Rank /></el-icon>{{ t('system.file.batchMove') }}
-                            </el-dropdown-item>
-                            <el-dropdown-item command="delete" divided class="text-danger">
-                                <el-icon><Delete /></el-icon>{{ t('common.actions.delete') }}
+                            <el-dropdown-item
+                                v-for="(action, index) in fileActions"
+                                :key="action.command"
+                                :command="action.command"
+                                :disabled="isDisabled(action.command, { type: 'file', item: file })"
+                                :divided="action.command === 'delete' && index > 0"
+                                :class="{ 'text-danger': action.command === 'delete' }"
+                            >
+                                <el-icon><component :is="action.icon" /></el-icon>{{ action.label }}
                             </el-dropdown-item>
                         </el-dropdown-menu>
                     </template>
@@ -129,39 +126,26 @@
 
         <!-- Custom Context Menu -->
         <teleport to="body">
-            <div v-if="contextMenu.show" class="context-menu-popover" :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }">
-                <div v-if="contextMenu.type === 'folder'" class="context-menu-group">
-                    <div class="context-menu-item" @click="handleFolderCommand('rename', contextMenu.item)">
-                        <el-icon><Edit /></el-icon>
-                        <span>{{ t('common.actions.rename') }}</span>
-                    </div>
-                    <div class="context-menu-item" @click="handleFolderCommand('move', contextMenu.item)">
-                        <el-icon><Rank /></el-icon>
-                        <span>{{ t('system.file.moveFolder') }}</span>
-                    </div>
-                    <div class="context-menu-item danger" @click="handleFolderCommand('delete', contextMenu.item)">
-                        <el-icon><Delete /></el-icon>
-                        <span>{{ t('common.actions.delete') }}</span>
-                    </div>
-                </div>
-                <div v-else class="context-menu-group">
-                    <div class="context-menu-item" @click="handleFileCommand('detail', contextMenu.item)">
-                        <el-icon><InfoFilled /></el-icon>
-                        <span>{{ t('common.actions.detail') }}</span>
-                    </div>
-                    <div class="context-menu-item" @click="handleFileCommand('rename', contextMenu.item)">
-                        <el-icon><Edit /></el-icon>
-                        <span>{{ t('common.actions.rename') }}</span>
-                    </div>
-                    <div class="context-menu-item" @click="handleFileCommand('move', contextMenu.item)">
-                        <el-icon><Rank /></el-icon>
-                        <span>{{ t('system.file.batchMove') }}</span>
-                    </div>
-                    <div class="context-menu-item danger" @click="handleFileCommand('delete', contextMenu.item)">
-                        <el-icon><Delete /></el-icon>
-                        <span>{{ t('common.actions.delete') }}</span>
-                    </div>
-                </div>
+            <div
+                v-if="contextMenu && contextActions.length"
+                ref="contextPanel"
+                class="context-menu-popover"
+                tabindex="-1"
+                :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
+                @keydown.esc.stop="dismissContextMenu"
+            >
+                <button
+                    v-for="action in contextActions"
+                    :key="action.command"
+                    type="button"
+                    class="context-menu-item"
+                    :class="{ danger: action.command === 'delete' }"
+                    :disabled="isDisabled(action.command, contextMenu.target)"
+                    @click="handleCommand(action.command, contextMenu.target)"
+                >
+                    <el-icon><component :is="action.icon" /></el-icon>
+                    <span>{{ action.label }}</span>
+                </button>
             </div>
         </teleport>
     </div>
@@ -169,7 +153,7 @@
 
 <script setup lang="ts">
 import { FileKind } from '@/constants/businessEnums'
-import { computed, reactive, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, shallowRef, onMounted, onBeforeUnmount, nextTick, ref, useTemplateRef, type Component } from 'vue'
 import { FolderOpened, Document, Picture, MoreFilled, Edit, Rank, Delete, InfoFilled } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { formatFileSize } from '@/utils/helper'
@@ -185,6 +169,10 @@ interface Props {
     folders: SystemFileFolder[]
     selectedCategory: string
     selectedFiles?: FileOperationItem[]
+    canDetail: boolean
+    canUpdate: boolean
+    canDelete: boolean
+    isOperationPending?: (item: Pick<SystemFile, 'id' | 'item_type'>) => boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -214,7 +202,9 @@ const getItemType = (item: FileOperationItem) => (item.item_type === 'folder' ? 
 
 const getItemKey = (type: 'folder' | 'file', id: number | string) => `${type}-${id}`
 const getOperationItemKey = (item: FileOperationItem) => getItemKey(getItemType(item), item.id)
-const selectedItemKeys = computed(() => new Set(props.selectedFiles.map(getOperationItemKey)))
+const canSelect = computed(() => props.canUpdate || props.canDelete)
+const hasSelection = computed(() => canSelect.value && props.selectedFiles.length > 0)
+const selectedItemKeys = computed(() => new Set(hasSelection.value ? props.selectedFiles.map(getOperationItemKey) : []))
 
 const toFolderSelectionItem = (folder: SystemFileFolder): FileOperationItem => ({
     ...folder,
@@ -241,6 +231,7 @@ const dragOverFolderId = ref<number | string | null>(null)
 
 // 切换选择
 const toggleItemSelection = (item: FileOperationItem) => {
+    if (!canSelect.value) return
     const key = getOperationItemKey(item)
     const index = props.selectedFiles.findIndex((selected) => getOperationItemKey(selected) === key)
     const newSelection = [...props.selectedFiles]
@@ -273,7 +264,7 @@ const isDraggedFolder = (folder: SystemFileFolder) => {
 }
 
 const canDropToFolder = (folder: SystemFileFolder) => {
-    if (draggingItems.value.length === 0) return false
+    if (!props.canUpdate || draggingItems.value.length === 0) return false
     return !isDraggedFolder(folder)
 }
 
@@ -282,6 +273,10 @@ const isDropTarget = (folder: SystemFileFolder) => {
 }
 
 const handleDragStart = (event: DragEvent, item: FileOperationItem) => {
+    if (!props.canUpdate) {
+        event.preventDefault()
+        return
+    }
     draggingItems.value = getDraggedItems(item)
     dragOverFolderId.value = null
     event.dataTransfer?.setData(RESOURCE_DRAG_MIME, JSON.stringify(draggingItems.value.map((dragItem) => ({ id: dragItem.id, item_type: getItemType(dragItem) }))))
@@ -348,73 +343,80 @@ const handleDragEnd = () => {
 }
 
 // 点击卡片
-const handleFileClick = (event: MouseEvent | KeyboardEvent, file: SystemFile) => {
-    if (props.selectedFiles.length > 0) {
+const handleFileClick = (file: SystemFile) => {
+    if (hasSelection.value) {
         toggleFileSelection(file)
-    } else {
+    } else if (props.canDetail) {
         emit('file-click', file)
     }
 }
 
 const handleFolderClick = (folder: SystemFileFolder) => {
-    if (props.selectedFiles.length > 0) {
+    if (hasSelection.value) {
         toggleFolderSelection(folder)
     }
 }
 
-// 下拉菜单操作
-const handleFolderCommand = (command: string, folder: SystemFile | SystemFileFolder | null) => {
-    if (folder) {
-        emit('folder-command', { command, folder: folder as SystemFileFolder })
+// 更多和右键菜单共用操作定义，命令执行前再次检查当前权限。
+type GridTarget = { type: 'folder'; item: SystemFileFolder } | { type: 'file'; item: SystemFile }
+type GridAction = { command: 'detail' | 'rename' | 'move' | 'delete'; label: string; icon: Component }
+
+const actionsFor = (type: GridTarget['type']) => {
+    const actions: GridAction[] = []
+    if (type === 'file' && props.canDetail) actions.push({ command: 'detail', label: t('common.actions.detail'), icon: InfoFilled })
+    if (props.canUpdate) {
+        actions.push({ command: 'rename', label: t(type === 'folder' ? 'system.file.renameFolder' : 'system.file.renameFile'), icon: Edit })
+        actions.push({ command: 'move', label: t(type === 'folder' ? 'system.file.moveFolder' : 'system.file.moveFile'), icon: Rank })
+    }
+    if (props.canDelete) actions.push({ command: 'delete', label: t('common.actions.delete'), icon: Delete })
+    return actions
+}
+
+const fileActions = computed(() => actionsFor('file'))
+const folderActions = computed(() => actionsFor('folder'))
+const menuActions = (type: GridTarget['type']) => type === 'file' ? fileActions.value : folderActions.value
+const isDisabled = (command: string, target: GridTarget) => command === 'delete' && props.isOperationPending?.({ id: target.item.id, item_type: target.type })
+const handleCommand = (command: string, target: GridTarget) => {
+    if (!menuActions(target.type).some((action) => action.command === command) || isDisabled(command, target)) return
+    if (target.type === 'folder') {
+        emit('folder-command', { command, folder: target.item })
+    } else if (command === 'detail') {
+        emit('file-click', target.item)
+    } else if (command === 'rename') {
+        emit('rename-file', target.item)
+    } else if (command === 'delete') {
+        emit('delete-file', target.item)
+    } else if (command === 'move') {
+        emit('move-file', target.item)
     }
 }
 
-const handleFileCommand = (command: string, file: SystemFile | SystemFileFolder | null) => {
-    if (file) {
-        const targetFile = file as SystemFile
-        if (command === 'detail') {
-            emit('file-click', targetFile)
-        } else if (command === 'rename') {
-            emit('rename-file', targetFile)
-        } else if (command === 'delete') {
-            emit('delete-file', targetFile)
-        } else if (command === 'move') {
-            emit('move-file', targetFile)
-        }
-    }
-}
-
-// 右键菜单管理
-const contextMenu = reactive({
-    show: false,
-    x: 0,
-    y: 0,
-    type: 'file' as 'file' | 'folder',
-    item: null as SystemFile | SystemFileFolder | null,
-})
-
-const openContextMenu = (e: MouseEvent | KeyboardEvent, type: 'file' | 'folder', item: SystemFile | SystemFileFolder) => {
-    contextMenu.show = true
-    contextMenu.type = type
-    contextMenu.item = item
-    if ('clientX' in e && (e.clientX || e.clientY)) {
-        contextMenu.x = e.clientX
-        contextMenu.y = e.clientY
-    } else {
-        const target = e.target as HTMLElement
-        if (target) {
-            const rect = target.getBoundingClientRect()
-            contextMenu.x = rect.left + rect.width / 2
-            contextMenu.y = rect.top + rect.height / 2
-        } else {
-            contextMenu.x = 100
-            contextMenu.y = 100
-        }
-    }
-}
+const contextPanel = useTemplateRef<HTMLElement>('contextPanel')
+const contextMenu = shallowRef<{ x: number; y: number; target: GridTarget; trigger: HTMLElement }>()
+const contextActions = computed(() => contextMenu.value ? menuActions(contextMenu.value.target.type) : [])
 
 const closeContextMenu = () => {
-    contextMenu.show = false
+    contextMenu.value = undefined
+}
+
+const dismissContextMenu = () => {
+    contextMenu.value?.trigger.focus()
+    closeContextMenu()
+}
+
+const openContextMenu = async (event: MouseEvent, target: GridTarget) => {
+    const trigger = event.currentTarget
+    if (!(trigger instanceof HTMLElement) || !menuActions(target.type).length) return closeContextMenu()
+    let { clientX: x, clientY: y } = event
+    if (!x && !y) {
+        const rect = trigger.getBoundingClientRect()
+        x = rect.left + rect.width / 2
+        y = rect.top + rect.height / 2
+    }
+    contextMenu.value = { x, y, target, trigger }
+    await nextTick()
+    const panel = contextPanel.value
+    if (panel) (panel.querySelector<HTMLButtonElement>('button:enabled') ?? panel).focus()
 }
 
 onMounted(() => {
@@ -463,10 +465,11 @@ onBeforeUnmount(() => {
         border-color: var(--el-color-primary-light-7);
         transform: translateY(-2px);
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+    }
 
-        .item-actions {
-            opacity: 1;
-        }
+    &:hover .item-actions,
+    &:focus-within .item-actions {
+        opacity: 1;
     }
 
     &:focus-visible {
@@ -505,6 +508,7 @@ onBeforeUnmount(() => {
     }
 
     // !important 用于覆盖 .has-selection 提升后的特定性（0,3,0 > 当前 0,2,1）
+    &:focus-within .item-checkbox,
     &:hover .item-checkbox,
     &.is-selected .item-checkbox {
         opacity: 1 !important;
@@ -547,6 +551,9 @@ onBeforeUnmount(() => {
         z-index: 9;
 
         .action-btn {
+            border: 0;
+            padding: 0;
+            cursor: pointer;
             width: 24px;
             height: 24px;
             border-radius: var(--xl-radius-sm);
@@ -554,9 +561,13 @@ onBeforeUnmount(() => {
             align-items: center;
             justify-content: center;
             color: var(--el-text-color-regular);
-            background: rgba(0, 0, 0, 0.04);
+            background: var(--el-fill-color);
             transition: all 0.2s;
 
+            &:focus-visible {
+                outline: 2px solid var(--el-color-primary);
+                outline-offset: 2px;
+            }
             &:hover {
                 background: var(--el-color-primary);
                 color: #fff;
@@ -653,6 +664,9 @@ onBeforeUnmount(() => {
 }
 
 .context-menu-item {
+    background: transparent;
+    border: 0;
+    font-family: inherit;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -663,7 +677,16 @@ onBeforeUnmount(() => {
     border-radius: var(--xl-radius-md);
     transition: all 0.15s ease;
 
-    &:hover {
+    &:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--el-color-primary);
+    }
+
+    &:enabled:hover {
         background: var(--el-color-primary-light-9);
         color: var(--el-color-primary);
 
@@ -674,7 +697,7 @@ onBeforeUnmount(() => {
 
     &.danger {
         color: var(--el-color-danger);
-        &:hover {
+        &:enabled:hover {
             background: var(--el-color-danger-light-9);
             color: var(--el-color-danger);
 

@@ -10,7 +10,7 @@
             </button>
             <el-button v-if="selectedItems.length" class="file-picker-clear" size="small" link type="danger" @click="clearSelection">{{ t('common.actions.reset') }}</el-button>
         </slot>
-        <input ref="uploadInputRef" class="file-picker-input" type="file" :multiple="multiple" :accept="accept" @change="handleUploadInputChange" />
+        <input v-if="canUpload" ref="uploadInputRef" class="file-picker-input" type="file" :multiple="multiple" :accept="accept" @change="handleUploadInputChange" />
 
         <el-dialog v-model="showDialog" :title="t('filePicker.title')" width="880px" append-to-body @open="handleDialogOpen">
             <div class="file-picker-dialog">
@@ -30,7 +30,7 @@
                     <div class="file-picker-toolbar">
                         <el-input v-model.trim="query.origin_name" :placeholder="t('system.file.originNamePlaceholder')" clearable @keyup.enter="reloadList" />
                         <el-button type="primary" :loading="loading" @click="reloadList">{{ t('common.actions.search') }}</el-button>
-                        <el-button @click="triggerUpload">{{ t(uploadButtonTextKey) }}</el-button>
+                        <el-button v-if="canUpload" @click="triggerUpload">{{ t(uploadButtonTextKey) }}</el-button>
                         <div v-if="showImageViewToggle" class="file-picker-view-toggle">
                             <el-button-group>
                                 <el-button :type="viewMode === 'grid' ? 'primary' : ''" @click="setViewMode('grid')">
@@ -45,7 +45,12 @@
                         </div>
                     </div>
                     <div
+                        v-if="canUpload"
                         class="file-picker-dropzone"
+                        role="button"
+                        tabindex="0"
+                        @keydown.enter.prevent="triggerUpload"
+                        @keydown.space.prevent="triggerUpload"
                         :class="{ 'is-dragging': isDraggingUpload }"
                         @dragenter.prevent="handleUploadDragEnter"
                         @dragover.prevent="handleUploadDragOver"
@@ -66,7 +71,7 @@
                             <div v-if="task.error" class="file-picker-upload-error">{{ task.error }}</div>
                         </div>
                     </div>
-                    <div v-if="viewMode === 'grid'" v-loading="loading" class="file-picker-grid">
+                    <div v-if="viewMode === 'grid'" v-loading="loading" :inert="loading || undefined" class="file-picker-grid">
                         <button
                             v-for="row in fileList"
                             :key="row.id"
@@ -94,7 +99,7 @@
                         v-else
                         ref="tableRef"
                         v-loading="loading"
-                        :data="fileList"
+                        :data="loading ? [] : fileList"
                         row-key="id"
                         height="300"
                         highlight-current-row
@@ -104,7 +109,8 @@
                         @row-click="handleRowClick"
                         @row-dblclick="handleRowDblClick"
                     >
-                        <el-table-column v-if="multiple" type="selection" width="48" />
+                        <el-table-column v-if="multiple" type="selection" width="48" reserve-selection />
+                        <!-- @vue-generic {SystemFile} -->
                         <el-table-column :label="t('system.file.originName')" min-width="240" show-overflow-tooltip>
                             <template #default="{ row }">
                                 <div class="file-picker-name">
@@ -115,10 +121,16 @@
                             </template>
                         </el-table-column>
                         <el-table-column prop="uuid" :label="t('system.file.uuid')" min-width="220" show-overflow-tooltip />
+                        <!-- @vue-generic {SystemFile} -->
                         <el-table-column :label="t('system.file.size')" width="110" align="right">
                             <template #default="{ row }">{{ formatFileSize(row.size) }}</template>
                         </el-table-column>
                     </el-table>
+                    <div v-if="offPageSelection.length" class="file-picker-pending">
+                        <el-tag v-for="row in offPageSelection" :key="row.id" closable @close="removePendingRow(row)">
+                            {{ row.display_name || row.origin_name || row.uuid }}
+                        </el-tag>
+                    </div>
                     <el-pagination
                         class="file-picker-pagination"
                         layout="total, prev, pager, next"
@@ -131,7 +143,7 @@
             </div>
             <template #footer>
                 <el-button @click="showDialog = false">{{ t('common.actions.cancel') }}</el-button>
-                <el-button type="primary" :disabled="selectedRows.length === 0" @click="confirmSelection">{{ t('common.actions.confirm') }}</el-button>
+                <el-button type="primary" :disabled="!canConfirm" @click="confirmSelection">{{ t('common.actions.confirm') }}</el-button>
             </template>
         </el-dialog>
     </div>
@@ -143,7 +155,9 @@ import { computed, reactive, ref, watch, onUnmounted } from 'vue'
 import { Check, List, Menu } from '@element-plus/icons-vue'
 import { ElMessage, type TableInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
+import { hasPermission } from '@/utils/auth'
 import { fetchSystemFileFolderTree, fetchSystemFileList } from '@/modules/system/service'
+import { useDialogSession } from '@/composables/useDialogSession'
 import { useFileUpload, type UploadTaskStatus } from '@/composables/useFileUpload'
 import AuthenticatedFileImage from '@/views/system/components/AuthenticatedFileImage.vue'
 import { Logger } from '@/utils/logger'
@@ -198,12 +212,14 @@ let uploadTimer: number | undefined
 const acceptsImage = () => props.accept.split(',').some((item) => item.trim().startsWith('image/'))
 
 const { t } = useI18n()
+const canUpload = computed(() => hasPermission('file:create', true))
 const pickerMode = computed<FilePickerMode>(() => {
     if (props.multiple) return 'multi-file'
     return acceptsImage() ? 'single-image' : 'single-file'
 })
 const showImageViewToggle = computed(() => pickerMode.value === 'single-image')
 const showDialog = ref(false)
+const captureDialogSession = useDialogSession(showDialog)
 const loading = ref(false)
 const folderLoading = ref(false)
 const tableRef = ref<TableInstance>()
@@ -212,8 +228,12 @@ const fileList = ref<SystemFile[]>([])
 const folderTree = ref<SystemFileFolder[]>([])
 const selectedRows = ref<SystemFile[]>([])
 const selectedItems = ref<FilePickerValue[]>([])
+const uploadedIds = new Set<string>()
 const selectedFolderId = ref<number | string | null>(props.folderId)
 const { uploadTasks, createUploadTask, runUploadQueue, clearTasks } = useFileUpload()
+const uploadPending = ref(false)
+const canConfirm = computed(() => showDialog.value && !uploadPending.value && !loading.value && selectedRows.value.length > 0)
+const offPageSelection = computed(() => selectedRows.value.filter((row) => !fileList.value.some((file) => matchesPickerValue(file, row))))
 const isDraggingUpload = ref(false)
 const viewMode = ref<FilePickerViewMode>(pickerMode.value === 'single-image' ? 'grid' : 'list')
 const query = reactive({
@@ -272,21 +292,33 @@ const matchesPickerValue = (file: SystemFile, item: FilePickerValue) => {
     return false
 }
 
-const syncSelectedRowsWithCurrentPage = () => {
-    if (selectedItems.value.length === 0) {
-        selectedRows.value = []
-        return
+const selectRows = (rows: SystemFile[]) => {
+    if (props.multiple) {
+        rows.forEach((row) => tableRef.value?.toggleRowSelection(row, true))
+    } else {
+        selectedRows.value = rows.slice(0, 1)
     }
+}
 
-    const matchedRows = fileList.value.filter((file) => selectedItems.value.some((item) => matchesPickerValue(file, item)))
-    selectedRows.value = props.multiple ? matchedRows : matchedRows.slice(0, 1)
+const syncSelectedRowsWithCurrentPage = (afterUpload = false) => {
+    // 翻页、筛选只保留本次上传且仍勾选的文件。上传后的原页刷新还需恢复已有勾选。
+    const pending = selectedRows.value.filter((row) => uploadedIds.has(String(row.id)))
+    const items = afterUpload ? selectedRows.value : selectedItems.value
+    const matched = fileList.value.filter((file) => items.some((item) => matchesPickerValue(file, item)))
+    tableRef.value?.clearSelection()
+    selectRows([...pending, ...matched])
+}
+
+const removePendingRow = (row: SystemFile) => {
+    if (props.multiple) tableRef.value?.toggleRowSelection(row, false)
+    else selectedRows.value = []
 }
 
 watch(
     () => props.modelValue,
     (value) => {
         selectedItems.value = normalizeValue(value)
-        syncSelectedRowsWithCurrentPage()
+        if (showDialog.value) syncSelectedRowsWithCurrentPage()
     },
     { immediate: true }
 )
@@ -326,27 +358,33 @@ const openDialog = () => {
 }
 
 const handleDialogOpen = async () => {
+    const isCurrent = captureDialogSession()
     clearTasks()
+    uploadedIds.clear()
+    selectedItems.value = normalizeValue(props.modelValue)
+    tableRef.value?.clearSelection()
     selectedRows.value = []
     pagination.per_page = getPageSize()
-    await loadFolders()
-    await loadList()
-}
+    // 初始列表与目录独立加载，避免慢目录返回后再次刷新用户刚选中的结果。
+    fileList.value = []
+    void loadList()
 
-const loadFolders = async () => {
     folderLoading.value = true
     try {
-        folderTree.value = await fetchSystemFileFolderTree()
+        const folders = await fetchSystemFileFolderTree()
+        if (!isCurrent()) return
+        folderTree.value = folders
     } catch (error) {
+        if (!isCurrent()) return
         Logger.error('加载文件目录失败:', error)
         folderTree.value = []
     } finally {
-        folderLoading.value = false
+        if (isCurrent()) folderLoading.value = false
     }
 }
 
 let listRequest = 0
-const loadList = async () => {
+const loadList = async (afterUpload = false) => {
     const request = ++listRequest
     loading.value = true
     try {
@@ -361,13 +399,13 @@ const loadList = async () => {
         if (request !== listRequest) return
         fileList.value = result.list
         pagination.total = result.total
-        syncSelectedRowsWithCurrentPage()
+        syncSelectedRowsWithCurrentPage(afterUpload)
     } catch (error) {
         if (request !== listRequest) return
         Logger.error('加载文件选择列表失败:', error)
         fileList.value = []
         pagination.total = 0
-        selectedRows.value = []
+        syncSelectedRowsWithCurrentPage()
     } finally {
         if (request === listRequest) {
             loading.value = false
@@ -382,7 +420,6 @@ const reloadList = () => {
 
 const handleFolderSelect = (folder: FolderTreeNode) => {
     selectedFolderId.value = folder.id === ROOT_FOLDER_KEY || folder.id === undefined ? null : folder.id
-    selectedRows.value = []
     reloadList()
 }
 
@@ -397,7 +434,7 @@ const handleSelectionChange = (selection: SystemFile[]) => {
     }
 }
 
-const isFileSelected = (row: SystemFile) => selectedRows.value.some((item) => item.id === row.id)
+const isFileSelected = (row: SystemFile) => selectedRows.value.some((item) => matchesPickerValue(row, item))
 
 const handleRowClick = (row: SystemFile) => {
     if (!props.multiple) {
@@ -429,15 +466,15 @@ const getTableRowClassName = ({ row }: { row: SystemFile }) => {
 
 const emitSelection = (items: FilePickerValue[]) => {
     selectedItems.value = items
-    syncSelectedRowsWithCurrentPage()
     const value = props.multiple ? items : items[0] || null
     emit('update:modelValue', props.multiple ? items : items[0]?.uuid || items[0]?.url || null)
     emit('change', value)
 }
 
 const confirmSelection = () => {
-    emitSelection(selectedRows.value.map(toPickerValue))
+    if (!canConfirm.value) return
     showDialog.value = false
+    emitSelection(selectedRows.value.map(toPickerValue))
 }
 
 const clearSelection = () => {
@@ -449,8 +486,15 @@ const setViewMode = (mode: FilePickerViewMode) => {
     viewMode.value = mode
 }
 
+const canStartUpload = () => {
+    if (!showDialog.value || !canUpload.value) return false
+    if (!uploadPending.value) return true
+    ElMessage.warning(t('system.file.uploadInProgress'))
+    return false
+}
+
 const triggerUpload = () => {
-    uploadInputRef.value?.click()
+    if (canStartUpload()) uploadInputRef.value?.click()
 }
 
 const getUploadTaskStatusLabel = (status: UploadTaskStatus) => {
@@ -513,6 +557,7 @@ const validateUploadFile = (file: File) => {
 }
 
 const uploadFilesInQueue = async (files: File[]) => {
+    if (!files.length || !canStartUpload()) return
     const validFiles = files.filter(validateUploadFile)
     if (validFiles.length === 0) return
 
@@ -531,18 +576,26 @@ const uploadFilesInQueue = async (files: File[]) => {
     uploadTasks.value = currentTasks
     const batch = uploadTasks.value
     const uploaded: SystemFile[] = []
-    await runUploadQueue(uploadTasks.value, {
-        folderId: selectedFolderId.value,
-        driver: props.driver,
-        onResult: (result) => {
-            if (result) uploaded.push(result as SystemFile)
-        },
-    })
-    if (uploadTasks.value !== batch) return
+    // 启动新队列会取消上一批，直到整批登记结束前都要阻止重复上传和提前确认。
+    uploadPending.value = true
+    try {
+        await runUploadQueue(batch, {
+            folderId: selectedFolderId.value,
+            driver: props.driver,
+            onResult: (result) => {
+                if (result) uploaded.push(result as SystemFile)
+            },
+        })
+    } finally {
+        if (uploadTasks.value === batch) uploadPending.value = false
+    }
+    if (uploadTasks.value !== batch || !showDialog.value) return
     if (uploaded.length > 0) {
-        emitSelection(props.multiple ? uploaded.map(toPickerValue) : [toPickerValue(uploaded[0])])
+        // 上传只改变本次弹窗的待选项，确认后才通知正文或附件列表。
+        uploaded.forEach((row) => uploadedIds.add(String(row.id)))
+        selectRows(uploaded)
         ElMessage.success(t('common.result.uploadSuccess'))
-        if (showDialog.value) await loadList()
+        await loadList(true)
     }
     if (uploadTasks.value.every((task) => task.status === 'success' || task.status === 'reuse')) {
         uploadTimer = window.setTimeout(() => {
@@ -604,6 +657,7 @@ watch(showDialog, (val) => {
     if (!val) {
         listRequest++
         loading.value = false
+        uploadPending.value = false
         clearTasks()
     }
 })
@@ -891,6 +945,13 @@ onUnmounted(() => {
     justify-content: center;
     font-size: 10px;
     color: var(--el-color-primary);
+}
+
+.file-picker-pending {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
 }
 
 .file-picker-pagination {

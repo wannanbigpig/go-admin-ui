@@ -1,3 +1,5 @@
+/// <reference types="node" />
+import { createRequire } from 'node:module'
 import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,13 +23,13 @@ vi.mock('@/modules/system/service', () => ({
     updateStorageConfig: mocks.updateConfig,
     testStorageConnection: mocks.testConfig,
 }))
-vi.mock('@/utils/logger', () => ({ Logger: { error: vi.fn() } }))
+vi.mock('@/utils/logger', () => ({ Logger: { error: vi.fn(), warn: vi.fn() } }))
 vi.mock('@/utils/auth', () => ({ hasPermission: () => true }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn() } }))
 
 import StorageConfigPanel from './StorageConfigPanel.vue'
 import type { StorageConfig } from '@/types/system'
-import { registerStorageProviderForm } from './storageProviders/registry'
+import { createRegisteredStorageProviderDefaults, registerStorageProviderForm } from './storageProviders/registry'
 
 const ActionButtonStub = defineComponent({ name: 'XlActionButton', template: '<button />' })
 const SlotStub = defineComponent({ template: '<div><slot /></div>' })
@@ -70,7 +72,7 @@ const mountPanel = () =>
                 ElCol: SlotStub,
                 ElDivider: SlotStub,
                 ElAlert: SlotStub,
-                ElRadioGroup: SlotStub,
+                ElRadioGroup: { name: 'ElRadioGroup', props: ['modelValue'], emits: ['update:modelValue'], template: '<div><slot /></div>' },
                 ElRadioButton: SlotStub,
                 ElInput: InputStub,
                 ElInputNumber: true,
@@ -81,6 +83,20 @@ const mountPanel = () =>
         },
     })
 
+const mountRealPanel = async () => {
+    // Node 下使用 CJS 入口，让 Element Plus 能正确构造 async-validator。
+    const { default: ElementPlus }: typeof import('element-plus') = createRequire(import.meta.url)('element-plus')
+    const { validateFormSafely } = await vi.importActual<typeof import('@/modules/shared/form')>('@/modules/shared/form')
+    mocks.validateForm.mockImplementation(validateFormSafely)
+    return mount(StorageConfigPanel, {
+        global: {
+            plugins: [ElementPlus],
+            directives: { permission: () => undefined },
+            stubs: { XlActionButton: ActionButtonStub, IAntDesignEyeOutlined: true, IAntDesignEyeInvisibleOutlined: true, IEpLoading: true },
+        },
+    })
+}
+
 describe('storage config panel', () => {
     beforeEach(() => {
         vi.clearAllMocks()
@@ -88,6 +104,109 @@ describe('storage config panel', () => {
         mocks.updateConfig.mockResolvedValue(undefined)
         mocks.testConfig.mockResolvedValue({ success: true })
         mocks.validateForm.mockResolvedValue(true)
+    })
+
+    it('validates storage integers before testing or saving and keeps explicit zeroes', async () => {
+        const wrapper = await mountRealPanel()
+        try {
+            await flushPromises()
+            const vm = wrapper.vm as unknown as { handleSave: () => Promise<void>; handleTest: () => Promise<void> }
+            const [ttl, size, days] = wrapper.findAll('.el-input-number input')
+            await ttl.setValue('4294967296')
+            await size.setValue('0.5')
+            await days.setValue('')
+            await vm.handleTest()
+            await vm.handleSave()
+            expect(mocks.testConfig).not.toHaveBeenCalled()
+            expect(mocks.updateConfig).not.toHaveBeenCalled()
+            expect(wrapper.findAll('.el-form-item.is-error')).toHaveLength(3)
+            await ttl.setValue('')
+            await size.setValue('4294967296')
+            await days.setValue('1.5')
+            await vm.handleSave()
+            expect(wrapper.findAll('.el-form-item.is-error')).toHaveLength(3)
+            await ttl.setValue('-1')
+            await size.setValue('-1')
+            await days.setValue('-1')
+            await vm.handleSave()
+            expect(mocks.updateConfig).not.toHaveBeenCalled()
+            expect(wrapper.findAll('.el-form-item.is-error')).toHaveLength(3)
+            await ttl.setValue('4294967295')
+            await size.setValue('4294967295')
+            await days.setValue('9007199254740992')
+            await days.trigger('change')
+            await vm.handleSave()
+            expect(mocks.updateConfig).not.toHaveBeenCalled()
+            expect(wrapper.findAll('.el-form-item.is-error')).toHaveLength(1)
+            await days.setValue('3000000')
+            await vm.handleTest()
+            expect(mocks.testConfig).not.toHaveBeenCalled()
+            expect(wrapper.findAll('.el-form-item.is-error')).toHaveLength(1)
+            await days.setValue('7')
+            await vm.handleTest()
+            expect(mocks.testConfig).toHaveBeenCalledOnce()
+            await ttl.setValue('0')
+            await size.setValue('0')
+            await days.setValue('0')
+            await vm.handleSave()
+            expect(mocks.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ config: expect.objectContaining({ signed_url_ttl_seconds: 0, max_file_size_mb: 0, export_temp_file_ttl_days: 0 }) }))
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('locks the panel including provider fields from validation through save and releases it after failure', async () => {
+        const validation = Promise.withResolvers<boolean>()
+        const save = Promise.withResolvers<never>()
+        mocks.validateForm.mockReturnValueOnce(validation.promise)
+        mocks.updateConfig.mockReturnValueOnce(save.promise)
+        const wrapper = await mountRealPanel()
+        try {
+            await flushPromises()
+            const vm = wrapper.vm as unknown as { handleSave: () => Promise<void>; handleTest: () => Promise<void>; toggleActiveProviderSecret: () => void }
+            const field = wrapper.get<HTMLInputElement>('input[type="password"]')
+            const first = vm.handleSave()
+            await flushPromises()
+            expect(field.element.disabled).toBe(true)
+            await vm.handleTest()
+            await vm.handleSave()
+            expect(mocks.validateForm).toHaveBeenCalledOnce()
+            validation.resolve(true)
+            await flushPromises()
+            expect(mocks.updateConfig).toHaveBeenCalledOnce()
+            expect(wrapper.get<HTMLInputElement>('.el-input-number input').element.disabled).toBe(true)
+            vm.toggleActiveProviderSecret()
+            expect(mocks.fetchSecret).not.toHaveBeenCalled()
+            save.reject(new Error('save failed'))
+            await first
+            expect(field.element.disabled).toBe(false)
+            expect(mocks.fetchConfig).toHaveBeenCalledOnce()
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('rejects a late provider field response after the user edits the field or saves and reloads', async () => {
+        const wrapper = mountPanel()
+        await flushPromises()
+        const vm = wrapper.vm as unknown as { formData: StorageConfig; handleSave: () => Promise<void>; toggleActiveProviderSecret: () => void }
+        const first = Promise.withResolvers<string>()
+        mocks.fetchSecret.mockReturnValueOnce(first.promise)
+        vm.toggleActiveProviderSecret()
+        vm.formData.config.aliyun_oss.access_key_secret = 'edited'
+        first.resolve('stale')
+        await flushPromises()
+        expect(vm.formData.config.aliyun_oss.access_key_secret).toBe('edited')
+
+        const next = Promise.withResolvers<string>()
+        mocks.fetchSecret.mockReturnValueOnce(next.promise)
+        vm.toggleActiveProviderSecret()
+        await vm.handleSave()
+        expect(mocks.fetchConfig).toHaveBeenCalledTimes(2)
+        next.resolve('late')
+        await flushPromises()
+        expect(vm.formData.config.aliyun_oss.access_key_secret).toBe(baseConfig.config.aliyun_oss.access_key_secret)
+        wrapper.unmount()
     })
 
     it('blocks save and test after initial load failure until retry succeeds', async () => {
@@ -105,6 +224,20 @@ describe('storage config panel', () => {
         await flushPromises()
         await vm.handleSave()
         expect(mocks.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ active_driver: baseConfig.active_driver }))
+        wrapper.unmount()
+    })
+
+    it('accepts a driver from the available options and ignores unrelated radio values', async () => {
+        const wrapper = mountPanel()
+        await flushPromises()
+        const radios = wrapper.getComponent({ name: 'ElRadioGroup' })
+        expect(radios.props('modelValue')).toBe('aliyun_oss')
+        radios.vm.$emit('update:modelValue', 'local')
+        await flushPromises()
+        expect(radios.props('modelValue')).toBe('local')
+        radios.vm.$emit('update:modelValue', false)
+        await flushPromises()
+        expect(radios.props('modelValue')).toBe('local')
         wrapper.unmount()
     })
 
@@ -137,6 +270,10 @@ describe('storage config panel', () => {
             createDefaultConfig: () => ({ endpoint: '', region: '' }),
         })
         try {
+            const defaults = createRegisteredStorageProviderDefaults()
+            expect(defaults.local.base_path).toBe('')
+            expect(defaults.aliyun_oss.force_path_style).toBe(false)
+            expect(defaults.example_s3).toEqual({ endpoint: '', region: '' })
             const customConfig = structuredClone(baseConfig)
             customConfig.active_driver = 'example_s3'
             customConfig.config.example_s3 = { endpoint: 'https://s3.example.com', region: 'test-1', custom_option: true }

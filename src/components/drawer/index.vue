@@ -4,7 +4,9 @@
             <h4 :id="titleId" :class="titleClass">{{ title }}</h4>
         </template>
         <template #default>
-            <slot />
+            <fieldset class="drawer-content" :disabled="isSubmitting" :inert="isSubmitting || undefined">
+                <slot />
+            </fieldset>
         </template>
         <template #footer>
             <slot name="footer">
@@ -70,7 +72,7 @@ const resolvedSize = computed<string | number>(() => {
 const { t } = useI18n()
 
 // ==================== 响应式数据 ====================
-const model = defineModel<boolean>()
+const model = defineModel<boolean>({ default: false })
 
 // ==================== 方法 ====================
 const handleReset = () => {
@@ -110,6 +112,10 @@ const handleConfirm = async () => {
 </script>
 
 <style lang="scss" scoped>
+.drawer-content {
+    display: contents;
+}
+
 .drawer-footer {
     display: flex;
     justify-content: flex-end;

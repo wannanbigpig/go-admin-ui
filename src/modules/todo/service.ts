@@ -32,13 +32,13 @@ export const submitTodoGroupCreate = (name: string) => todoApi.createTodoGroup(n
 export const submitTodoGroupRename = (id: number, name: string) => todoApi.renameTodoGroup(id, name)
 export const submitTodoGroupDelete = (id: number) => todoApi.deleteTodoGroup(id)
 export const submitTodoGroupMove = (id: number | string, groupID: number) => todoApi.moveTodoGroup(id, groupID)
-export const fetchTodoReminderPreference = async () =>
-    normalizeDetailData<TodoReminderPreference>(await todoApi.getTodoReminderPreference(), {
-        in_app_enabled: true,
-        sms_enabled: false,
-        sms_available: false,
-        lead_minutes: 1440,
-    })
+export const fetchTodoReminderPreference = async () => {
+    const value = normalizeDetailData<TodoReminderPreference | null>(await todoApi.getTodoReminderPreference(), null)
+    if (!value || typeof value.in_app_enabled !== 'boolean' || typeof value.sms_enabled !== 'boolean' || typeof value.sms_available !== 'boolean' || !Number.isInteger(value.lead_minutes)) {
+        throw new Error('Invalid todo reminder preference')
+    }
+    return value
+}
 export const submitTodoReminderPreference = (data: TodoReminderPreferencePayload) => todoApi.updateTodoReminderPreference(data)
 export const submitTodoCreate = (data: TodoWritePayload) => todoApi.createTodo(data)
 export const submitTodoUpdate = (data: TodoWritePayload & { id: number | string }) => todoApi.updateTodo(data)

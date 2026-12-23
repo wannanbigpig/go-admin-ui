@@ -6,17 +6,14 @@
                 <xl-action-button v-permission="'role:add'" code="role:add" :show-icon="false" type="primary" @click="openCreateDrawer" />
             </template>
             <template #operation>
-                <el-table-column width="180" :label="t('common.labels.operation')" align="center" fixed="right">
-                    <template #default="scope">
-                        <xl-action-buttons :buttons="actionButtons" :scope="scope" :maxVisibleButtons="3" />
-                    </template>
-                </el-table-column>
+                <!-- @vue-generic {Role} -->
+                <xl-action-column :width="180" :buttons="actionButtons" :max-visible-buttons="3" />
             </template>
         </xl-pro-table>
 
         <!-- 编辑抽屉 -->
         <xl-drawer v-model="showDrawer" :title="formTitle" :formRef="formDataRef" :onConfirm="editConfirmSubmit" :isSubmitting="isSubmitting" :loading="detailLoading" :onReset="resetEditForm" size="md">
-            <el-form v-loading="detailLoading" ref="formDataRef" size="default" :model="formData" label-width="auto" :key="currentIndex ?? 0">
+            <el-form v-loading="detailLoading" ref="formDataRef" size="default" :model="formData" label-position="top" :key="currentIndex ?? 0">
                 <el-row :gutter="20">
                     <el-col :span="12">
                         <el-form-item :label="t('permission.role.name')" prop="name" :rules="[{ required: true, message: t('validation.role.nameInputRequired'), trigger: 'blur' }]">
@@ -31,8 +28,8 @@
                 </el-row>
                 <el-row :gutter="20">
                     <el-col :span="12">
-                        <el-form-item prop="status" :label="t('common.labels.status')">
-                            <el-select v-model="formData.status" :placeholder="t('permission.role.statusPlaceholder')" clearable>
+                        <el-form-item prop="status" :label="t('common.labels.status')" :rules="[{ type: 'number', required: true, message: t('validation.role.statusRequired'), trigger: 'change' }]">
+                            <el-select v-model="formData.status" :placeholder="t('permission.role.statusPlaceholder')">
                                 <el-option :label="t('common.status.enabled')" :value="ROLE_STATUS.NORMAL" />
                                 <el-option :label="t('common.status.disabled')" :value="ROLE_STATUS.DISABLED" />
                             </el-select>
@@ -53,7 +50,7 @@
                     prop="dept_ids"
                     :rules="[{ required: true, type: 'array', min: 1, message: t('validation.role.customDeptRequired'), trigger: 'change' }]"
                 >
-                    <DeptTreeSelect v-model="formData.dept_ids" :placeholder="t('common.placeholders.selectDepartment')" />
+                    <DeptTreeSelect v-model="formData.dept_ids" positive-only :placeholder="t('common.placeholders.selectDepartment')" />
                 </el-form-item>
                 <el-form-item :label="t('permission.role.menuPermission')" prop="menu_list">
                     <div style="width: 100%; border: 1px solid var(--el-border-color); border-radius: 4px; padding: 12px">
@@ -79,7 +76,8 @@
 import PageHeading from '@/components/pageHeading/index.vue'
 import xlProTable from '@/components/proTable/index.vue'
 import xlDrawer from '@/components/drawer/index.vue'
-import xlActionButtons, { type ActionButtonConfig } from '@/components/actionButtons/index.vue'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
+import type { ActionButtonConfig } from '@/components/actionButtons/index.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
 import DeptTreeSelect from '@/components/DeptTreeSelect.vue'
 import { computed, onMounted } from 'vue'
@@ -99,7 +97,7 @@ const updateButtonInfo = getButtonInfoFull('role:update')
 const deleteButtonInfo = getButtonInfoFull('role:delete')
 const { t } = useI18n()
 
-const onSearch = (model: Record<string, unknown>) => {
+const onSearch = (model: Partial<typeof queryWhere>) => {
     Object.assign(queryWhere, model)
     handleSearch()
 }
@@ -172,7 +170,7 @@ onMounted(() => {
     getList()
 })
 
-const columns = computed<ProTableColumns<Role>>(() => [
+const columns = computed<ProTableColumns<Role, typeof queryWhere>>(() => [
     { prop: 'id', sortable: 'custom', align: 'center', h_label: t('common.labels.id'), width: 80 },
     {
         prop: 'name',

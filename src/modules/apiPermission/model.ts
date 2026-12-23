@@ -14,7 +14,6 @@ export interface ApiPermission {
     description: string
     created_at?: string
     updated_at?: string
-    [key: string]: unknown
 }
 
 export interface ApiPermissionUpdatePayload {
@@ -34,7 +33,7 @@ export function toApiPermissionUpdatePayload(permission: ApiPermission): ApiPerm
     }
 }
 
-export function createApiPermissionForm(): Partial<ApiPermission> {
+export function createApiPermissionForm(): ApiPermission {
     return {
         id: 0,
         code: '',

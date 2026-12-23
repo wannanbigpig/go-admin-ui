@@ -77,3 +77,48 @@ it('岗位按角色编码远程搜索，保留已绑定角色的名称与 ID', a
         wrapper.unmount()
     }
 })
+
+it.each([{ id: 2, role_ids: [] }, { id: 1, role_ids: [9, 0] }])('岗位详情归属或角色 ID 异常时不允许绑定 %j', async (data) => {
+    vi.mocked(bindPositionRoles).mockClear()
+    vi.mocked(getPositionDetail).mockResolvedValue({ ...data, name: '编辑岗', code: 'EDITOR', status: 1, remark: '', sort: 0, roles: [role], assigned_user_count: 2 })
+    const wrapper = mount(PositionDrawer, { props: { mode: 'roles', id: 1 }, global: { stubs: { XlDrawer: Drawer, ElSkeleton: true } } })
+    try {
+        await flushPromises()
+        expect(wrapper.emitted('close')).toHaveLength(1)
+        await wrapper.getComponent(Drawer).props('onConfirm')()
+        expect(bindPositionRoles).not.toHaveBeenCalled()
+    } finally {
+        wrapper.unmount()
+    }
+})
+
+it('岗位预览必须与当前岗位及所选角色完全匹配', async () => {
+    vi.mocked(bindPositionRoles).mockClear()
+    const detail = { id: 1, name: '编辑岗', code: 'EDITOR', status: 1, remark: '', sort: 0, roles: [role], role_ids: [9], assigned_user_count: 2 }
+    vi.mocked(getPositionDetail).mockResolvedValue(detail)
+    const wrapper = mount(PositionDrawer, {
+        props: { mode: 'roles', id: 1 },
+        global: { stubs: { XlDrawer: Drawer, RolePreviewPanel: Preview, ElForm: pass, ElFormItem: pass, ElSelect: Select, ElOption: Option, ElSkeleton: true } },
+    })
+    try {
+        await flushPromises()
+        const select = wrapper.getComponent(Select)
+        const drawer = wrapper.getComponent(Drawer)
+        for (const response of [{ ...detail, id: 2, preview_roles: [role] }, { ...detail, preview_roles: [] }, { ...detail, preview_roles: [{ ...role, id: 10 }] }]) {
+            vi.mocked(previewPositionRoles).mockResolvedValueOnce(response)
+            select.vm.$emit('update:modelValue', [9])
+            await flushPromises()
+            expect(drawer.props('loading')).toBe(true)
+            await drawer.props('onConfirm')()
+            expect(bindPositionRoles).not.toHaveBeenCalled()
+        }
+        vi.mocked(previewPositionRoles).mockResolvedValueOnce({ ...detail, preview_roles: [] })
+        select.vm.$emit('update:modelValue', [])
+        await flushPromises()
+        expect(drawer.props('loading')).toBe(false)
+        await drawer.props('onConfirm')()
+        expect(bindPositionRoles).toHaveBeenCalledExactlyOnceWith(1, [])
+    } finally {
+        wrapper.unmount()
+    }
+})

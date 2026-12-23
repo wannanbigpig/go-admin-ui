@@ -75,7 +75,7 @@ views 页面 / 领域组件的加载或操作事件
 
 ### 响应契约
 
-- 后端普通 JSON 外壳包含 `code`、`msg`、`data`、`cost`、`request_id`；`src/types/common.d.ts` 的 `ApiResponse<T>` 当前只声明前三项。页面拿到的是解包后的业务数据，不是 AxiosResponse 或完整后端外壳。
+- 后端普通 JSON 外壳包含 `code`、`msg`、`data`、`cost`、`request_id`；`src/types/common.ts` 的 `ApiResponse<T>` 将 `cost` 和 `request_id` 声明为可选字段。页面拿到的是解包后的业务数据，不是 AxiosResponse 或完整后端外壳。
 - `code=0` 时 request 返回 `normalizeApiData(response.data.data)`；`data.result` 被解包，后端分页 `{ data: rows, total, current_page, per_page }` 转为前端 `PageData<T>`：`{ list, total, page, pageSize }`。
 - 分页请求使用 `page`、`per_page`，页面分页状态使用 `page`、`pageSize`；由 `useListPage` 和 `src/modules/shared/pagination.ts` 同步，不混用请求与返回字段。
 - 领域需要兼容列表或详情结构时复用 `normalizeListData` / `normalizeDetailData`，不要在页面重复写 `res.data.data` 等猜测性解包。

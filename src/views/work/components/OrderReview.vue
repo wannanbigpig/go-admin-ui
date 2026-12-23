@@ -1,5 +1,5 @@
 <template>
-    <xl-drawer :model-value="true" :title="t('work.detail')" size="lg" @update:model-value="emit('close')">
+    <xl-drawer :model-value="true" :is-submitting="sending" :title="t('work.detail')" size="lg" @update:model-value="emit('close')">
         <div v-loading="loading" class="review">
             <template v-if="row">
                 <div class="meta">
@@ -53,11 +53,11 @@
                     <h3>{{ t(`work.action.${choice}`) }}</h3>
                     <el-form label-position="top"
                         ><el-form-item v-if="candidateRequired" :label="t(choice === 'transfer' ? 'work.responsible' : 'work.handler')" required
-                            ><el-select v-model="assignee" :loading="peopleLoading" :placeholder="t(choice === 'transfer' ? 'work.chooseResponsible' : 'work.chooseHandler')" :no-data-text="t('work.noCandidates')" filterable
+                            ><el-select v-model="assignee" :disabled="sending" :loading="peopleLoading" :placeholder="t(choice === 'transfer' ? 'work.chooseResponsible' : 'work.chooseHandler')" :no-data-text="t('work.noCandidates')" filterable
                                 ><el-option v-for="u in users" :key="u.id" :value="u.id" :label="u.name" /></el-select
                         ></el-form-item>
                         <el-form-item v-if="choice !== 'claim'" :label="t(choice === 'transfer' ? 'work.transferReason' : 'work.reason')" :required="reasonRequired"
-                            ><el-input v-model.trim="reason" type="textarea" :rows="2" maxlength="1000" show-word-limit /></el-form-item
+                            ><el-input v-model.trim="reason" :disabled="sending" type="textarea" :rows="2" maxlength="1000" show-word-limit /></el-form-item
                     ></el-form>
                     <el-button :disabled="sending" @click="cancelChoice">{{ t('common.actions.cancel') }}</el-button
                     ><el-button type="primary" :loading="sending" :disabled="(reasonRequired && !reason) || (candidateRequired && !assignee)" @click="perform">{{ t('common.actions.confirm') }}</el-button>
@@ -77,7 +77,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, type TabPaneName } from 'element-plus'
 import xlDrawer from '@/components/drawer/index.vue'
 import { actOnOrder, getOrder, orderCandidates, orderTransferOptions, readOrderFile, transferOrder, type OrderDetail, type OrderAction, type WorkFile } from '@/api/workOrder'
 import type { WorkOption } from '@/api/workflow'
@@ -91,7 +91,7 @@ const { t } = useI18n(),
     { isSubmitting: sending, runWithSubmitLock } = useSubmitLock()
 const row = ref<OrderDetail>(),
     loading = ref(true),
-    tab = ref('request'),
+    tab = ref<TabPaneName>('request'),
     choice = ref<Exclude<OrderAction, 'resubmit'>>(),
     assignee = ref<number>(),
     reason = ref(''),
@@ -113,16 +113,22 @@ const facts = computed(() =>
 )
 const candidateRequired = computed(() => choice.value === 'assign' || choice.value === 'transfer')
 const reasonRequired = computed(() => choice.value === 'reject' || choice.value === 'return' || candidateRequired.value)
+let detailVersion = 0
+let disposed = false
 async function load() {
+    if (disposed) return
+    const request = ++detailVersion
     loading.value = true
     try {
-        row.value = await getOrder(props.id)
+        const detail = await getOrder(props.id)
+        if (request === detailVersion) row.value = detail
     } catch {
+        if (request !== detailVersion) return
         row.value = undefined
         emit('changed')
         emit('close')
     } finally {
-        loading.value = false
+        if (request === detailVersion) loading.value = false
     }
 }
 function cancelChoice() {
@@ -183,11 +189,14 @@ async function download(f: WorkFile) {
     try {
         downloadFileBlob(await readOrderFile(props.id, f.uuid), f.name)
     } catch {
-        await load()
+        // 办理结束时必定重新读取，避免下载失败触发提交前的快照。
+        if (!sending.value) await load()
     }
 }
 onMounted(load)
 onBeforeUnmount(() => {
+    disposed = true
+    detailVersion++
     candidateVersion++
 })
 </script>

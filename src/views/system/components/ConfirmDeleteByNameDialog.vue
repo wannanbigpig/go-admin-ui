@@ -7,6 +7,7 @@
                 <div class="references-title">{{ t('system.file.references') }}</div>
                 <el-table :data="references" border size="small" max-height="200" class="references-table">
                     <el-table-column prop="source_name" :label="t('system.file.referenceSource')" min-width="120" show-overflow-tooltip />
+                    <!-- @vue-generic {SystemFileReference} -->
                     <el-table-column prop="field_name" :label="t('system.file.referenceField')" min-width="140">
                         <template #default="{ row }">
                             <span class="field-label">{{ row.owner_field }}</span>

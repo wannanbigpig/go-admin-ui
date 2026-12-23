@@ -1,5 +1,6 @@
 export default {
     title: '日志管理',
+    detailLoadFailed: '日志详情加载失败',
     request: {
         requestInfo: '请求信息',
         terminalSession: '终端与会话',

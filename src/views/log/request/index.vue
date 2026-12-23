@@ -1,9 +1,9 @@
 <template>
     <div>
         <PageHeading :title="t(isSelfMode ? 'log.request.myTitle' : 'log.request.title')" :description="t(isSelfMode ? 'log.request.myPageDescription' : 'log.request.pageDescription')" />
-        <xl-pro-table :loading="loading" :data="logList" :table-title="tableTitle" :pagination="pagination" @sort-change="handleSortChange">
+        <xl-pro-table :key="mode" :loading="loading" :data="logList" :table-title="tableTitle" :pagination="pagination" @sort-change="handleSortChange">
             <template #search>
-                <el-form class="xl-search-form" ref="queryFormRef" size="default" :model="queryWhere" @submit.prevent="handleSearch" @keydown.enter.prevent="handleSearch">
+                <el-form class="xl-search-form" ref="queryFormRef" size="default" :model="queryWhere" @submit.prevent="handleSearch">
                     <el-row id="searchForm" :gutter="20">
                         <el-col v-if="!isSelfMode" :span="5">
                             <el-form-item :label="t('log.request.requestId')" prop="request_id">
@@ -98,12 +98,12 @@
                                 </el-select>
                             </el-form-item>
                         </el-col>
-                        <el-col :span="8">
+                        <el-col class="xl-search-range" :span="8">
                             <el-form-item :label="t('log.request.createdAt')" prop="dateRange">
                                 <xl-date-range-picker v-model="dateRange" />
                             </el-form-item>
                         </el-col>
-                        <xl-collapsible-search-btn :loading="loading" :maxShow="4" @search="handleSearch" @reset="handleReset" :modelRef="queryFormRef" nodeName="#searchForm > .el-col" />
+                        <xl-collapsible-search-btn :loading="loading" :maxShow="4" @reset="handleReset" :modelRef="queryFormRef" nodeName="#searchForm > .el-col" />
                     </el-row>
                 </el-form>
             </template>
@@ -148,14 +148,12 @@
                         </el-tag>
                     </div>
                 </template>
-                <el-tooltip v-else-if="item.copy" trigger="click" effect="customized" :content="t('common.actions.copySuccess')" placement="left">
-                    <span @click="copyText(String(val))" class="xl-cursor-pointer"> {{ val }}</span>
-                </el-tooltip>
                 <span v-else>
                     {{ val }}
                 </span>
             </template>
             <template #operation>
+                <!-- @vue-generic {RequestLog} -->
                 <el-table-column width="100" :label="t('common.labels.operation')" align="center" fixed="right">
                     <template #default="scope">
                         <xl-action-button v-if="isSelfMode" type="primary" link :show-icon="false" :text="t('common.actions.detail')" @click="openDetailDrawer(scope.row)" />
@@ -167,7 +165,10 @@
 
         <el-drawer v-model="showDetailDrawer" class="xl-detail-drawer" :title="t('log.request.detailTitle')" direction="rtl" size="min(100vw, var(--xl-drawer-lg))" destroy-on-close>
             <div v-loading="detailLoading" :element-loading-text="t('log.request.loadingText')" class="detail-content">
-                <template v-if="currentDetail">
+                <el-alert v-if="detailFailed" type="error" :title="t('log.detailLoadFailed')" :closable="false" show-icon>
+                    <el-button link type="primary" @click="retryDetail">{{ t('common.actions.retry') }}</el-button>
+                </el-alert>
+                <template v-else-if="currentDetail">
                     <DetailHero :title="currentDetail.operation_name || '-'" :subtitle="[adminDetail?.operator_account, currentDetail.created_at].filter(Boolean).join(' · ')">
                         <template #icon>
                             <el-icon><Document /></el-icon>
@@ -271,16 +272,16 @@ import DetailHero from '@/components/detailDrawer/DetailHero.vue'
 import DetailMetrics from '@/components/detailDrawer/DetailMetrics.vue'
 import CodeValue from '@/components/detailDrawer/CodeValue.vue'
 import { Document } from '@element-plus/icons-vue'
+import type { TabPaneName } from 'element-plus'
 import DetailGrid from '@/components/detailGrid/index.vue'
 import DetailItem from '@/components/detailGrid/DetailItem.vue'
 import xlCollapsibleSearchBtn from '@/components/collapsibleSearchBtn/index.vue'
 import xlProTable from '@/components/proTable/index.vue'
 import xlDateRangePicker from '@/components/dateRangePicker/index.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
-import { computed, onMounted, ref, toRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { usePermission } from '@/composables/usePermission'
-import { useClipboard } from '@/composables/useClipboard'
 import { useRequestLogPage } from '@/modules/log/useRequestLogPage'
 import { getAdminUserOptions, type AdminUserOption } from '@/api/adminUser'
 import { normalizeArrayData } from '@/modules/shared/response'
@@ -301,7 +302,6 @@ const mode = toRef(props, 'mode')
 const isSelfMode = computed(() => mode.value === 'self')
 
 const { getButtonInfoFull, checkPermission } = usePermission()
-const { copyText } = useClipboard()
 const detailButtonInfo = getButtonInfoFull('requestLog:detail')
 const { t } = useI18n()
 const route = useRoute()
@@ -328,6 +328,8 @@ const {
     showDetailDrawer,
     currentDetail,
     detailLoading,
+    detailFailed,
+    retryDetail,
     activeCollapse,
     exporting,
     formatJson,
@@ -351,7 +353,7 @@ const handleReset = async () => {
     await resetRequestLogPage()
     queryWhere.scope = isSelfMode.value ? AuditScope.regular : null
 }
-const activeDetailTab = ref('request')
+const activeDetailTab = ref<TabPaneName>('request')
 const requestDataFields = [
     { key: 'request_headers', label: 'log.request.requestHeaders' },
     { key: 'request_query', label: 'log.request.requestQuery' },
@@ -403,20 +405,20 @@ onMounted(async () => {
 
     const initialRequests = [getList()]
     if (!isSelfMode.value) initialRequests.push(remoteSearchOperators(''))
-    await Promise.all(initialRequests)
     if (initialQuery.detailId && (isSelfMode.value || checkPermission('requestLog:detail'))) {
-        await openDetailDrawer({ id: initialQuery.detailId } as RequestLog)
+        initialRequests.push(openDetailDrawer({ id: initialQuery.detailId }))
     }
+    await Promise.all(initialRequests)
 })
 
 watch(mode, async () => {
     // 同一组件在管理员日志与个人日志路由间复用时，先清掉旧权限域数据再重新查询。
-    showDetailDrawer.value = false
-    currentDetail.value = null
+    const version = ++operatorSearchVersion
     logList.value = []
     operatorOptions.value = []
+    operatorLoading.value = false
     await handleReset()
-    if (!isSelfMode.value) await remoteSearchOperators('')
+    if (version === operatorSearchVersion && !isSelfMode.value) await remoteSearchOperators('')
 })
 
 const requestKindValue = computed<number | ''>({
@@ -429,15 +431,23 @@ const requestKindValue = computed<number | ''>({
 // 操作人选择器：远程按账号/昵称搜索管理员，选中后以 user id 作为 operator_id 精确筛选。
 const operatorOptions = ref<AdminUserOption[]>([])
 const operatorLoading = ref(false)
+let operatorSearchVersion = 0
+onBeforeUnmount(() => {
+    operatorSearchVersion++
+})
 const remoteSearchOperators = async (keyword: string) => {
+    if (isSelfMode.value) return
+    const version = ++operatorSearchVersion
     operatorLoading.value = true
     try {
-        operatorOptions.value = normalizeArrayData<AdminUserOption>(await getAdminUserOptions(keyword))
+        const options = await getAdminUserOptions(keyword)
+        if (version === operatorSearchVersion) operatorOptions.value = normalizeArrayData<AdminUserOption>(options)
     } catch (error) {
+        if (version !== operatorSearchVersion) return
         Logger.error('搜索操作人失败:', error)
         operatorOptions.value = []
     } finally {
-        operatorLoading.value = false
+        if (version === operatorSearchVersion) operatorLoading.value = false
     }
 }
 
@@ -496,10 +506,10 @@ const tableTitle = computed(() => {
                 width: 120,
                 customRow: true,
             },
-            { prop: 'self_terminal', h_label: t('log.request.ipTerminal'), minWidth: 200, customRow: true },
-            { prop: 'self_tags', h_label: t('log.request.riskAndChange'), align: 'center', width: 160, customRow: true },
+            { prop: 'self_terminal', virtual: true, h_label: t('log.request.ipTerminal'), minWidth: 200, customRow: true },
+            { prop: 'self_tags', virtual: true, h_label: t('log.request.riskAndChange'), align: 'center', width: 160, customRow: true },
             { prop: 'created_at', h_label: t('log.request.createdAt'), align: 'center', width: 180, sortable: 'custom' },
-        ] as TableColumn<RequestLog>[]
+        ] satisfies TableColumn<RequestLog>[]
     }
 
     return [
@@ -530,7 +540,7 @@ const tableTitle = computed(() => {
                 DELETE: { type: 'danger', text: 'DELETE' },
             },
         },
-        { prop: 'base_url', h_label: t('log.request.route'), minWidth: 200, overflow: true, copy: true, customRow: true },
+        { prop: 'base_url', h_label: t('log.request.route'), minWidth: 200, overflow: true, copy: true },
         {
             prop: 'operation_status',
             h_label: t('log.request.status'),
@@ -558,7 +568,7 @@ const tableTitle = computed(() => {
         },
         { prop: 'execution_time_us', h_label: t('log.request.duration'), align: 'center', width: 220, sortable: 'custom', customRow: true },
         { prop: 'created_at', h_label: t('log.request.createdAt'), align: 'center', width: 160, sortable: 'custom' },
-    ] as TableColumn<RequestLog>[]
+    ] satisfies TableColumn<RequestLog>[]
 })
 </script>
 
@@ -607,6 +617,7 @@ const tableTitle = computed(() => {
 }
 .detail-content {
     min-width: 0;
+    min-height: 120px;
 }
 
 .self-change-summary {

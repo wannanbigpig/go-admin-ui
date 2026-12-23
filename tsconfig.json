@@ -14,11 +14,14 @@
         "skipLibCheck": true,
         "allowJs": true,
         "noEmit": true,
-        "types": ["vite/client"],
+        "types": ["vite/client", "element-plus/global"],
         "paths": {
             "@/*": ["./src/*"]
         }
     },
-    "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue"],
+    "vueCompilerOptions": {
+        "strictTemplates": true
+    },
+    "include": ["auto-imports.d.ts", "components.d.ts", "src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue"],
     "references": [{ "path": "./tsconfig.node.json" }]
 }

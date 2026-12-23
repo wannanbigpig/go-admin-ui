@@ -47,6 +47,12 @@ export default {
     deleteConfirm: '确认删除该手工待办吗？',
     businessReadonly: '业务来源待办需前往对应业务页面处理',
     reminder: {
+        presets: '常用预设',
+        minutesShort: '{count} 分钟',
+        hoursShort: '{count} 小时',
+        oneDay: '1 天 (24h)',
+        daysShort: '{count} 天',
+        loadFailed: '提醒设置加载失败',
         entry: '提醒设置',
         title: '待办到期提醒',
         inApp: '站内提醒',

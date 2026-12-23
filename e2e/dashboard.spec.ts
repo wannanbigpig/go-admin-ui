@@ -1,0 +1,63 @@
+import { expect, test } from '@playwright/test'
+
+test.beforeEach(async ({ page }) => {
+    await page.route('**/admin/**', (route) => route.abort())
+    await page.clock.setFixedTime(new Date(2026, 8, 17, 12))
+    await page.goto('/login')
+    await page.getByPlaceholder('请输入用户名').fill('super_admin')
+    await page.getByPlaceholder('请输入密码').fill('123456')
+    await page.locator('input[name="captcha"]').fill('1234')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await expect(page.locator('.dashboard-chart--trend canvas')).toBeVisible({ timeout: 15_000 })
+})
+
+test('今日概览不受区间筛选影响，趋势切换与 HTTP 状态码筛选不改变失败总数', async ({ page }) => {
+    const today = page.locator('.overview-metrics')
+    const period = page.locator('.diagnostics-heading')
+    const failures = page.locator('.http-failures strong')
+    await expect(today).toContainText('98.5')
+    await expect(period).toContainText('2026-09-11 – 2026-09-17')
+    await expect(failures).toHaveText('17')
+    await page.getByTestId('dashboard-trend-errors').click()
+    await expect(page.locator('.dashboard-chart--trend')).toHaveAccessibleName('错误数 17')
+    await page.getByTestId('dashboard-trend-all').click()
+    await expect(page.locator('.dashboard-chart--trend')).toHaveAccessibleName(/请求量.*错误数.*登录数/)
+    await page.getByRole('button', { name: /^400 ·/ }).click()
+    await expect(page.locator('.error-codes-total strong')).toHaveText('4')
+    await expect(failures).toHaveText('17')
+    await page.getByTestId('dashboard-range-30d').click()
+    await expect(period).toContainText('2026-08-19 – 2026-09-17')
+    await expect(today).toContainText('1,234')
+    await expect(page.locator('.dashboard-chart--latency')).toHaveAccessibleName(/≥ 3s/)
+})
+
+test.describe('窄屏工作台', () => {
+    test.use({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' })
+
+    test('单月面板完整显示，零错误单日切回后依然显示该日的数据', async ({ page }) => {
+        await expect(page.locator('html')).toHaveClass(/dark/)
+        await expect(page.locator('.dashboard-chart--trend canvas')).toBeInViewport({ ratio: 0.9 })
+        await page.getByRole('button', { name: '展开全部' }).click()
+        await expect(page.locator('.welcome-clock')).toBeVisible()
+        await expect(page.locator('.login-meta')).toContainText('127.0.0.1')
+        await page.getByRole('button', { name: '收起', exact: true }).click()
+        await page.getByTestId('dashboard-range-custom').click()
+        for (const index of [0, 1]) {
+            await page.locator('.custom-range input').nth(index).click()
+            const panel = page.locator('.el-date-picker:visible')
+            await expect(panel).toBeInViewport({ ratio: 0.99 })
+            await panel.locator('td.available').filter({ hasText: /^14$/ }).click()
+            await expect(panel).toHaveCount(0)
+        }
+        const values = page.locator('.trend-single strong')
+        await expect(values).toHaveText(['810', '0', '7'])
+        await expect(page.locator('.http-failures strong')).toHaveText('0')
+        await expect(page.getByText('此区间没有 HTTP 错误状态码')).toBeVisible()
+        await page.getByTestId('dashboard-range-7d').click()
+        await expect(page.locator('.http-failures strong')).toHaveText('17')
+        await page.getByTestId('dashboard-range-custom').click()
+        await expect(values).toHaveText(['810', '0', '7'])
+        await expect(page.locator('.diagnostics-heading')).toContainText('2026-09-14')
+        await expect(page.getByText('此区间没有 HTTP 错误状态码')).toBeVisible()
+    })
+})

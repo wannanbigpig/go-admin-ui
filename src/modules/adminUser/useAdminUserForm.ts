@@ -5,18 +5,22 @@ import { ElMessage, type FormInstance } from 'element-plus'
 import { useSubmitLock } from '@/composables/useSubmitLock'
 import { createAdminUserItem, updateAdminUserItem, fetchAdminUserDetail } from '@/modules/adminUser/service'
 import { ADMIN_USER_STATUS, createAdminUserForm, isRootAdminUser } from '@/modules/adminUser/model'
+import { hasInvalidDepartmentBindings, numericDepartmentIds } from '@/modules/department/selection'
 import { validateFormSafely } from '@/modules/shared/form'
-import type { AdminUser } from '@/types/adminUser'
+import type { AdminUser, CreateAdminUserPayload, UpdateAdminUserPayload } from '@/types/adminUser'
 import { translate } from '@/locales'
 
 interface UseAdminUserFormOptions {
+    currentUserId: () => number
     refreshList: () => Promise<void>
 }
 
-export function useAdminUserForm({ refreshList }: UseAdminUserFormOptions) {
+export function useAdminUserForm({ currentUserId, refreshList }: UseAdminUserFormOptions) {
     const showDrawer = ref(false)
     const formDataRef = ref<FormInstance>()
-    const formTitle = ref('')
+    const avatarUploadRef = ref<{ loading: boolean }>()
+    const titleKey = ref('permission.adminUser.addTitle')
+    const formTitle = computed(() => translate(titleKey.value))
     const currentIndex = ref<number | null>(null)
     const { isSubmitting, runWithSubmitLock } = useSubmitLock()
     let detailRequestVersion = 0
@@ -33,12 +37,16 @@ export function useAdminUserForm({ refreshList }: UseAdminUserFormOptions) {
     const isEditMode = computed(() => !!originalFormData.value)
     const isRootAdminEditing = computed(() => isEditMode.value && isRootAdminUser(originalFormData.value))
 
+    const editingSelf = computed(() => isEditMode.value && Number(originalFormData.value?.id) === currentUserId())
+    const canSetPassword = computed(() => !editingSelf.value && !isRootAdminEditing.value)
+
     const getDynamicRules = (id: number | string) => {
         const isEdit = !!id && id !== 0
         const trigger = ['blur', 'change']
 
         return {
             nickname: [{ required: true, message: translate('validation.adminUser.nicknameRequired'), trigger }],
+            status: [{ type: 'number' as const, required: true, message: translate('common.placeholders.selectStatus'), trigger: 'change' }],
             username: [
                 { required: true, message: translate('validation.adminUser.usernameRequired'), trigger },
                 { min: USERNAME_MIN_LENGTH, max: USERNAME_MAX_LENGTH, message: translate('validation.adminUser.usernameLength'), trigger },
@@ -79,52 +87,34 @@ export function useAdminUserForm({ refreshList }: UseAdminUserFormOptions) {
         return false
     }
 
-    const getAddSubmitData = () => {
-        const submitData: Record<string, unknown> = {
-            nickname: formData.nickname,
-            username: formData.username,
-            status: formData.status ?? ADMIN_USER_STATUS.NORMAL,
-            is_super_admin: formData.is_super_admin ?? 0,
-        }
+    const getAddSubmitData = (): CreateAdminUserPayload => ({
+        nickname: formData.nickname,
+        username: formData.username,
+        password: formData.password,
+        status: formData.status,
+        is_super_admin: formData.is_super_admin ?? 0,
+        ...(!isEmptyValue(formData.phone_number) && { phone_number: formData.phone_number }),
+        ...(!isEmptyValue(formData.email) && { email: formData.email }),
+        ...(!isEmptyValue(formData.avatar) && { avatar: formData.avatar }),
+        ...(!isEmptyValue(formData.dept_ids) && { dept_ids: formData.dept_ids }),
+    })
 
-        ;['phone_number', 'email', 'avatar', 'dept_ids', 'password'].forEach((field) => {
-            if (!isEmptyValue(formData[field as keyof typeof formData])) {
-                submitData[field] = formData[field as keyof typeof formData]
-            }
-        })
-
-        return submitData
-    }
-
-    const getEditSubmitData = () => {
-        const submitData: Record<string, unknown> = { id: formData.id }
+    const getEditSubmitData = (): UpdateAdminUserPayload => {
+        const data: UpdateAdminUserPayload = { id: formData.id }
         const original = originalFormData.value
-
-        ;['nickname', 'username', 'status', 'is_super_admin', 'phone_number', 'email', 'avatar'].forEach((field) => {
-            if (formData[field as keyof typeof formData] !== original?.[field as keyof typeof formData]) {
-                submitData[field] = formData[field as keyof typeof formData]
-            }
-        })
-
-        if (isRootAdminEditing.value && submitData.status !== undefined) {
-            delete submitData.status
+        if (formData.nickname !== original?.nickname) data.nickname = formData.nickname
+        if (formData.username !== original?.username) data.username = formData.username
+        if (!isRootAdminEditing.value) {
+            if (formData.status !== original?.status) data.status = formData.status
+            if (formData.is_super_admin !== original?.is_super_admin) data.is_super_admin = formData.is_super_admin
         }
-        if (isRootAdminEditing.value && submitData.is_super_admin !== undefined) {
-            delete submitData.is_super_admin
-        }
-
-        if (!isArrayEqual(formData.dept_ids || [], (originalFormData.value?.dept_ids as number[] | undefined) || [])) {
-            submitData.dept_ids = formData.dept_ids || []
-        }
-
-        if (!isEmptyValue(formData.password)) {
-            submitData.password = formData.password
-        }
-
-        return submitData
+        if (!editingSelf.value && formData.phone_number !== original?.phone_number) data.phone_number = formData.phone_number
+        if (formData.email !== original?.email) data.email = formData.email
+        if (formData.avatar !== original?.avatar) data.avatar = formData.avatar
+        if (!isArrayEqual(formData.dept_ids || [], original?.dept_ids || [])) data.dept_ids = formData.dept_ids || []
+        if (canSetPassword.value && !isEmptyValue(formData.password)) data.password = formData.password
+        return data
     }
-
-    const getSubmitData = () => (isEditMode.value ? getEditSubmitData() : getAddSubmitData())
 
     const resetFormData = () => {
         Object.assign(formData, createAdminUserForm())
@@ -139,16 +129,16 @@ export function useAdminUserForm({ refreshList }: UseAdminUserFormOptions) {
         }
     ) => {
         if (row.departments?.length) {
-            return row.departments.map((dept) => Number(dept.id)).filter((id) => !isNaN(id))
+            return numericDepartmentIds(row.departments.map((dept) => dept.id))
         }
         if (row.dept_ids) {
-            return Array.isArray(row.dept_ids) ? row.dept_ids : []
+            return numericDepartmentIds(row.dept_ids)
         }
         if (row.department_ids) {
-            return Array.isArray(row.department_ids) ? row.department_ids : []
+            return numericDepartmentIds(row.department_ids)
         }
         if (row.department_id != null) {
-            return Array.isArray(row.department_id) ? row.department_id : [row.department_id]
+            return numericDepartmentIds(Array.isArray(row.department_id) ? row.department_id : [row.department_id])
         }
         return []
     }
@@ -169,7 +159,7 @@ export function useAdminUserForm({ refreshList }: UseAdminUserFormOptions) {
         )
     }
 
-    const openEditDrawer = async (type: number, row?: Partial<AdminUser> & Record<string, unknown>, index?: number) => {
+    const openEditDrawer = async (type: number, row?: Partial<AdminUser>, index?: number) => {
         const requestVersion = ++detailRequestVersion
         detailLoading.value = true
         resetFormData()
@@ -183,7 +173,7 @@ export function useAdminUserForm({ refreshList }: UseAdminUserFormOptions) {
                 return
             }
 
-            formTitle.value = translate('permission.adminUser.editTitle')
+            titleKey.value = 'permission.adminUser.editTitle'
             showDrawer.value = true
             try {
                 const userData = await fetchAdminUserDetail(row.id)
@@ -209,7 +199,7 @@ export function useAdminUserForm({ refreshList }: UseAdminUserFormOptions) {
                 return
             }
         } else {
-            formTitle.value = translate('permission.adminUser.addTitle')
+            titleKey.value = 'permission.adminUser.addTitle'
             originalFormData.value = null
         }
 
@@ -223,18 +213,25 @@ export function useAdminUserForm({ refreshList }: UseAdminUserFormOptions) {
     }
 
     const editConfirmSubmit = async () => {
-        if (isSubmitting.value || detailLoading.value) return
+        if (isSubmitting.value || detailLoading.value || avatarUploadRef.value?.loading) return
         const requestVersion = detailRequestVersion
         const wasEditing = isEditMode.value
         const valid = await validateFormSafely(formDataRef.value, translate('permission.adminUser.title'))
-        if (!valid || requestVersion !== detailRequestVersion) return
+        if (!valid || requestVersion !== detailRequestVersion || avatarUploadRef.value?.loading) return
+        if (formData.status !== ADMIN_USER_STATUS.NORMAL && formData.status !== ADMIN_USER_STATUS.DISABLED) return
+
+        // 更新仅提交差异字段。未修改的历史部门不应阻止保存其他资料。
+        const editData = wasEditing ? getEditSubmitData() : null
+        if (hasInvalidDepartmentBindings(editData ? editData.dept_ids : formData.dept_ids)) {
+            ElMessage.warning(translate('validation.department.invalidBinding'))
+            return
+        }
 
         await runWithSubmitLock(async () => {
-            const submitData = getSubmitData()
-            if (wasEditing) {
-                await updateAdminUserItem(submitData)
+            if (editData) {
+                await updateAdminUserItem(editData)
             } else {
-                await createAdminUserItem(submitData)
+                await createAdminUserItem(getAddSubmitData())
             }
 
             // 写成功后先关抽屉+提示，再刷新列表，避免列表刷新把提交按钮卡在"提交中"。
@@ -249,6 +246,7 @@ export function useAdminUserForm({ refreshList }: UseAdminUserFormOptions) {
     return {
         showDrawer,
         formDataRef,
+        avatarUploadRef,
         formTitle,
         currentIndex,
         isSubmitting,
@@ -256,6 +254,8 @@ export function useAdminUserForm({ refreshList }: UseAdminUserFormOptions) {
         formData,
         isEditMode,
         isRootAdminEditing,
+        editingSelf,
+        canSetPassword,
         getDynamicRules,
         openEditDrawer,
         editConfirmSubmit,

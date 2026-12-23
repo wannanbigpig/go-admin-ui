@@ -3,33 +3,15 @@
         <div class="sidebar-section">
             <div class="sidebar-section-title">{{ t('system.file.favorites') }}</div>
             <ul class="sidebar-nav">
-                <li :class="{ active: selectedCategory === 'all' }" @click="emit('select-category', 'all')">
-                    <el-icon><Files /></el-icon>
-                    <span>{{ t('system.file.allFiles') }}</span>
-                </li>
-                <li :class="{ active: selectedCategory === 'image' }" @click="emit('select-category', 'image')">
-                    <el-icon><Picture /></el-icon>
-                    <span>{{ t('system.file.fileTypes.image') }}</span>
-                </li>
-                <li :class="{ active: selectedCategory === 'video' }" @click="emit('select-category', 'video')">
-                    <el-icon><VideoCamera /></el-icon>
-                    <span>{{ t('system.file.fileTypes.video') }}</span>
-                </li>
-                <li :class="{ active: selectedCategory === 'audio' }" @click="emit('select-category', 'audio')">
-                    <el-icon><Headset /></el-icon>
-                    <span>{{ t('system.file.fileTypes.audio') }}</span>
-                </li>
-                <li :class="{ active: selectedCategory === 'document' }" @click="emit('select-category', 'document')">
-                    <el-icon><Document /></el-icon>
-                    <span>{{ t('system.file.fileTypes.document') }}</span>
-                </li>
-                <li :class="{ active: selectedCategory === 'archive' }" @click="emit('select-category', 'archive')">
-                    <el-icon><Files /></el-icon>
-                    <span>{{ t('system.file.fileTypes.archive') }}</span>
-                </li>
-                <li :class="{ active: selectedCategory === 'other' }" @click="emit('select-category', 'other')">
-                    <el-icon><More /></el-icon>
-                    <span>{{ t('system.file.fileTypes.other') }}</span>
+                <li v-for="category in categories" :key="category.value">
+                    <button
+                        type="button"
+                        :aria-current="selectedCategory === category.value ? 'true' : undefined"
+                        @click="emit('select-category', category.value)"
+                    >
+                        <el-icon><component :is="category.icon" /></el-icon>
+                        <span>{{ t(category.label) }}</span>
+                    </button>
                 </li>
             </ul>
         </div>
@@ -37,7 +19,7 @@
         <div class="sidebar-section">
             <div class="sidebar-section-title">
                 <span>{{ t('system.file.folders') }}</span>
-                <el-button v-permission="'file:create'" type="primary" link @click="emit('open-folder-dialog')">
+                <el-button :aria-label="t('system.file.createFolder')" v-if="canUpdate" type="primary" link @click="emit('open-folder-dialog')">
                     <el-icon><Plus /></el-icon>
                 </el-button>
             </div>
@@ -49,15 +31,15 @@
                 :data="folderTree"
                 node-key="id"
                 highlight-current
-                :current-node-key="selectedFolderId"
+                :current-node-key="selectedFolderId ?? undefined"
                 :props="{ label: 'name', children: 'children' }"
                 @node-click="(data: FolderTreeNode) => emit('select-folder', data)"
             >
-                <template #default="{ node, data }">
+                <template #default="{ node, data }: { node: { label: string }; data: FolderTreeNode }">
                     <div
                         class="folder-node-custom"
                         :class="{ 'is-drop-target': isDropTarget(data), 'is-dragging': isDraggedFolder(data) }"
-                        :draggable="!data.isRoot"
+                        :draggable="canUpdate && !data.isRoot"
                         @dragstart="handleFolderDragStart($event, data)"
                         @dragend="handleDragEnd"
                         @dragenter="handleFolderDragEnter($event, data)"
@@ -68,17 +50,19 @@
                         <el-icon><Folder /></el-icon>
                         <span class="folder-name-label">{{ node.label }}</span>
                         <el-dropdown
-                            v-if="!data.isRoot && (hasPermission('file:create') || hasPermission('file:update') || hasPermission('file:delete'))"
+                            v-if="!data.isRoot && (canUpdate || canDelete)"
                             trigger="click"
                             @command="(command: string) => emit('folder-command', { command, folder: data })"
                         >
-                            <el-icon class="more-icon" @click.stop><MoreFilled /></el-icon>
+                            <button type="button" class="more-icon" :aria-label="node.label + ' ' + t('layout.more')" @click.stop @keydown.stop>
+                                <el-icon><MoreFilled /></el-icon>
+                            </button>
                             <template #dropdown>
                                 <el-dropdown-menu>
-                                    <el-dropdown-item v-if="hasPermission('file:create')" command="create">{{ t('system.file.createSubFolder') }}</el-dropdown-item>
-                                    <el-dropdown-item v-if="hasPermission('file:update')" command="rename">{{ t('system.file.rename') }}</el-dropdown-item>
-                                    <el-dropdown-item v-if="hasPermission('file:update')" command="move">{{ t('system.file.moveFolder') }}</el-dropdown-item>
-                                    <el-dropdown-item v-if="hasPermission('file:delete')" command="delete" divided>{{ t('common.actions.delete') }}</el-dropdown-item>
+                                    <el-dropdown-item v-if="canUpdate" command="create">{{ t('system.file.createSubFolder') }}</el-dropdown-item>
+                                    <el-dropdown-item v-if="canUpdate" command="rename">{{ t('system.file.rename') }}</el-dropdown-item>
+                                    <el-dropdown-item v-if="canUpdate" command="move">{{ t('system.file.moveFolder') }}</el-dropdown-item>
+                                    <el-dropdown-item v-if="canDelete" command="delete" :disabled="isOperationPending(toFolderOperationItem(data))" :divided="canUpdate">{{ t('common.actions.delete') }}</el-dropdown-item>
                                 </el-dropdown-menu>
                             </template>
                         </el-dropdown>
@@ -87,11 +71,13 @@
             </el-tree>
         </div>
 
-        <div class="sidebar-section mt-auto">
+        <div v-if="canDetail" class="sidebar-section mt-auto">
             <ul class="sidebar-nav">
-                <li @click="emit('open-trash-dialog')">
-                    <el-icon><Delete /></el-icon>
-                    <span>{{ t('system.file.trash') }}</span>
+                <li>
+                    <button type="button" @click="emit('open-trash-dialog')">
+                        <el-icon><Delete /></el-icon>
+                        <span>{{ t('system.file.trash') }}</span>
+                    </button>
                 </li>
             </ul>
         </div>
@@ -103,16 +89,28 @@ import { ref } from 'vue'
 import { Files, Picture, VideoCamera, Headset, Folder, Delete, MoreFilled, Plus, Document, More } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import type { SystemFileFolder } from '@/types/system'
-import { hasPermission } from '@/utils/auth'
+import { useFilePermissions } from '../composables/useFilePermissions'
 import { RESOURCE_DRAG_MIME, isResourceDragEvent } from '../composables/fileDragDrop'
 import type { FileOperationItem } from '../composables/useFileOperations'
 
+const categories = [
+    { value: 'all', label: 'system.file.allFiles', icon: Files },
+    { value: 'image', label: 'system.file.fileTypes.image', icon: Picture },
+    { value: 'video', label: 'system.file.fileTypes.video', icon: VideoCamera },
+    { value: 'audio', label: 'system.file.fileTypes.audio', icon: Headset },
+    { value: 'document', label: 'system.file.fileTypes.document', icon: Document },
+    { value: 'archive', label: 'system.file.fileTypes.archive', icon: Files },
+    { value: 'other', label: 'system.file.fileTypes.other', icon: More },
+] as const
+
 const { t } = useI18n()
+const { canDetail, canUpdate, canDelete } = useFilePermissions()
 
 type FolderTreeNode = SystemFileFolder & { isRoot?: boolean; children?: FolderTreeNode[] }
 
 interface Props {
     folderTree: SystemFileFolder[]
+    isOperationPending: (item: FileOperationItem) => boolean
     selectedFolderId: number | string | null
     selectedCategory: string
     draggingItems?: FileOperationItem[]
@@ -157,7 +155,7 @@ const isDropTarget = (folder: FolderTreeNode) => {
 }
 
 const handleFolderDragStart = (event: DragEvent, folder: FolderTreeNode) => {
-    if (folder.isRoot) return
+    if (!canUpdate.value || folder.isRoot) return event.preventDefault()
     draggingFolderId.value = folder.id
     const draggingItems = [toFolderOperationItem(folder)]
     event.dataTransfer?.setData(RESOURCE_DRAG_MIME, JSON.stringify([{ id: folder.id, item_type: 'folder' }]))
@@ -169,12 +167,12 @@ const handleFolderDragStart = (event: DragEvent, folder: FolderTreeNode) => {
 }
 
 const handleFolderDragEnter = (event: DragEvent, folder: FolderTreeNode) => {
-    if (!isResourceDragEvent(event) || folder.isRoot) return
+    if (!canUpdate.value || !isResourceDragEvent(event) || folder.isRoot) return
     emit('folder-drag-enter', folder)
 }
 
 const handleFolderDragOver = (event: DragEvent, folder: FolderTreeNode) => {
-    if (!isResourceDragEvent(event) || folder.isRoot) return
+    if (!canUpdate.value || !isResourceDragEvent(event) || folder.isRoot) return
     event.preventDefault()
     if (event.dataTransfer) {
         event.dataTransfer.dropEffect = 'move'
@@ -183,7 +181,7 @@ const handleFolderDragOver = (event: DragEvent, folder: FolderTreeNode) => {
 }
 
 const handleFolderDragLeave = (event: DragEvent, folder: FolderTreeNode) => {
-    if (!isResourceDragEvent(event) || folder.isRoot) return
+    if (!canUpdate.value || !isResourceDragEvent(event) || folder.isRoot) return
     const current = event.currentTarget as HTMLElement | null
     const related = event.relatedTarget as Node | null
     if (current && related && current.contains(related)) return
@@ -191,7 +189,7 @@ const handleFolderDragLeave = (event: DragEvent, folder: FolderTreeNode) => {
 }
 
 const handleFolderDrop = (event: DragEvent, folder: FolderTreeNode) => {
-    if (!isResourceDragEvent(event) || folder.isRoot) return
+    if (!canUpdate.value || !isResourceDragEvent(event) || folder.isRoot) return
     event.preventDefault()
     event.stopPropagation()
     emit('folder-drop', folder)
@@ -237,7 +235,11 @@ const handleDragEnd = () => {
     padding: 0;
     margin: 0;
 
-    li {
+    button {
+        width: 100%;
+        border: 0;
+        background: transparent;
+        font: inherit;
         display: flex;
         align-items: center;
         gap: 10px;
@@ -252,7 +254,7 @@ const handleDragEnd = () => {
             background: var(--el-fill-color);
         }
 
-        &.active {
+        &[aria-current="true"] {
             background: var(--el-color-primary-light-9);
             color: var(--el-color-primary);
             font-weight: 600;
@@ -323,13 +325,21 @@ const handleDragEnd = () => {
     }
 
     .more-icon {
+        display: inline-flex;
+        align-items: center;
+        background: transparent;
+        border: 0;
+        padding: 4px;
+        cursor: pointer;
         opacity: 0;
         font-size: var(--xl-font-sm);
         transition: opacity 0.2s;
         margin-right: var(--xl-space-1);
     }
 
-    &:hover .more-icon {
+    &:hover .more-icon,
+    &:focus-within .more-icon,
+    .more-icon[aria-expanded="true"] {
         opacity: 1;
     }
 }

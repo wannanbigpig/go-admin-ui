@@ -12,6 +12,7 @@ export function useClipboard() {
         }
 
         // Fallback: 传统 execCommand 兜底
+        const previousFocus = document.activeElement
         const textarea = document.createElement('textarea')
         try {
             textarea.value = text
@@ -38,7 +39,11 @@ export function useClipboard() {
             Logger.error('Fallback 复制失败:', fallbackError)
             return false
         } finally {
+            const restoreFocus = document.activeElement === textarea
             textarea.remove()
+            if (restoreFocus && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+                previousFocus.focus({ preventScroll: true })
+            }
         }
     }
 

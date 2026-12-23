@@ -28,6 +28,8 @@ export interface ExportRecord extends WithTimestamp {
     export_name?: string
     scene?: ExportScene
     status?: ExportRecordStatus
+    /** 排队中投递重试已耗尽，任务是否入队仍未确认。 */
+    dispatch_status?: 'failed'
     stage?: number
     progress?: number
     total_count?: number

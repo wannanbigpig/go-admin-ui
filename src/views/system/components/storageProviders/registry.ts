@@ -73,10 +73,8 @@ export const registerStorageProviderForm = (definition: StorageProviderFormDefin
     }
 }
 
-export const createRegisteredStorageProviderDefaults = (): Record<string, StorageProviderConfig> => Object.fromEntries(storageProviderForms.map((definition) => [definition.key, definition.createDefaultConfig()]))
-
 export const mergeRegisteredStorageProviderDefaults = (config: StorageConfig['config']): StorageConfig['config'] => {
-    const result = { ...config } as StorageConfig['config']
+    const result = { ...config }
     for (const definition of storageProviderForms) {
         const configured = config[definition.key]
         result[definition.key] = {
@@ -86,3 +84,5 @@ export const mergeRegisteredStorageProviderDefaults = (config: StorageConfig['co
     }
     return result
 }
+
+export const createRegisteredStorageProviderDefaults = () => mergeRegisteredStorageProviderDefaults({ local: {}, aliyun_oss: {} })

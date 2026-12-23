@@ -116,11 +116,18 @@ describe('login credential limits', () => {
     it('keeps password mode as default and only exposes sms mode when enabled by the server', async () => {
         loginOptions.mockResolvedValueOnce({ sms_login_enabled: true })
 
-        wrapper = shallowMount(Login, { global: { config: { warnHandler: vi.fn() } } })
+        wrapper = shallowMount(Login, { global: { config: { warnHandler: vi.fn() }, stubs: { ElTabs: { name: 'ElTabs', template: '<div />' } } } })
         await flushPromises()
         const vm = wrapper.vm as unknown as { loginMode: string; smsLoginEnabled: boolean }
 
         expect(vm.smsLoginEnabled).toBe(true)
+        expect(vm.loginMode).toBe('password')
+        const tabs = wrapper.getComponent({ name: 'ElTabs' })
+        await tabs.setValue('sms')
+        expect(vm.loginMode).toBe('sms')
+        await tabs.setValue(0)
+        expect(vm.loginMode).toBe('sms')
+        await tabs.setValue('password')
         expect(vm.loginMode).toBe('password')
     })
 

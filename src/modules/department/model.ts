@@ -8,7 +8,7 @@ export const DEPARTMENT_EDIT_TYPE = {
 
 export const DEFAULT_DEPARTMENT_CODE = 'default_department'
 
-export function createDepartmentForm(): Partial<Department> {
+export function createDepartmentForm(): Department {
     return {
         id: 0,
         name: '',

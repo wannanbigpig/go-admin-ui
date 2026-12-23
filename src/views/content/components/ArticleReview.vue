@@ -94,7 +94,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type TabPaneName } from 'element-plus'
 import xlDrawer from '@/components/drawer/index.vue'
 import { getArticle, getArticleAttachment, transitionArticle, type ArticleAction, type ArticleDetail, type ArticleDepartment, type ArticleEvent } from '@/api/article'
 import { ArticleActionPermission, ArticleOperation, ArticleScope, ArticleState, enumKey } from '@/constants/businessEnums'
@@ -106,7 +106,7 @@ const emit = defineEmits<{ close: []; changed: []; edit: [] }>()
 const { t } = useI18n()
 const { checkPermission } = usePermission()
 const { runWithSubmitLock, isSubmitting } = useSubmitLock()
-const tab = ref('body'),
+const tab = ref<TabPaneName>('body'),
     selected = ref<number>(),
     detail = ref<ArticleDetail>(),
     history = ref<ArticleEvent[]>([]),

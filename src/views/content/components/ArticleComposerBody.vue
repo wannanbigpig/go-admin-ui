@@ -512,7 +512,8 @@ function focusHeading(index: number) {
         if (element) clickedScrollPositions.set(element, element.scrollTop)
     }
 }
-defineExpose({ insertImage, focus, focusHeading, applyMarkdownBlock })
+const hasPendingMarkdownBlock = computed(() => Boolean(blockHost.value && rich?.hasMarkdownBlockChange(blockSource.value)))
+defineExpose({ insertImage, focus, focusHeading, applyMarkdownBlock, hasPendingMarkdownBlock })
 </script>
 <template>
     <section ref="composerHost" class="composer-body">

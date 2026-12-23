@@ -99,18 +99,14 @@ export const normalizeApiData = (data: unknown): unknown => {
  * 判断值是否为 `{ code, msg, data }` 形态的 API payload
  */
 export const isApiPayload = (value: unknown): value is ApiResponse => {
-    return value !== null && typeof value === 'object' && 'code' in value && 'msg' in value && typeof (value as Record<string, unknown>).code === 'number' && typeof (value as Record<string, unknown>).msg === 'string'
+    return value !== null && typeof value === 'object' && 'code' in value && 'msg' in value && typeof value.code === 'number' && typeof value.msg === 'string'
 }
 
-const getAxiosRequestConfig = (error: AxiosError): InternalAxiosRequestConfig | undefined => {
-    return error.config
+const shouldSuppressApiErrorMessage = (config: AxiosRequestConfig | undefined, code: number) => {
+    return Boolean(config?.silent || (Array.isArray(config?.silentCodes) && config.silentCodes.includes(code)) || SILENT_BUSINESS_CODES.some((silentCode) => silentCode === code))
 }
 
-const shouldSuppressApiErrorMessage = (config: (AxiosRequestConfig & { silent?: boolean; silentCodes?: number[] }) | undefined, code: number) => {
-    return Boolean(config?.silent || (Array.isArray(config?.silentCodes) && config.silentCodes.includes(code)) || (SILENT_BUSINESS_CODES as readonly number[]).includes(code))
-}
-
-const showApiErrorMessage = (payload: ApiResponse, config?: AxiosRequestConfig & { silent?: boolean; silentCodes?: number[] }) => {
+const showApiErrorMessage = (payload: ApiResponse, config?: AxiosRequestConfig) => {
     if (shouldSuppressApiErrorMessage(config, payload.code)) return
     ElMessage({
         message: payload.msg || translate('request.failed'),
@@ -152,29 +148,15 @@ const tryGetMock = async (url: string, method: string, dataOrParams: unknown) =>
     return { matched: false } as const
 }
 
-const handleApiResponse = async (response: AxiosResponse<ApiResponse<unknown>>, authErrorMode: 'credential' | 'refresh' | 'session' = 'session') => {
-    const code = response.data.code
+const handleApiResponse = async (payload: ApiResponse, config?: InternalAxiosRequestConfig): Promise<unknown> => {
+    if (payload.code === 0) return normalizeApiData(payload.data)
 
-    // 处理 401 未授权
-    if (code === 401) {
-        // credential 模式（登录请求）：不触发刷新和过期弹窗，直接拒绝
-        if (authErrorMode === 'credential') {
-            showApiErrorMessage(response.data, response.config as AxiosRequestConfig & { silent?: boolean; silentCodes?: number[] })
-            return Promise.reject(response.data)
-        }
-
-        return retryAfterRefresh(response.config, response.data)
+    if (payload.code === 401 && config?.authErrorMode !== 'credential') {
+        return retryAfterRefresh(config, payload)
     }
 
-    // 处理业务错误（code !== 0）
-    if (code !== 0) {
-        const config = response.config as AxiosRequestConfig & { silent?: boolean; silentCodes?: number[]; authErrorMode?: 'credential' | 'refresh' | 'session' }
-        showApiErrorMessage(response.data, config)
-        return Promise.reject(response.data)
-    }
-
-    // 返回业务数据，避免将 AxiosResponse 结构透传到业务层
-    return normalizeApiData(response.data.data)
+    showApiErrorMessage(payload, config)
+    return Promise.reject(payload)
 }
 
 const isRefreshRequest = (config?: AxiosRequestConfig) => {
@@ -254,7 +236,7 @@ const retryAfterRefresh = async (config: InternalAxiosRequestConfig | undefined,
         _authSessionVersion: requestSessionVersion,
         headers: axios.AxiosHeaders.concat(config.headers).set('Authorization', `Bearer ${nextToken}`, true),
     }
-    return service.request(retryConfig)
+    return service.request<unknown, unknown>(retryConfig)
 }
 
 // ==================== 请求拦截器 ====================
@@ -307,55 +289,41 @@ service.interceptors.request.use(
  * - 统一处理业务错误码
  * - 处理网络错误
  */
-service.interceptors.response.use(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async (response: AxiosResponse<ApiResponse<unknown>>): Promise<any> => {
-        // 204 No Content
-        if (response.status === 204) {
-            return undefined
-        }
+// Axios 默认约束拦截器原样返回 AxiosResponse。只有本实例的最后一层负责解包，
+// 解包后的数据在进入具体 API 泛型边界前保持 unknown，重放同样经过此拦截器。
+const responseInterceptors = service.interceptors.response as {
+    use(onSuccess: (response: AxiosResponse<ApiResponse | Blob>) => unknown, onError: (error: AxiosError<unknown>) => unknown): number
+}
 
-        const authErrorMode = (response.config as AxiosRequestConfig & { authErrorMode?: 'credential' | 'refresh' | 'session' })?.authErrorMode ?? 'session'
+responseInterceptors.use(
+    async (response) => {
+        if (response.status === 204) return undefined
 
         if (response.config?.responseType === 'blob' || response.data instanceof Blob) {
             const jsonPayload = response.config?.rawBlob ? null : await parseBlobJson(response)
-            if (jsonPayload) {
-                return handleApiResponse({ ...response, data: jsonPayload }, authErrorMode)
-            }
-            return response.data
+            return jsonPayload ? handleApiResponse(jsonPayload, response.config) : response.data
         }
 
-        return handleApiResponse(response, authErrorMode)
+        return handleApiResponse(response.data, response.config)
     },
-    async (error: AxiosError<ApiResponse<unknown>>) => {
+    async (error) => {
         if (axios.isCancel(error)) return Promise.reject(error)
 
         const response = error.response
+        const config = error.config ?? response?.config
         const payload = response && (isApiPayload(response.data) ? response.data : await parseBlobJson(response))
 
-        // 401 优先处理：无论响应体格式（JSON/HTML/空），都触发过期处理。
-        // 反向代理、网关可能返回非 JSON 的 401，必须在 isApiPayload 之前拦截。
+        // 网关也可能返回 HTML 或空响应，HTTP 401 仍按原请求的认证模式处理。
         if (response?.status === 401) {
-            const config = getAxiosRequestConfig(error)
-            const authErrorMode = config?.authErrorMode ?? 'session'
-            if (payload) {
-                const syntheticResponse = {
-                    ...response,
-                    data: payload,
-                    config: error.config || {},
-                    headers: response.headers || {},
-                } as AxiosResponse<ApiResponse<unknown>>
-                return handleApiResponse(syntheticResponse, authErrorMode) as Promise<never>
-            }
-            if (authErrorMode === 'credential') {
+            if (payload) return handleApiResponse(payload, config)
+            if (config?.authErrorMode === 'credential') {
                 // 登录凭证失败：不触发过期弹窗，直接拒绝
                 return Promise.reject(response.data ?? error)
             }
-            return retryAfterRefresh(config, response.data ?? error) as Promise<never>
+            return retryAfterRefresh(config, response.data ?? error)
         }
 
         if (response?.status === 429) {
-            const config = getAxiosRequestConfig(error)
             const silent = payload ? shouldSuppressApiErrorMessage(config, payload.code) : config?.silent
             if (!silent) {
                 const seconds = parseRetryAfterSeconds(response.headers?.['retry-after'])
@@ -369,20 +337,10 @@ service.interceptors.response.use(
         }
 
         // 如果响应体是 API payload（{ code, msg, data }），走 handleApiResponse 统一处理
-        if (response && payload) {
-            const config = getAxiosRequestConfig(error)
-            const authErrorMode = config?.authErrorMode ?? 'session'
-            const syntheticResponse = {
-                ...response,
-                data: payload,
-                config: error.config || {},
-                headers: response.headers || {},
-            } as AxiosResponse<ApiResponse<unknown>>
-            return handleApiResponse(syntheticResponse, authErrorMode) as Promise<never>
-        }
+        if (payload) return handleApiResponse(payload, config)
 
         // 静默请求仍向调用方拒绝，但不由全局层重复提示传输或网关错误。
-        if (getAxiosRequestConfig(error)?.silent) {
+        if (config?.silent) {
             return Promise.reject(error)
         }
 
@@ -412,7 +370,7 @@ service.interceptors.response.use(
         if (typeof data === 'string') {
             responseMsg = data
         } else if (data && typeof data === 'object' && 'msg' in data) {
-            const msgVal = (data as unknown as Record<string, unknown>).msg
+            const msgVal = data.msg
             if (typeof msgVal === 'string') {
                 responseMsg = msgVal
             }
@@ -429,6 +387,9 @@ service.interceptors.response.use(
 )
 
 // ==================== 请求方法封装 ====================
+/** 原始文件响应有独立返回类型，不能用业务泛型覆盖 204 的 undefined。 */
+export type BusinessRequestConfig = AxiosRequestConfig & { rawBlob?: false }
+
 /**
  * 通用请求方法
  * @param {string} url - 请求地址
@@ -436,7 +397,9 @@ service.interceptors.response.use(
  * @param {AxiosRequestConfig} options - 请求配置选项（data、params、headers 等）
  * @returns {Promise<T>} 业务数据 Promise (ApiResponse.data)
  */
-export async function request<T = unknown>(url: string, method: string, options: AxiosRequestConfig = {}): Promise<T> {
+export function request(url: string, method: string, options: AxiosRequestConfig & { responseType: 'blob'; rawBlob: true }): Promise<Blob | undefined>
+export function request<T = unknown>(url: string, method: string, options?: BusinessRequestConfig): Promise<T>
+export async function request(url: string, method: string, options: AxiosRequestConfig = {}): Promise<unknown> {
     if (isMockEnabled()) {
         const targetMethod = (method || 'GET').toUpperCase()
         const fallback = await tryGetMock(url, targetMethod, options.data ?? options.params)
@@ -458,11 +421,11 @@ export async function request<T = unknown>(url: string, method: string, options:
                 if (options.responseType === 'blob') {
                     const resData = fallback.response.data
                     if (resData instanceof Blob) {
-                        return resData as unknown as T
+                        return resData
                     }
-                    return new Blob([JSON.stringify(resData)], { type: 'application/json' }) as unknown as T
+                    return new Blob([JSON.stringify(resData)], { type: 'application/json' })
                 }
-                return fallback.response.data as T
+                return fallback.response.data
             }
         }
         const mockErr: ApiResponse = {
@@ -478,13 +441,20 @@ export async function request<T = unknown>(url: string, method: string, options:
         return Promise.reject(mockErr)
     }
 
-    // 响应拦截器会把 AxiosResponse<ApiResponse<T>> 解包为业务数据 T。
-    // Axios 1.20 使用条件类型计算自定义返回值，无法再通过第二泛型稳定表达该拦截器行为。
-    return service.request<ApiResponse<T>>({
+    return service.request<unknown, unknown>({
         url,
         method: method.toUpperCase(),
         ...options,
-    }) as unknown as Promise<T>
+    })
+}
+
+/** 文件读取必须得到 Blob，零字节文件合法，204 则不能交给预览或下载。 */
+export async function requestFileBlob(url: string, options: { params?: Record<string, unknown>; signal?: AbortSignal; silent?: boolean } = {}): Promise<Blob> {
+    const file = await request(url, 'GET', { ...options, responseType: 'blob', rawBlob: true })
+    if (file instanceof Blob) return file
+    const message = translate('request.fileUnavailable')
+    if (!options.silent) ElMessage({ message, type: 'error' })
+    throw new Error(message)
 }
 
 const isEmptyQueryValue = (value: unknown) => {
@@ -524,7 +494,7 @@ export const post = <T = unknown>(url: string, data?: unknown): Promise<T> => re
  * @param {Object} extra - 额外附带的字段（可选）
  * @returns {Promise<T>} 上传请求 Promise
  */
-export const upload = <T = unknown>(url: string, files: File | File[], extra: Record<string, unknown> = {}, options: AxiosRequestConfig = {}): Promise<T> => {
+export const upload = <T = unknown>(url: string, files: File | File[], extra: Record<string, unknown> = {}, options: BusinessRequestConfig = {}): Promise<T> => {
     const formData = new FormData()
 
     // 处理多文件上传
@@ -539,7 +509,7 @@ export const upload = <T = unknown>(url: string, files: File | File[], extra: Re
 
     // 添加额外参数
     Object.entries(extra).forEach(([key, value]) => {
-        formData.append(key, value as string | Blob)
+        formData.append(key, value instanceof Blob ? value : String(value))
     })
 
     return request<T>(url, 'POST', {

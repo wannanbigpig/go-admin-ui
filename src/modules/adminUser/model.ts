@@ -3,7 +3,7 @@ import type { AdminUser } from '@/types/adminUser'
 /**
  * 创建默认的管理员用户对象
  */
-export function createAdminUserForm(): AdminUser {
+export function createAdminUserForm(): AdminUser & { password: string; confirm_password: string } {
     return {
         id: 0,
         username: '',

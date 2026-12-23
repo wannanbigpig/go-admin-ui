@@ -1,41 +1,38 @@
 <template>
     <div>
         <PageHeading v-if="visibleTabs.length" :title="t('system.config.title')" :description="t(`system.config.tabDescriptions.${activeTab}`)" />
-        <el-tabs v-if="visibleTabs.length" v-model="activeTab" class="xl-container xl-tabs xl-m-bottom-16">
-            <el-tab-pane v-for="tab in visibleTabs" :key="tab.name" :label="tab.label" :name="tab.name">
-                <template v-if="activeTab === tab.name">
-                    <div v-if="activeTab === 'normal' && checkPermission('sysConfig:list')">
-                        <xl-pro-table
-                            :search-model="queryWhere"
-                            :columns="columns"
-                            :loading="loading"
-                            :data="configList"
-                            :pagination="pagination"
-                            :search-max-show="4"
-                            @search="onSearch"
-                            @reset="handleReset"
-                            @sort-change="handleSortChange"
-                        >
-                            <template #actions>
-                                <xl-action-button v-permission="'sysConfig:add'" code="sysConfig:add" type="primary" :show-icon="false" @click="openCreateDrawer" />
-                                <xl-action-button v-permission="'sysConfig:refresh'" code="sysConfig:refresh" type="default" :show-icon="false" :loading="refreshing" @click="handleRefreshCache" />
-                            </template>
-                            <template #operation>
-                                <el-table-column width="140" :label="t('common.labels.operation')" align="center" fixed="right">
-                                    <template #default="scope">
-                                        <xl-action-buttons :buttons="actionButtons" :scope="scope" />
-                                    </template>
-                                </el-table-column>
-                            </template>
-                        </xl-pro-table>
-                    </div>
-
+        <el-tabs v-if="visibleTabs.length" :model-value="activeTab" class="xl-container xl-tabs xl-m-bottom-16" @update:model-value="setActiveTab">
+            <el-tab-pane v-for="tab in visibleTabs" :key="tab.name" :label="tab.label" :name="tab.name" lazy>
+                <div v-if="tab.name === 'normal' && checkPermission('sysConfig:list')">
+                    <xl-pro-table
+                        :search-model="queryWhere"
+                        :columns="columns"
+                        :loading="loading"
+                        :data="configList"
+                        :pagination="pagination"
+                        :search-max-show="4"
+                        @search="onSearch"
+                        @reset="handleReset"
+                        @sort-change="handleSortChange"
+                    >
+                        <template #actions>
+                            <xl-action-button v-permission="'sysConfig:add'" code="sysConfig:add" type="primary" :show-icon="false" @click="openCreateDrawer" />
+                            <xl-action-button v-permission="'sysConfig:refresh'" code="sysConfig:refresh" type="default" :show-icon="false" :loading="refreshing" @click="handleRefreshCache" />
+                        </template>
+                        <template #operation>
+                            <!-- @vue-generic {SystemConfig} -->
+                            <xl-action-column :width="140" :buttons="actionButtons" />
+                        </template>
+                    </xl-pro-table>
+                </div>
+                <template v-else-if="activeTab === tab.name">
+                    <session-config-panel v-if="activeTab === 'session' && checkPermission('sysConfig:list')" />
                     <div v-if="activeTab === 'storage' && checkPermission('storage:config')">
                         <system-storage-config-panel embedded />
                     </div>
 
                     <div v-if="activeTab === 'sms' && checkPermission('sms:config')">
-                        <sms-config-panel embedded />
+                        <sms-config-panel />
                     </div>
 
                     <div v-if="activeTab === 'audit_mask' && checkPermission('requestLog:maskConfig')">
@@ -45,7 +42,7 @@
             </el-tab-pane>
         </el-tabs>
         <xl-drawer v-if="checkPermission('sysConfig:list')" v-model="showDrawer" :title="formTitle" :formRef="formRef" :onConfirm="submitForm" :isSubmitting="submitting" size="md">
-            <el-form ref="formRef" :model="formData" :rules="formRules" label-width="auto">
+            <el-form ref="formRef" :model="formData" :rules="formRules" label-position="top">
                 <el-form-item :label="t('system.config.key')" prop="config_key">
                     <el-input v-model.trim="formData.config_key" :disabled="isEditMode" />
                 </el-form-item>
@@ -70,25 +67,27 @@
                     <el-input v-model="formData.config_value" type="textarea" :rows="4" />
                 </el-form-item>
                 <el-row :gutter="16">
-                    <el-col :span="8">
+                    <el-col :span="5">
                         <el-form-item :label="t('system.config.sensitive')" prop="is_sensitive">
-                            <el-switch v-model="formData.is_sensitive" :active-value="1" :inactive-value="0" />
+                            <el-switch :model-value="formData.is_sensitive" :active-value="1" :inactive-value="0" @update:model-value="setFlag('is_sensitive', $event)" />
                         </el-form-item>
                     </el-col>
-                    <el-col :span="8">
+                    <el-col :span="4">
                         <el-form-item :label="t('common.labels.status')" prop="status">
-                            <el-switch v-model="formData.status" :active-value="1" :inactive-value="0" />
+                            <el-switch :model-value="formData.status" :active-value="1" :inactive-value="0" @update:model-value="setFlag('status', $event)" />
                         </el-form-item>
                     </el-col>
-                    <el-col :span="8">
+                    <el-col :span="5">
+                        <el-form-item :label="t('system.config.visibility')" prop="is_visible">
+                            <el-switch :model-value="formData.is_visible" :active-value="1" :inactive-value="0" @update:model-value="setFlag('is_visible', $event)" />
+                        </el-form-item>
+                    </el-col>
+                    <el-col :span="10">
                         <el-form-item :label="t('common.labels.sort')" prop="sort">
-                            <el-input-number v-model="formData.sort" :min="0" :step="10" style="width: 100%" />
+                            <el-input-number v-model="formData.sort" :min="0" :max="4294967295" :precision="0" :step="10" controls-position="right" style="width: 100%" />
                         </el-form-item>
                     </el-col>
                 </el-row>
-                <el-form-item :label="t('system.config.visibility')" prop="is_visible">
-                    <el-switch v-model="formData.is_visible" :active-value="1" :inactive-value="0" />
-                </el-form-item>
                 <el-form-item :label="t('common.labels.description')" prop="remark">
                     <el-input v-model.trim="formData.remark" type="textarea" :rows="3" maxlength="255" show-word-limit />
                 </el-form-item>
@@ -101,13 +100,14 @@
 import { ConfigType, enumKey } from '@/constants/businessEnums'
 import PageHeading from '@/components/pageHeading/index.vue'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type TabPaneName } from 'element-plus'
 import xlProTable from '@/components/proTable/index.vue'
-import xlActionButtons from '@/components/actionButtons/index.vue'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
 import xlI18nInput from '@/components/i18nInput/index.vue'
 import xlDrawer from '@/components/drawer/index.vue'
 import SystemStorageConfigPanel from '@/views/system/components/StorageConfigPanel.vue'
+import SessionConfigPanel from '@/views/system/components/SessionConfigPanel.vue'
 import SmsConfigPanel from '@/views/system/components/SmsConfigPanel.vue'
 import RequestLogMaskConfigPanel from '@/views/system/components/RequestLogMaskConfigPanel.vue'
 import { useI18n } from 'vue-i18n'
@@ -116,10 +116,10 @@ import { usePermission } from '@/composables/usePermission'
 import { useDictOptions } from '@/composables/useDictOptions'
 import { validateFormSafely } from '@/modules/shared/form'
 import { createLocaleTextMap, createSystemConfigQuery } from '@/modules/system/model'
-import { SYSTEM_DICT_TYPES, commonStatusFallbackOptions, yesNoFallbackOptions } from '@/modules/system/dictOptions'
+import { SYSTEM_DICT_TYPES, commonStatusFallbackOptions, toCommonStatusOptions, yesNoFallbackOptions } from '@/modules/system/dictOptions'
 import { fetchSystemConfigList, fetchSystemConfigDetail, addSystemConfig, modifySystemConfig, removeSystemConfig, refreshSystemConfig } from '@/modules/system/service'
 import { mergeI18nField } from '@/modules/shared/i18n'
-import type { SystemConfig, SystemConfigPayload } from '@/types/system'
+import type { SystemConfig, SystemConfigPayload, CreateSystemConfigPayload } from '@/types/system'
 import type { ProTableColumns } from '@/components/proTable/types'
 import { Logger } from '@/utils/logger'
 import { CONFIRM_DIALOG_TITLE } from '@/constants/messages'
@@ -130,17 +130,22 @@ const { checkPermission, getButtonInfoFull } = usePermission()
 const route = useRoute()
 const router = useRouter()
 
-type ConfigTabName = 'normal' | 'storage' | 'sms' | 'audit_mask'
+type ConfigTabName = 'normal' | 'session' | 'storage' | 'sms' | 'audit_mask'
 
 const activeTab = ref<ConfigTabName>('normal')
 const visibleTabs = computed(() =>
     [
         { name: 'normal' as const, label: t('system.config.tabs.normal'), permission: 'sysConfig:list' },
+        { name: 'session' as const, label: t('system.config.tabs.session'), permission: 'sysConfig:list' },
         { name: 'storage' as const, label: t('system.config.tabs.storage'), permission: 'storage:config' },
         { name: 'sms' as const, label: t('system.config.tabs.sms'), permission: 'sms:config' },
         { name: 'audit_mask' as const, label: t('system.config.tabs.auditMask'), permission: 'requestLog:maskConfig' },
     ].filter((tab) => checkPermission(tab.permission))
 )
+const setActiveTab = (value: TabPaneName) => {
+    const tab = visibleTabs.value.find((item) => item.name === value)
+    if (tab) activeTab.value = tab.name
+}
 const updateButtonInfo = getButtonInfoFull('sysConfig:update')
 const deleteButtonInfo = getButtonInfoFull('sysConfig:delete')
 const { options: commonStatusOptions, tagMap: commonStatusTagMap, load: loadCommonStatusOptions } = useDictOptions(SYSTEM_DICT_TYPES.commonStatus, commonStatusFallbackOptions)
@@ -177,15 +182,15 @@ const refreshing = ref(false)
 const formRef = ref<FormInstance>()
 const currentId = ref<number | string | null>(null)
 
-const onSearch = (model: Record<string, unknown>) => {
+const onSearch = (model: Partial<typeof queryWhere>) => {
     Object.assign(queryWhere, model)
     handleSearch()
 }
-const formData = reactive({
+const formData = reactive<SystemConfigPayload>({
     config_key: '',
     config_name_i18n: createLocaleTextMap(),
     config_value: '',
-    value_type: ConfigType.string as number,
+    value_type: ConfigType.string,
     group_code: '',
     is_sensitive: 0,
     is_visible: 1,
@@ -195,6 +200,9 @@ const formData = reactive({
     remark: '',
 })
 
+const setFlag = (key: 'is_sensitive' | 'status' | 'is_visible', value: unknown) => {
+    if (value === 0 || value === 1) formData[key] = value
+}
 const isEditMode = computed(() => currentId.value !== null)
 const formTitle = computed(() => (isEditMode.value ? t('system.config.editTitle') : t('system.config.addTitle')))
 const isDedicatedManagedConfig = (row: Pick<SystemConfig, 'is_system' | 'manage_tab'>) => Number(row.is_system) === 1 && Boolean(row.manage_tab)
@@ -217,7 +225,7 @@ const formRules = computed(() => ({
     ],
 }))
 
-const buildConfigPayload = (): SystemConfigPayload => ({
+const buildConfigPayload = (): CreateSystemConfigPayload => ({
     config_key: formData.config_key,
     config_name_i18n: formData.config_name_i18n,
     config_value: formData.config_value,
@@ -279,7 +287,7 @@ const openEditDrawer = async (row: SystemConfig) => {
         currentId.value = row.id
         Object.assign(formData, {
             config_key: detail.config_key || '',
-            config_name_i18n: mergeI18nField(detail as unknown as Record<string, unknown>, 'config_name_i18n', undefined, locale.value),
+            config_name_i18n: mergeI18nField({ config_name: detail.config_name, config_name_i18n: detail.config_name_i18n }, 'config_name_i18n', undefined, locale.value),
             config_value: detail.config_value || '',
             value_type: detail.value_type || ConfigType.string,
             group_code: detail.group_code || '',
@@ -300,9 +308,10 @@ const openEditDrawer = async (row: SystemConfig) => {
 
 const submitForm = async () => {
     if (submitting.value) return
+    const request = detailRequest
 
     const valid = await validateFormSafely(formRef.value, 'system-config-form')
-    if (!valid) return
+    if (!valid || request !== detailRequest || submitting.value) return
 
     const payload = buildConfigPayload()
 
@@ -315,7 +324,7 @@ const submitForm = async () => {
             await addSystemConfig(payload)
             ElMessage.success(t('common.result.addSuccess'))
         }
-        showDrawer.value = false
+        if (request === detailRequest) showDrawer.value = false
         await getList()
     } catch (error) {
         Logger.error('提交系统参数失败:', error)
@@ -355,7 +364,7 @@ const actionButtons = computed(() => [
         permission: 'sysConfig:update',
         buttonInfo: updateButtonInfo || undefined,
         showIcon: false,
-        visible: (row: SystemConfig) => !isDedicatedManagedConfig(row),
+        visible: (row: SystemConfig) => row.config_key !== 'auth.session_limits' && !isDedicatedManagedConfig(row),
         click: (row: SystemConfig) => openEditDrawer(row),
     },
     {
@@ -367,7 +376,7 @@ const actionButtons = computed(() => [
     },
 ])
 
-const columns = computed<ProTableColumns<SystemConfig>>(() => [
+const columns = computed<ProTableColumns<SystemConfig, typeof queryWhere>>(() => [
     { prop: 'id', sortable: 'custom', h_label: t('common.labels.id'), width: 80, align: 'center' },
     {
         prop: 'config_key',
@@ -416,7 +425,7 @@ const columns = computed<ProTableColumns<SystemConfig>>(() => [
         search: {
             type: 'select',
             placeholder: t('common.placeholders.selectStatus'),
-            options: commonStatusOptions.value,
+            options: toCommonStatusOptions(commonStatusOptions.value),
             span: 5,
         },
     },
@@ -466,7 +475,7 @@ const syncTabQuery = (tab: ConfigTabName) => {
 }
 
 onMounted(async () => {
-    const queryTab = String(route.query.tab || '') as ConfigTabName
+    const queryTab = String(route.query.tab || '')
     const requestedTab = visibleTabs.value.find((tab) => tab.name === queryTab)?.name
     const fallbackTab = visibleTabs.value[0]?.name
     if (!fallbackTab) return

@@ -4,7 +4,7 @@
             :src="imageUrl"
             :fit="fit"
             :lazy="lazy && (!isPrivate || supportsThumbnailObservation)"
-            :alt="file.origin_name || ''"
+            v-bind="imageAttrs"
             :preview-src-list="preview && !isPrivate && file.url ? [file.url] : []"
             preview-teleported
             @click="handleClick"
@@ -23,7 +23,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch, type ImgHTMLAttributes } from 'vue'
 import { ElImageViewer } from 'element-plus'
 import { Picture } from '@element-plus/icons-vue'
 import { fetchSystemFileBlob } from '@/modules/system/service'
@@ -45,6 +45,7 @@ const props = withDefaults(
 )
 
 const fileUuid = computed(() => props.file.uuid || /\/v1\/file\/([^/?#]+)/.exec(props.file.url || props.file.thumbnail_url || '')?.[1] || '')
+const imageAttrs = computed<Pick<ImgHTMLAttributes, 'alt'>>(() => ({ alt: props.file.origin_name || '' }))
 const isPrivate = computed(() => Boolean(fileUuid.value) && Number(props.file.is_public) !== 1)
 const imageContainer = useTemplateRef<HTMLDivElement>('imageContainer')
 const supportsThumbnailObservation = typeof IntersectionObserver === 'function'

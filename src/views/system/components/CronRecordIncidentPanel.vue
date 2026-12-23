@@ -14,7 +14,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const query = reactive({ task_code: '', phase: '' as CronRecordIncidentPhase | '', page: 1, per_page: 10 })
-const dateRange = ref<[string, string] | null>(null)
+const dateRange = ref<[] | [string, string] | null>(null)
 const dataState = ref<'unavailable' | 'partial' | 'available' | null>(null)
 
 const syncRouteFilters = () => {
@@ -26,7 +26,12 @@ const syncRouteFilters = () => {
     dateRange.value = start.isValid() && end.isValid() ? [start.format('YYYY-MM-DD HH:mm:ss'), end.format('YYYY-MM-DD HH:mm:ss')] : null
 }
 
-syncRouteFilters()
+const appliedQuery = { ...query }
+const applyFilters = () => {
+    Object.assign(appliedQuery, query)
+    applyDateRangeToQuery(appliedQuery, dateRange.value)
+}
+
 interface IncidentListPage {
     list: CronRecordIncident[]
     total: number
@@ -40,14 +45,9 @@ const fetchPage = async (params: typeof query): Promise<IncidentListPage> => {
     const page = result.incidents
     return { list: page.items, total: page.total, page: page.page, pageSize: page.per_page, dataState: result.partial ? 'partial' : 'available' } as const
 }
-const { items, loading, pagination, getList, handleSearch } = useListPage<CronRecordIncident, typeof query>({
-    query,
+const { items, loading, pagination, getList, handleSearch: searchFirstPage } = useListPage<CronRecordIncident, typeof query>({
+    query: appliedQuery,
     fetcher: fetchPage,
-    extraParams: () => {
-        const params = {}
-        applyDateRangeToQuery(params, dateRange.value)
-        return params
-    },
     onSuccess: (result) => {
         dataState.value = (result as IncidentListPage).dataState
     },
@@ -55,6 +55,11 @@ const { items, loading, pagination, getList, handleSearch } = useListPage<CronRe
         dataState.value = 'unavailable'
     },
 })
+
+const handleSearch = () => {
+    applyFilters()
+    return searchFirstPage()
+}
 
 const openRun = (runId: number) => {
     void router.push({ path: '/task/center', query: { tab: 'run', run_id: String(runId) } })
@@ -70,6 +75,7 @@ watch(
 )
 onActivated(() => {
     syncRouteFilters()
+    applyFilters()
     void getList()
 })
 </script>
@@ -99,15 +105,18 @@ onActivated(() => {
         <template v-else-if="dataState">
             <el-alert v-if="dataState === 'partial'" :title="t('system.task.incidents.partial')" type="warning" :closable="false" show-icon class="xl-m-bottom-16" />
             <el-table :data="items" row-key="id" :empty-text="t('system.task.incidents.empty')">
+                <!-- @vue-generic {CronRecordIncident} -->
                 <el-table-column :label="t('system.task.incidents.occurredAt')" width="168">
                     <template #default="{ row }">{{ dayjs(row.occurred_at).format('YYYY-MM-DD HH:mm:ss') }}</template>
                 </el-table-column>
                 <el-table-column prop="task_code" :label="t('system.task.code')" min-width="145" show-overflow-tooltip />
+                <!-- @vue-generic {CronRecordIncident} -->
                 <el-table-column :label="t('system.task.incidents.phase')" width="156">
                     <template #default="{ row }">
                         <el-tag :type="row.phase === 'start' ? 'danger' : 'warning'">{{ t(`system.task.incidents.${row.phase}`) }}</el-tag>
                     </template>
                 </el-table-column>
+                <!-- @vue-generic {CronRecordIncident} -->
                 <el-table-column :label="t('system.task.incidents.reason')" min-width="240">
                     <template #default="{ row }">
                         <div>{{ formatCronIncidentReason(row, t) }}</div>
@@ -115,6 +124,7 @@ onActivated(() => {
                     </template>
                 </el-table-column>
                 <el-table-column prop="attempts" :label="t('system.task.incidents.attempts')" width="96" />
+                <!-- @vue-generic {CronRecordIncident} -->
                 <el-table-column :label="t('system.task.runTab')" min-width="92">
                     <template #default="{ row }">
                         <el-button v-if="row.run_id" v-permission="'task:detail'" link type="primary" @click="openRun(row.run_id)">#{{ row.run_id }}</el-button>

@@ -15,16 +15,16 @@ export function useDepartmentTreeList(_tableListRef: unknown) {
         name: '',
     })
 
-    const getList = async (refresh = false) => {
+    let appliedQuery = { ...queryWhere }
+    const getList = async (refresh = false, query = queryWhere) => {
         const version = ++requestVersion
+        appliedQuery = { ...query }
         loading.value = true
         try {
-            const deptData = await fetchDepartmentList({ ...queryWhere }, refresh)
+            const deptData = await fetchDepartmentList(appliedQuery, refresh)
             if (version !== requestVersion) return
-            if (Array.isArray(deptData)) {
-                departmentList.value = deptData
-                departmentOptions.value = flattenDepartmentTree(deptData)
-            }
+            departmentList.value = deptData
+            departmentOptions.value = flattenDepartmentTree(deptData)
         } catch (error) {
             if (version !== requestVersion) return
             departmentList.value = []
@@ -41,7 +41,8 @@ export function useDepartmentTreeList(_tableListRef: unknown) {
         if (queryFormRef.value) {
             queryFormRef.value.resetFields()
         }
-        getList()
+        queryWhere.name = ''
+        return getList()
     }
 
     const childIdsByParent = computed(() => {
@@ -84,6 +85,7 @@ export function useDepartmentTreeList(_tableListRef: unknown) {
         queryFormRef,
         queryWhere,
         getList,
+        refreshList: () => getList(false, appliedQuery),
         handleSearch,
         handleReset,
         getChildrenIds,

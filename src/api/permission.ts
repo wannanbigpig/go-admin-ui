@@ -4,9 +4,9 @@ import { API_CACHE_PREFIX, buildApiCacheKey } from '@/utils/apiCacheKeys'
 import { useSettingStore } from '@/stores/setting'
 import { DEFAULT_LOCALE } from '@/locales'
 import type { PageData } from '@/types/common'
-import type { Role, RolePayload } from '@/types/role'
-import type { Menu, MenuPayload } from '@/types/menu'
-import type { ApiPermissionUpdatePayload } from '@/modules/apiPermission/model'
+import type { Role, CreateRolePayload, UpdateRolePayload } from '@/types/role'
+import type { Menu, CreateMenuPayload, UpdateMenuPayload } from '@/types/menu'
+import type { ApiPermission, ApiPermissionUpdatePayload } from '@/modules/apiPermission/model'
 
 // 角色选项类型（仅包含下拉所需的最小字段）
 export interface RoleOption {
@@ -26,7 +26,7 @@ export interface ApiOption {
 
 // 获取权限列表
 export function getPermissionList(params?: Record<string, unknown>) {
-    return get<PageData<unknown>>('/v1/permission/list', params)
+    return get<PageData<ApiPermission>>('/v1/permission/list', params)
 }
 
 // 编辑权限
@@ -49,7 +49,7 @@ export function getMenuList(params?: Record<string, unknown>, refresh = false) {
 }
 
 // 新增菜单
-export function createMenu(data: MenuPayload) {
+export function createMenu(data: CreateMenuPayload) {
     return post<unknown>('/v1/menu/create', data).then((res) => {
         apiCache.deleteByPrefix(API_CACHE_PREFIX.MENU_LIST)
         return res
@@ -57,7 +57,7 @@ export function createMenu(data: MenuPayload) {
 }
 
 // 更新菜单
-export function updateMenu(data: MenuPayload) {
+export function updateMenu(data: UpdateMenuPayload) {
     return post<unknown>('/v1/menu/update', data).then((res) => {
         apiCache.deleteByPrefix(API_CACHE_PREFIX.MENU_LIST)
         return res
@@ -99,7 +99,7 @@ const clearRoleCache = () => {
 }
 
 // 新增角色
-export function createRole(data: RolePayload) {
+export function createRole(data: CreateRolePayload) {
     return post<unknown>('/v1/role/create', data).then((res) => {
         clearRoleCache()
         return res
@@ -107,7 +107,7 @@ export function createRole(data: RolePayload) {
 }
 
 // 更新角色
-export function updateRole(data: RolePayload) {
+export function updateRole(data: UpdateRolePayload) {
     return post<unknown>('/v1/role/update', data).then((res) => {
         clearRoleCache()
         return res

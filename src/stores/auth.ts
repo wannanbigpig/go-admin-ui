@@ -37,6 +37,7 @@ export const useAuthStore = defineStore(
         // ==================== State ====================
         const access_token = ref<string>('')
         const expires_at = ref<number>(0)
+        const sessionTiming = ref<TokenResult['session']>()
         const userInfo = ref<UserInfo>(createEmptyUserInfo())
         const menu = ref<UserPermission[]>([])
         const isTokenExpiredModalShown = ref<boolean>(false)
@@ -131,7 +132,7 @@ export const useAuthStore = defineStore(
         const completeLogin = async (submit: () => Promise<LoginResult>) => {
             resetAuthStore()
             const result = await submit()
-            updateToken(result.access_token, result.expires_at)
+            updateToken(result.access_token, result.expires_at, result.session)
             try {
                 await refreshUserInfo({ force: true })
                 tokenCheckedKey.value = `${result.access_token}:${result.expires_at}`
@@ -190,11 +191,15 @@ export const useAuthStore = defineStore(
         /**
          * 更新 access token
          */
-        const updateToken = (token: string, exp: number) => {
+        const updateToken = (token: string, exp: number, timing?: TokenResult['session']) => {
             // 同秒轮换的 token 过期时间相同；在途刷新由 refreshAccessToken 校验请求身份。
             if (exp >= expires_at.value) {
                 access_token.value = token
                 expires_at.value = exp
+                // 续期响应可能晚于另一个标签页的活跃上报，不能将截止时间回退。
+                if (timing && (timing.session_id !== sessionTiming.value?.session_id || timing.idle_expires_at >= sessionTiming.value.idle_expires_at)) {
+                    sessionTiming.value = timing
+                }
                 tokenCheckedKey.value = ''
                 authStateVersion.value++
             }
@@ -208,7 +213,7 @@ export const useAuthStore = defineStore(
                 if (!data?.previous_session_id || data.previous_session_id !== current.jti) return
                 if (readTokenIdentity(data.access_token).user_id !== current.user_id) return
                 if (typeof data.access_token === 'string' && Number.isFinite(data.expires_at)) {
-                    updateToken(data.access_token, data.expires_at)
+                    updateToken(data.access_token, data.expires_at, data.session)
                 }
             }
             onScopeDispose(() => channel.close())
@@ -275,7 +280,7 @@ export const useAuthStore = defineStore(
                 // 其他页签可能已刷新凭证。此时只接受由当前会话轮换出的 token。
                 const currentToken = access_token.value
                 if (requestToken === currentToken || (result.previous_session_id && result.previous_session_id === readTokenIdentity(currentToken).jti)) {
-                    updateToken(result.access_token, result.expires_at)
+                    updateToken(result.access_token, result.expires_at, result.session)
                 }
                 return access_token.value
             }
@@ -297,6 +302,7 @@ export const useAuthStore = defineStore(
             authStateVersion.value++
             access_token.value = ''
             expires_at.value = 0
+            sessionTiming.value = undefined
             tokenCheckedKey.value = ''
             userInfo.value = createEmptyUserInfo()
             menu.value = []
@@ -359,6 +365,7 @@ export const useAuthStore = defineStore(
             // State
             access_token,
             expires_at,
+            sessionTiming,
             userInfo,
             menu,
             // Getters

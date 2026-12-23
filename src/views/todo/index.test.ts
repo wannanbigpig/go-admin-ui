@@ -20,6 +20,7 @@ vi.mock('@/modules/todo/service', () => ({
     submitTodoUpdate: vi.fn(),
 }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
+vi.mock('@/modules/shared/form', () => ({ validateFormSafely: vi.fn().mockResolvedValue(true) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/utils/logger', () => ({ Logger: { error: mocks.log, warn: vi.fn() } }))
 vi.mock('@/composables/useSubmitLock', async (importOriginal) => {
@@ -31,9 +32,18 @@ vi.mock('@/components/proTable/index.vue', () => ({ default: { render: () => nul
 vi.mock('@/components/drawer/index.vue', () => ({ default: { render: () => null } }))
 vi.mock('./components/TodoReminderPreferenceDialog.vue', () => ({ default: { render: () => null } }))
 import Todo from './index.vue'
+import { fetchTodoGroups, submitTodoGroupCreate, submitTodoGroupDelete, submitTodoUpdate } from '@/modules/todo/service'
 import type { TodoItem, TodoStatus } from '@/types/todo'
 
 interface PageVM {
+    createGroup: () => Promise<void>
+    selectGroup: (id: number) => Promise<void>
+    deleteGroup: () => Promise<void>
+    groups: { id: number; name: string }[]
+    queryWhere: { group_id: number | '' }
+    openEdit: (item: TodoItem) => void
+    form: { due_at: string | null }
+    save: () => Promise<void>
     changeStatus: (item: TodoItem, status: TodoStatus) => Promise<void>
     remove: (item: TodoItem) => Promise<void>
     openAction: (item: TodoItem) => Promise<void>
@@ -46,6 +56,45 @@ describe('todo actions', () => {
         vi.clearAllMocks()
         mocks.remove.mockResolvedValue(undefined)
     })
+    it('serializes group reads and writes, preserving a later user selection', async () => {
+        const initial = Promise.withResolvers<{ id: number; name: string }[]>()
+        vi.mocked(fetchTodoGroups).mockReturnValueOnce(initial.promise)
+        const wrapper = mountPage()
+        const vm = wrapper.vm as unknown as PageVM
+        await vm.createGroup()
+        expect(submitTodoGroupCreate).not.toHaveBeenCalled()
+        initial.resolve([{ id: 1, name: 'A' }, { id: 2, name: 'B' }])
+        await flushPromises()
+        await vm.selectGroup(1)
+        const deleting = Promise.withResolvers<void>()
+        vi.mocked(submitTodoGroupDelete).mockReturnValueOnce(deleting.promise)
+        const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
+        try {
+            const request = vm.deleteGroup()
+            await flushPromises()
+            await vm.selectGroup(2)
+            await vm.deleteGroup()
+            expect(submitTodoGroupDelete).toHaveBeenCalledExactlyOnceWith(1)
+            deleting.resolve()
+            await request
+            expect(vm.groups.map(({ id }) => id)).toEqual([2])
+            expect(vm.queryWhere.group_id).toBe(2)
+        } finally {
+            confirm.mockRestore()
+            wrapper.unmount()
+        }
+    })
+
+    it('sends an explicit empty due date after the date picker is cleared', async () => {
+        const wrapper = mountPage()
+        const vm = wrapper.vm as unknown as PageVM
+        vm.openEdit({ ...item, due_at: '2026-12-01 17:00:00' })
+        vm.form.due_at = null
+        await vm.save()
+        expect(submitTodoUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: item.id, due_at: '' }))
+        wrapper.unmount()
+    })
+
     it('uses calendar dates for today and tomorrow', () => {
         vi.useFakeTimers()
         vi.setSystemTime(new Date(2026, 11, 1, 9))

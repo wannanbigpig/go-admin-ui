@@ -23,6 +23,12 @@ export const commonStatusFallbackOptions = (): DictOption[] => [
     { label: translate('common.status.disabled'), value: 0, tag_type: 'danger' },
 ]
 
+// common_status 只允许 0 和 1。兼容缓存中的字符串编号，空值不能被转为禁用。
+export const toCommonStatusOptions = (options: readonly DictOption[]) =>
+    options
+        .filter(({ value }) => value === 0 || value === 1 || value === '0' || value === '1')
+        .map((option) => ({ ...option, value: Number(option.value) }))
+
 export const yesNoFallbackOptions = (): DictOption[] => [
     { label: translate('common.yes'), value: 1, tag_type: 'success' },
     { label: translate('common.no'), value: 0, tag_type: 'info' },

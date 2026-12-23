@@ -1,10 +1,9 @@
 <template>
     <div>
         <PageHeading :title="t('system.dict.title')" :description="t(`system.dict.tabDescriptions.${activeTab}`)" />
-        <el-tabs v-model="activeTab" class="xl-container xl-tabs xl-m-bottom-16">
-            <el-tab-pane :label="t('system.dict.typeTab')" name="type">
+        <el-tabs :model-value="activeTab" class="xl-container xl-tabs xl-m-bottom-16" @update:model-value="setActiveTab">
+            <el-tab-pane :label="t('system.dict.typeTab')" name="type" lazy>
                 <xl-pro-table
-                    v-if="activeTab === 'type'"
                     :search-model="typeQuery"
                     :columns="typeColumns"
                     :loading="typeLoading"
@@ -19,18 +18,14 @@
                         <xl-action-button v-permission="'sysDict:add'" code="sysDict:add" type="primary" :show-icon="false" @click="openCreateDrawer" />
                     </template>
                     <template #operation>
-                        <el-table-column width="150" :label="t('common.labels.operation')" align="center" fixed="right">
-                            <template #default="scope">
-                                <xl-action-buttons :buttons="typeActionButtons" :scope="scope" />
-                            </template>
-                        </el-table-column>
+                        <!-- @vue-generic {DictType} -->
+                        <xl-action-column :width="150" :buttons="typeActionButtons" />
                     </template>
                 </xl-pro-table>
             </el-tab-pane>
-            <el-tab-pane :label="t('system.dict.itemTab')" name="item">
+            <el-tab-pane :label="t('system.dict.itemTab')" name="item" lazy>
                 <xl-pro-table
-                    v-if="activeTab === 'item'"
-                    v-model:search-model="itemQuery"
+                    :search-model="itemQuery"
                     :columns="itemColumns"
                     :loading="itemLoading"
                     :data="itemList"
@@ -41,7 +36,7 @@
                     @sort-change="handleItemSortChange"
                 >
                     <template #search>
-                        <el-form class="xl-search-form" :model="itemQuery" @submit.prevent="handleItemSearch" @keydown.enter.prevent="handleItemSearch">
+                        <el-form class="xl-search-form" :model="itemQuery" @submit.prevent="handleItemSearch">
                             <el-row id="itemSearchForm" :gutter="20">
                                 <el-col :span="6">
                                     <el-form-item :label="t('system.dict.typeCode')" prop="type_code">
@@ -68,7 +63,7 @@
                                     </el-form-item>
                                 </el-col>
                                 <div class="xl-search-btn">
-                                    <el-button type="primary" native-type="button" :disabled="itemLoading" @click="handleItemSearch">{{ t('common.actions.search') }}</el-button>
+                                    <el-button type="primary" native-type="submit" :disabled="itemLoading">{{ t('common.actions.search') }}</el-button>
                                     <el-button native-type="button" :disabled="itemLoading" @click="handleItemReset">{{ t('common.actions.reset') }}</el-button>
                                 </div>
                             </el-row>
@@ -78,18 +73,15 @@
                         <xl-action-button v-permission="'sysDict:add'" code="sysDict:add" type="primary" :show-icon="false" @click="openCreateDrawer" />
                     </template>
                     <template #operation>
-                        <el-table-column width="150" :label="t('common.labels.operation')" align="center" fixed="right">
-                            <template #default="scope">
-                                <xl-action-buttons :buttons="itemActionButtons" :scope="scope" />
-                            </template>
-                        </el-table-column>
+                        <!-- @vue-generic {DictItem} -->
+                        <xl-action-column :width="150" :buttons="itemActionButtons" />
                     </template>
                 </xl-pro-table>
             </el-tab-pane>
         </el-tabs>
 
         <xl-drawer v-model="showTypeDrawer" :title="typeFormTitle" :formRef="typeFormRef" :onConfirm="submitTypeForm" :isSubmitting="typeSubmitting" size="md">
-            <el-form ref="typeFormRef" :model="typeFormData" :rules="typeFormRules" label-width="auto">
+            <el-form ref="typeFormRef" :model="typeFormData" :rules="typeFormRules" label-position="top">
                 <el-form-item :label="t('system.dict.typeCode')" prop="type_code">
                     <el-input v-model.trim="typeFormData.type_code" :disabled="typeEditMode" />
                 </el-form-item>
@@ -99,12 +91,12 @@
                 <el-row :gutter="16">
                     <el-col :span="12">
                         <el-form-item :label="t('common.labels.status')" prop="status">
-                            <el-switch v-model="typeFormData.status" :active-value="1" :inactive-value="0" />
+                            <el-switch :model-value="typeFormData.status" :active-value="1" :inactive-value="0" @update:model-value="setFlag(typeFormData, 'status', $event)" />
                         </el-form-item>
                     </el-col>
                     <el-col :span="12">
                         <el-form-item :label="t('common.labels.sort')" prop="sort">
-                            <el-input-number v-model="typeFormData.sort" :min="0" :step="10" style="width: 100%" />
+                            <el-input-number v-model="typeFormData.sort" :min="0" :max="4294967295" :precision="0" :step="10" style="width: 100%" />
                         </el-form-item>
                     </el-col>
                 </el-row>
@@ -115,7 +107,7 @@
         </xl-drawer>
 
         <xl-drawer v-model="showItemDrawer" :title="itemFormTitle" :formRef="itemFormRef" :onConfirm="submitItemForm" :isSubmitting="itemSubmitting" size="md">
-            <el-form ref="itemFormRef" :model="itemFormData" :rules="itemFormRules" label-width="auto">
+            <el-form ref="itemFormRef" :model="itemFormData" :rules="itemFormRules" label-position="top">
                 <el-form-item :label="t('system.dict.typeCode')" prop="type_code">
                     <el-select v-model="itemFormData.type_code" filterable @change="itemFormData.value = ''">
                         <el-option v-for="type in typeOptions" :key="type.type_code" :label="`${type.type_name} (${type.type_code})`" :value="type.type_code" />
@@ -129,6 +121,7 @@
                         <el-form-item :label="t('system.dict.itemValue')" prop="value">
                             <el-input-number
                                 v-if="isNumericDictionary(itemFormData.type_code)"
+                                style="width: 100%"
                                 :model-value="typeof itemFormData.value === 'number' ? itemFormData.value : undefined"
                                 :min="0"
                                 :max="255"
@@ -152,19 +145,19 @@
                     </el-col>
                     <el-col :span="12">
                         <el-form-item :label="t('system.dict.default')" prop="is_default">
-                            <el-switch v-model="itemFormData.is_default" :active-value="1" :inactive-value="0" />
+                            <el-switch :model-value="itemFormData.is_default" :active-value="1" :inactive-value="0" @update:model-value="setFlag(itemFormData, 'is_default', $event)" />
                         </el-form-item>
                     </el-col>
                 </el-row>
                 <el-row :gutter="16">
                     <el-col :span="12">
                         <el-form-item :label="t('common.labels.status')" prop="status">
-                            <el-switch v-model="itemFormData.status" :active-value="1" :inactive-value="0" />
+                            <el-switch :model-value="itemFormData.status" :active-value="1" :inactive-value="0" @update:model-value="setFlag(itemFormData, 'status', $event)" />
                         </el-form-item>
                     </el-col>
                     <el-col :span="12">
                         <el-form-item :label="t('common.labels.sort')" prop="sort">
-                            <el-input-number v-model="itemFormData.sort" :min="0" :step="10" style="width: 100%" />
+                            <el-input-number v-model="itemFormData.sort" :min="0" :max="4294967295" :precision="0" :step="10" style="width: 100%" />
                         </el-form-item>
                     </el-col>
                 </el-row>
@@ -177,24 +170,25 @@
 </template>
 
 <script setup lang="ts">
+import { useDialogSession } from '@/composables/useDialogSession'
 import PageHeading from '@/components/pageHeading/index.vue'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type TabPaneName } from 'element-plus'
 import xlProTable from '@/components/proTable/index.vue'
-import xlActionButtons from '@/components/actionButtons/index.vue'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
 import xlI18nInput from '@/components/i18nInput/index.vue'
 import xlDrawer from '@/components/drawer/index.vue'
 import { useI18n } from 'vue-i18n'
-import { useListPage } from '@/composables/useListPage'
+import { emptyListPage, useListPage } from '@/composables/useListPage'
 import { usePermission } from '@/composables/usePermission'
 import { invalidateDictOptionsCache, useDictOptions } from '@/composables/useDictOptions'
 import { validateFormSafely } from '@/modules/shared/form'
 import { createLocaleTextMap, createDictTypeQuery, createDictItemQuery } from '@/modules/system/model'
-import { SYSTEM_DICT_TYPES, isNumericDictionary, commonStatusFallbackOptions, yesNoFallbackOptions } from '@/modules/system/dictOptions'
+import { SYSTEM_DICT_TYPES, isNumericDictionary, commonStatusFallbackOptions, toCommonStatusOptions, yesNoFallbackOptions } from '@/modules/system/dictOptions'
 import { fetchDictTypeList, fetchDictTypeDetail, addDictType, modifyDictType, removeDictType, fetchDictItemList, addDictItem, modifyDictItem, removeDictItem } from '@/modules/system/service'
 import { mergeI18nField } from '@/modules/shared/i18n'
-import type { DictType, DictItem } from '@/types/system'
+import type { DictType, DictItem, DictTypePayload, DictItemPayload } from '@/types/system'
 import type { ProTableColumns } from '@/components/proTable/types'
 import { Logger } from '@/utils/logger'
 import { CONFIRM_DIALOG_TITLE } from '@/constants/messages'
@@ -204,21 +198,23 @@ const { getButtonInfoFull } = usePermission()
 
 const updateButtonInfo = getButtonInfoFull('sysDict:update')
 const deleteButtonInfo = getButtonInfoFull('sysDict:delete')
-const { options: commonStatusOptions, tagMap: commonStatusTagMap, load: loadCommonStatusOptions } = useDictOptions(SYSTEM_DICT_TYPES.commonStatus, commonStatusFallbackOptions)
+const { options: statusDict, tagMap: commonStatusTagMap, load: loadCommonStatusOptions } = useDictOptions(SYSTEM_DICT_TYPES.commonStatus, commonStatusFallbackOptions)
+const commonStatusOptions = computed(() => toCommonStatusOptions(statusDict.value))
 const { tagMap: yesNoTagMap, load: loadYesNoOptions } = useDictOptions(SYSTEM_DICT_TYPES.yesNo, yesNoFallbackOptions)
 
-const onTypeSearch = (model: Record<string, unknown>) => {
+const onTypeSearch = (model: Partial<typeof typeQuery>) => {
     Object.assign(typeQuery, model)
     handleTypeSearch()
 }
 
 const activeTab = ref<'type' | 'item'>('type')
+const setActiveTab = (value: TabPaneName) => {
+    if (value === 'type' || value === 'item') activeTab.value = value
+}
 const selectedTypeCode = ref('')
 
-/* eslint-disable prefer-const */
-let typeQuery = reactive(createDictTypeQuery())
-let itemQuery = reactive(createDictItemQuery(''))
-/* eslint-enable prefer-const */
+const typeQuery = reactive(createDictTypeQuery())
+const itemQuery = reactive(createDictItemQuery(''))
 
 const {
     handleReset: handleTypeReset,
@@ -249,12 +245,7 @@ const {
     }),
     fetcher: async (params) => {
         if (!params.type_code) {
-            return {
-                list: [],
-                total: 0,
-                page: params.page ?? 1,
-                pageSize: params.per_page ?? 10,
-            }
+            return emptyListPage(params)
         }
         return fetchDictItemList(params)
     },
@@ -327,7 +318,7 @@ const showTypeDrawer = ref(false)
 const typeSubmitting = ref(false)
 const typeFormRef = ref<FormInstance>()
 const currentTypeId = ref<number | string | null>(null)
-const typeFormData = reactive({
+const typeFormData = reactive<DictTypePayload>({
     type_code: '',
     type_name_i18n: createLocaleTextMap(),
     status: 1,
@@ -355,13 +346,14 @@ const typeFormRules = computed(() => ({
 }))
 
 const showItemDrawer = ref(false)
+const captureItemSession = useDialogSession(showItemDrawer)
 const itemSubmitting = ref(false)
 const itemFormRef = ref<FormInstance>()
 const currentItemId = ref<number | string | null>(null)
-const itemFormData = reactive({
+const itemFormData = reactive<DictItemPayload>({
     type_code: '',
     label_i18n: createLocaleTextMap(),
-    value: '' as string | number,
+    value: '',
     color: '',
     tag_type: '',
     is_default: 0,
@@ -370,6 +362,9 @@ const itemFormData = reactive({
     remark: '',
 })
 
+const setFlag = <K extends 'status' | 'is_default'>(form: Partial<Record<K, number>>, key: K, value: unknown) => {
+    if (value === 0 || value === 1) form[key] = value
+}
 const itemEditMode = computed(() => currentItemId.value !== null)
 const itemFormTitle = computed(() => (itemEditMode.value ? t('system.dict.editItemTitle') : t('system.dict.addItemTitle')))
 const itemFormRules = computed(() => ({
@@ -457,7 +452,7 @@ const openEditTypeDrawer = async (row: DictType) => {
         currentTypeId.value = row.id
         Object.assign(typeFormData, {
             type_code: detail.type_code || '',
-            type_name_i18n: mergeI18nField(detail as unknown as Record<string, unknown>, 'type_name_i18n', undefined, locale.value),
+            type_name_i18n: mergeI18nField({ type_name: detail.type_name, type_name_i18n: detail.type_name_i18n }, 'type_name_i18n', undefined, locale.value),
             status: Number(detail.status ?? 1),
             sort: Number(detail.sort ?? 0),
             remark: detail.remark || '',
@@ -475,7 +470,7 @@ const openEditItemDrawer = async (row: DictItem) => {
     currentItemId.value = row.id
     Object.assign(itemFormData, {
         type_code: row.type_code,
-        label_i18n: mergeI18nField(row as unknown as Record<string, unknown>, 'label_i18n', undefined, locale.value),
+        label_i18n: mergeI18nField({ label: row.label, label_i18n: row.label_i18n }, 'label_i18n', undefined, locale.value),
         value: row.value ?? '',
         color: row.color || '',
         tag_type: row.tag_type || '',
@@ -491,8 +486,9 @@ const openEditItemDrawer = async (row: DictItem) => {
 
 const submitTypeForm = async () => {
     if (typeSubmitting.value) return
+    const request = detailRequest
     const valid = await validateFormSafely(typeFormRef.value, 'dict-type-form')
-    if (!valid) return
+    if (!valid || request !== detailRequest || typeSubmitting.value) return
 
     const payload = {
         type_name_i18n: typeFormData.type_name_i18n,
@@ -511,7 +507,7 @@ const submitTypeForm = async () => {
             ElMessage.success(t('common.result.addSuccess'))
         }
         invalidateDictOptionsCache()
-        showTypeDrawer.value = false
+        if (request === detailRequest) showTypeDrawer.value = false
         await Promise.all([getTypeList(), loadTypeOptions()])
     } catch (error) {
         Logger.error('提交字典类型失败:', error)
@@ -521,9 +517,10 @@ const submitTypeForm = async () => {
 }
 
 const submitItemForm = async () => {
+    const isCurrent = captureItemSession()
     if (itemSubmitting.value) return
     const valid = await validateFormSafely(itemFormRef.value, 'dict-item-form')
-    if (!valid) return
+    if (!valid || !isCurrent() || itemSubmitting.value) return
 
     const payload = {
         type_code: itemFormData.type_code,
@@ -547,7 +544,7 @@ const submitItemForm = async () => {
             ElMessage.success(t('common.result.addSuccess'))
         }
         invalidateDictOptionsCache()
-        showItemDrawer.value = false
+        if (isCurrent()) showItemDrawer.value = false
         await handleItemSearch()
     } catch (error) {
         Logger.error('提交字典项失败:', error)
@@ -616,7 +613,7 @@ const itemActionButtons = computed(() => [
     },
 ])
 
-const typeColumns = computed<ProTableColumns<DictType>>(() => [
+const typeColumns = computed<ProTableColumns<DictType, typeof typeQuery>>(() => [
     { prop: 'id', sortable: 'custom', h_label: t('common.labels.id'), width: 80, align: 'center' },
     {
         prop: 'type_code',
@@ -649,7 +646,7 @@ const typeColumns = computed<ProTableColumns<DictType>>(() => [
     { prop: 'updated_at', sortable: 'custom', h_label: t('common.labels.updatedAt'), width: 160, align: 'center' },
 ])
 
-const itemColumns = computed<ProTableColumns<DictItem>>(() => [
+const itemColumns = computed<ProTableColumns<DictItem, typeof itemQuery>>(() => [
     { prop: 'id', sortable: 'custom', h_label: t('common.labels.id'), width: 80, align: 'center' },
     { prop: 'label', h_label: t('system.dict.itemLabel'), minWidth: 160, overflow: true },
     { prop: 'value', sortable: 'custom', h_label: t('system.dict.itemValue'), minWidth: 120, overflow: true },

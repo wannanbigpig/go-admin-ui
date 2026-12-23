@@ -1,4 +1,4 @@
-import { defineComponent, h, isRef, reactive, ref } from 'vue'
+import { defineComponent, h, isRef } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
@@ -35,23 +35,29 @@ vi.mock('vue-i18n', async (importOriginal) => ({
 vi.mock('vue-router', async (importOriginal) => ({
     ...(await importOriginal<typeof import('vue-router')>()),
     useRoute: () => ({ query: mocks.routeQuery }),
+    useRouter: () => ({ push: vi.fn() }),
 }))
 vi.mock('@/composables/usePermission', () => ({ usePermission: () => ({ getButtonInfoFull: () => null, checkPermission: () => false }) }))
 vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copyText: vi.fn() }) }))
 vi.mock('@/api/adminUser', () => ({ getAdminUserOptions: mocks.getAdminUserOptions }))
-vi.mock('@/modules/log/useRequestLogPage', () => ({
-    useRequestLogPage: (options: unknown) => {
-        mocks.mode = options
-        return {
-            loading: ref(false),
-            logList: ref([]),
-            pagination: reactive({ page: 1, pageSize: 10, total: 0 }),
-            queryFormRef: ref(),
-            queryWhere: reactive({ request_id: '', operator_account: '', operator_id: undefined, request_kind: null, execution_time_scope: null, ip: '', scope: null }),
-            dateRange: ref([]),
-            showDetailDrawer: ref(false),
-            currentDetail: ref({
+vi.mock('@/modules/log/useRequestLogPage', async (original) => {
+    const { useRequestLogPage } = await original<typeof import('@/modules/log/useRequestLogPage')>()
+    return {
+        useRequestLogPage: (options: Parameters<typeof useRequestLogPage>[0]) => {
+            mocks.mode = options
+            const page = useRequestLogPage(options)
+            page.showDetailDrawer.value = true
+            page.currentDetail.value = {
                 id: 1,
+                request_id: 'sample',
+                method: 'GET',
+                base_url: '/sample',
+                operation_status: 0,
+                operator_account: 'admin',
+                operator_name: 'Admin',
+                ip: '127.0.0.1',
+                execution_time_us: 150,
+                response_status: 200,
                 operation_name: 'detail',
                 jwt_id: 'private-jwt-id',
                 request_body: '{"value":"request-sample"}',
@@ -75,27 +81,17 @@ vi.mock('@/modules/log/useRequestLogPage', () => ({
                     ],
                     omitted_count: 1,
                 },
-            }),
-            detailLoading: ref(false),
-            activeCollapse: ref([]),
-            exporting: ref(false),
-            formatJson: mocks.formatJson,
-            formatIpAddress: vi.fn(),
-            getMethodTagType: vi.fn(),
-            getRequestKindTagType: vi.fn(),
-            getExecutionTimeScopeTagType: vi.fn(),
-            getResponseStatusTagType: vi.fn(),
-            formatExecutionTimeDisplay: vi.fn(),
-            handleSortChange: vi.fn(),
-            handleSearch: vi.fn(),
-            handleReset: mocks.handleReset,
-            getList: mocks.getList,
-            openDetailDrawer: mocks.openDetailDrawer,
-            openMaskConfigDialog: vi.fn(),
-            exportCsv: vi.fn(),
-        }
-    },
-}))
+            }
+            return {
+                ...page,
+                formatJson: mocks.formatJson,
+                handleReset: mocks.handleReset,
+                getList: mocks.getList,
+                openDetailDrawer: mocks.openDetailDrawer,
+            }
+        },
+    }
+})
 vi.mock('@/utils/logger', () => ({ Logger: { error: vi.fn() } }))
 
 import { ElTabs, ElTabPane, ElTag } from 'element-plus'
@@ -160,6 +156,12 @@ const FormItemStub = defineComponent({
     setup(props, { slots }) {
         return () => h('div', { 'data-field': props.prop }, slots.default?.())
     },
+})
+
+const SelectStub = defineComponent({
+    inheritAttrs: false,
+    props: ['loading', 'remoteMethod'],
+    template: '<div :aria-busy="loading"><input v-if="remoteMethod" @input="remoteMethod($event.target.value)" /><slot /></div>',
 })
 
 const TableColumnStub = defineComponent({
@@ -277,9 +279,9 @@ describe('personal request-log page', () => {
         expect(mocks.openDetailDrawer).toHaveBeenCalledWith(expect.objectContaining({ id: 12 }))
     })
 
-    it('formats admin details as tabs are opened and keeps controls in sync when mode changes', async () => {
+    const mountAdminPage = () => {
         mocks.routeQuery = {}
-        const wrapper = mount(RequestLogPage, {
+        return mount(RequestLogPage, {
             props: { mode: 'admin' },
             global: {
                 config: { warnHandler: vi.fn() },
@@ -298,8 +300,8 @@ describe('personal request-log page', () => {
                     ElCol: SlotStub,
                     ElFormItem: FormItemStub,
                     ElInput: true,
-                    ElSelect: SlotStub,
-                    ElOption: true,
+                    ElSelect: SelectStub,
+                    ElOption: { props: ['label'], template: '<span>{{ label }}</span>' },
                     ElTableColumn: TableColumnStub,
                     ElDrawer: SlotStub,
                     ElDivider: SlotStub,
@@ -308,6 +310,75 @@ describe('personal request-log page', () => {
                 },
             },
         })
+    }
+
+    it('操作人搜索只展示最后一次结果，旧请求不能提前结束加载或清空新结果', async () => {
+        const initial = Promise.withResolvers<unknown[]>()
+        const first = Promise.withResolvers<unknown[]>()
+        const latest = Promise.withResolvers<unknown[]>()
+        mocks.getAdminUserOptions.mockReturnValueOnce(initial.promise).mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise)
+        const wrapper = mountAdminPage()
+        try {
+            const select = wrapper.get('[data-field="operator_id"]')
+            const input = select.get('input')
+            await input.setValue('a')
+            await input.setValue('ab')
+            expect(mocks.getAdminUserOptions.mock.calls).toEqual([[''], ['a'], ['ab']])
+            initial.resolve([{ id: 1, username: 'initial' }])
+            await flushPromises()
+            expect(select.get('[aria-busy]').attributes('aria-busy')).toBe('true')
+            expect(select.text()).not.toContain('initial')
+            latest.resolve([{ id: 2, username: 'ab', nickname: '新结果' }])
+            await flushPromises()
+            expect(select.get('[aria-busy]').attributes('aria-busy')).toBe('false')
+            first.reject(new Error('stale'))
+            await flushPromises()
+            expect(select.text()).toBe('ab (新结果)')
+            mocks.getAdminUserOptions.mockRejectedValueOnce(new Error('offline'))
+            await input.setValue('')
+            await flushPromises()
+            expect(mocks.getAdminUserOptions).toHaveBeenLastCalledWith('')
+            expect(select.text()).toBe('')
+            expect(select.get('[aria-busy]').attributes('aria-busy')).toBe('false')
+        } finally {
+            first.resolve([])
+            latest.resolve([])
+            wrapper.unmount()
+        }
+    })
+
+    it('切到个人日志后旧操作人响应失效，返回管理日志后新输入优先于初始化', async () => {
+        const initial = Promise.withResolvers<unknown[]>()
+        const reset = Promise.withResolvers<void>()
+        mocks.getAdminUserOptions.mockReturnValueOnce(initial.promise)
+        const wrapper = mountAdminPage()
+        try {
+            await wrapper.setProps({ mode: 'self' })
+            await flushPromises()
+            expect(mocks.getAdminUserOptions).toHaveBeenCalledOnce()
+            mocks.handleReset.mockReturnValueOnce(reset.promise)
+            await wrapper.setProps({ mode: 'admin' })
+            const select = wrapper.get('[data-field="operator_id"]')
+            expect(select.get('[aria-busy]').attributes('aria-busy')).toBe('false')
+            initial.resolve([{ id: 1, username: 'previous' }])
+            await flushPromises()
+            expect(select.text()).toBe('')
+            mocks.getAdminUserOptions.mockResolvedValueOnce([{ id: 3, username: 'current' }])
+            await select.get('input').setValue('current')
+            await flushPromises()
+            reset.resolve()
+            await flushPromises()
+            expect(mocks.getAdminUserOptions).toHaveBeenLastCalledWith('current')
+            expect(select.text()).toBe('current')
+        } finally {
+            initial.resolve([])
+            reset.resolve()
+            wrapper.unmount()
+        }
+    })
+
+    it('formats admin details as tabs are opened and keeps controls in sync when mode changes', async () => {
+        const wrapper = mountAdminPage()
         await flushPromises()
 
         expect(wrapper.find('[data-field="operator_account"]').exists()).toBe(true)

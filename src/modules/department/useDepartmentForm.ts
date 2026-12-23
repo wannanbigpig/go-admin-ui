@@ -17,7 +17,8 @@ interface UseDepartmentFormOptions {
 export function useDepartmentForm({ departmentOptions, getChildrenIds, refreshList }: UseDepartmentFormOptions) {
     const showDrawer = ref(false)
     const formDataRef = ref<FormInstance>()
-    const formTitle = ref('')
+    const titleKey = ref('permission.department.addTitle')
+    const formTitle = computed(() => translate(titleKey.value))
     const currentIndex = ref<number | null>(null)
     const { isSubmitting, runWithSubmitLock } = useSubmitLock()
     let detailRequestVersion = 0
@@ -30,27 +31,15 @@ export function useDepartmentForm({ departmentOptions, getChildrenIds, refreshLi
     }, { flush: 'sync' })
 
     const initialFormData = createDepartmentForm()
-    const formData = reactive({ ...initialFormData }) as Department
-    const originalFormData = ref<Department | null>(null)
+    const formData = reactive<Omit<Department, 'sort'> & { sort: number | null | undefined }>({ ...initialFormData })
+    const editBaseline = ref<{ pid: Department['pid']; sort: number; protected: boolean } | null>(null)
 
-    const isEditMode = computed(() => !!originalFormData.value)
-    const isProtectedEditingDepartment = computed(() => (isEditMode.value && originalFormData.value ? isProtectedDepartment(originalFormData.value) : false))
+    const isEditMode = computed(() => editBaseline.value !== null)
+    const isProtectedEditingDepartment = computed(() => editBaseline.value?.protected === true)
     const getDynamicRules = createDepartmentRules
 
     const resetFormData = () => {
         Object.assign(formData, { ...createDepartmentForm() })
-    }
-
-    const saveOriginalData = () => {
-        originalFormData.value = JSON.parse(
-            JSON.stringify({
-                id: formData.id,
-                name: formData.name,
-                sort: formData.sort,
-                pid: formData.pid,
-                description: formData.description,
-            })
-        )
     }
 
     const filteredParentOptions = computed(() => {
@@ -68,24 +57,26 @@ export function useDepartmentForm({ departmentOptions, getChildrenIds, refreshLi
     const openEditDrawer = async (type: number, row: Department | null, index: number | null, fixedParentId: number | string | null = null) => {
         const requestVersion = ++detailRequestVersion
         detailLoading.value = true
-        originalFormData.value = null
+        editBaseline.value = null
         resetFormData()
         currentIndex.value = index
         showDrawer.value = true
 
         if (type === DEPARTMENT_EDIT_TYPE.EDIT && row) {
-            formTitle.value = translate('permission.department.editTitle')
+            titleKey.value = 'permission.department.editTitle'
             try {
                 const deptData = await fetchDepartmentDetail(row.id)
                 if (requestVersion !== detailRequestVersion) return
+                const sort = deptData.sort ?? 100
+                const pid = deptData.pid ?? 0
+                editBaseline.value = { pid, sort, protected: isProtectedDepartment(deptData) || isProtectedDepartment(row) }
                 Object.assign(formData, {
                     id: deptData.id,
                     name: deptData.name || '',
-                    sort: deptData.sort ?? 100,
-                    pid: deptData.pid ?? 0,
+                    sort,
+                    pid,
                     description: deptData.description || '',
                 })
-                saveOriginalData()
             } catch (error) {
                 if (requestVersion !== detailRequestVersion) return
                 Logger.error('获取部门详情失败:', error)
@@ -93,8 +84,7 @@ export function useDepartmentForm({ departmentOptions, getChildrenIds, refreshLi
                 return
             }
         } else {
-            formTitle.value = translate('permission.department.addTitle')
-            originalFormData.value = null
+            titleKey.value = 'permission.department.addTitle'
             if (fixedParentId !== null) {
                 formData.pid = fixedParentId
             }
@@ -112,12 +102,16 @@ export function useDepartmentForm({ departmentOptions, getChildrenIds, refreshLi
         const requestVersion = detailRequestVersion
         const wasEditing = isEditMode.value
         const valid = await validateFormSafely(formDataRef.value, translate('validation.department.formName'))
-        if (!valid || requestVersion !== detailRequestVersion) return
+        if (!valid || requestVersion !== detailRequestVersion || formData.sort == null) return
 
+        const submitData = { name: formData.name, pid: formData.pid, sort: formData.sort, description: formData.description }
+        if (editBaseline.value?.protected) {
+            submitData.pid = editBaseline.value.pid
+            submitData.sort = editBaseline.value.sort
+        }
         await runWithSubmitLock(async () => {
-            const submitData = { ...formData }
             if (wasEditing) {
-                await updateDepartmentItem(submitData)
+                await updateDepartmentItem({ ...submitData, id: formData.id })
             } else {
                 await createDepartmentItem(submitData)
             }

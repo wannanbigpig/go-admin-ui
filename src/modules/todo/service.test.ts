@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as todoApi from '@/api/todo'
-import { fetchTodoListWithSummary, isManualTodo, isTodoPriority, isTodoStatus, sortActiveTodos } from './service'
+import { fetchTodoReminderPreference, fetchTodoListWithSummary, isManualTodo, isTodoPriority, isTodoStatus, sortActiveTodos } from './service'
 import type { TodoItem } from '@/types/todo'
 
 const todo = (overrides: Partial<TodoItem>): TodoItem => ({
@@ -13,6 +13,11 @@ const todo = (overrides: Partial<TodoItem>): TodoItem => ({
 
 describe('modules/todo/service', () => {
     afterEach(() => vi.restoreAllMocks())
+
+    it('does not turn an empty preference into a writable default', async () => {
+        vi.spyOn(todoApi, 'getTodoReminderPreference').mockResolvedValueOnce(JSON.parse('null'))
+        await expect(fetchTodoReminderPreference()).rejects.toThrow('Invalid todo reminder preference')
+    })
 
     it('一次列表请求同时取得分页和分组汇总', async () => {
         const summary = { total: 3, pending: 2, processing: 1, completed: 0, canceled: 0, overdue: 1, due_today: 0 }

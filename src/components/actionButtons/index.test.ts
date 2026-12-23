@@ -19,7 +19,7 @@ hoisted.mockGetButtonInfoFull.mockImplementation(() => ({
     is_show: hoisted.permissionState.isShow,
 }))
 
-const createButtons = () => [{ permission: 'demo:update', text: 'Fallback' }]
+const createButtons = () => [{ permission: 'demo:update' }]
 
 vi.mock('@/composables/usePermission', () => ({
     usePermission: () => ({
@@ -44,10 +44,48 @@ const ActionButtonStub = defineComponent({
         buttonInfo: { type: Object, default: null },
         text: { type: String, default: '' },
     },
-    template: '<button>{{ buttonInfo?.title || text }}</button>',
+    template: '<button>{{ text || buttonInfo?.title }}</button>',
 })
 
 describe('components/actionButtons/index.vue', () => {
+    it('相同权限的操作切换平铺和折叠时保留独立文案和事件', async () => {
+        hoisted.permissionState.isShow = true
+        hoisted.permissionState.title = '编辑'
+        const move = vi.fn()
+        const rename = vi.fn()
+        const wrapper = mount(ActionButtons, {
+            props: {
+                buttons: [
+                    { permission: null, text: '详情' },
+                    { key: 'rename', permission: 'file:update', text: '重命名', click: rename },
+                    { key: 'move', permission: 'file:update', text: '移动', click: move },
+                ],
+                scope: { row: { id: 1 }, $index: 3 },
+            },
+            global: {
+                stubs: {
+                    XlActionButton: ActionButtonStub,
+                    ElDropdown: { template: '<div><slot name="dropdown" /></div>' },
+                    ElDropdownMenu: { template: '<div><slot /></div>' },
+                    ElDropdownItem: { template: '<button><slot /></button>' },
+                    ElTooltip: { template: '<div><slot /></div>' },
+                    ElButton: true,
+                    ElIcon: true,
+                },
+            },
+        })
+        const labels = () => wrapper.findAll('button').map((item) => item.text())
+        expect(labels()).toEqual(['详情', '重命名', '移动'])
+        await wrapper.findAll('button')[2].trigger('click')
+        expect(move).toHaveBeenCalledWith({ id: 1 }, 3)
+        expect(rename).not.toHaveBeenCalled()
+
+        await wrapper.setProps({ maxVisibleButtons: 3 })
+        expect(labels()).toEqual(['详情', '重命名', '移动'])
+        await wrapper.findAll('button')[1].trigger('click')
+        expect(rename).toHaveBeenCalledWith({ id: 1 }, 3)
+    })
+
     it('应按当前权限信息动态显示按钮文案与 is_show', async () => {
         hoisted.permissionState.isShow = true
         hoisted.permissionState.title = 'Edit'

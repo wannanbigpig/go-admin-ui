@@ -32,6 +32,7 @@ export default {
         collapseAll: 'Collapse All',
         clear: 'Clear',
         retry: 'Retry',
+        toggleField: 'Toggle {field} visibility',
         toggleVisibility: 'Toggle visibility',
     },
     labels: {
@@ -64,9 +65,9 @@ export default {
         inputPassword: 'Please enter password',
         inputConfirmPassword: 'Please confirm password',
         selectStatus: 'Please select status',
-        selectDepartment: 'Please select department',
+        selectDepartment: 'Select department',
         selectRole: 'Please select role',
-        selectMethod: 'Please select request method',
+        selectMethod: 'Select method',
     },
     date: {
         start: 'Start Time',

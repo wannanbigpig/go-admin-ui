@@ -20,6 +20,7 @@
                 <span v-else>{{ val }}</span>
             </template>
             <template #operation>
+                <!-- @vue-generic {OnlineSession} -->
                 <el-table-column width="110" :label="t('common.labels.operation')" align="center" fixed="right">
                     <template #default="scope">
                         <xl-action-button
@@ -28,7 +29,7 @@
                             link
                             :show-icon="false"
                             :text="t('log.session.revoke')"
-                            :disabled="Number(scope.row.is_revoked) === 1 || revokingId === scope.row.id"
+                            :disabled="isRevokeDisabled(scope.row)"
                             @click="handleRevoke(scope.row)"
                         />
                     </template>
@@ -45,7 +46,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import xlProTable from '@/components/proTable/index.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
 import { useI18n } from 'vue-i18n'
-import { useListPage } from '@/composables/useListPage'
+import { emptyListPage, useListPage } from '@/composables/useListPage'
 import { createOnlineSessionQuery } from '@/modules/log/model'
 import { fetchOnlineSessionList, revokeOnlineSessionById } from '@/modules/log/service'
 import { applyDateRangeToQuery } from '@/modules/log/helpers'
@@ -73,8 +74,7 @@ const {
     sortFields: ['token_expires', 'created_at'],
     transformParams: (query) => {
         const params = { ...query }
-        const selectedDateRange = dateRange.value.length === 2 ? dateRange.value : null
-        applyDateRangeToQuery(params, selectedDateRange)
+        applyDateRangeToQuery(params, dateRange.value)
         return params
     },
     fetcher: async (params) => {
@@ -82,34 +82,25 @@ const {
             return await fetchOnlineSessionList(params)
         } catch (error) {
             Logger.error('获取在线会话列表失败:', error)
-            return {
-                list: [],
-                total: 0,
-                page: params.page ?? 1,
-                pageSize: params.per_page ?? 10,
-            }
+            return emptyListPage(params)
         }
     },
 })
 
-const searchModel = reactive({
+const searchModel = reactive<{ uid: string; username: string; ip: string; is_revoked: '' | 0 | 1; dateRange: [] | [string, string] }>({
     uid: '',
     username: '',
     ip: '',
     is_revoked: '',
-    dateRange: [] as string[],
+    dateRange: [],
 })
 
-const onSearch = (model: Record<string, unknown>) => {
-    queryWhere.uid = (model.uid as string) || null
-    queryWhere.username = (model.username as string) || null
-    queryWhere.ip = (model.ip as string) || null
-    queryWhere.is_revoked = model.is_revoked !== undefined && model.is_revoked !== '' ? (model.is_revoked as number) : null
-    if (Array.isArray(model.dateRange) && model.dateRange.length === 2) {
-        dateRange.value = model.dateRange as [string, string]
-    } else {
-        dateRange.value = []
-    }
+const onSearch = (model: Partial<typeof searchModel>) => {
+    queryWhere.uid = model.uid || null
+    queryWhere.username = model.username || null
+    queryWhere.ip = model.ip || null
+    queryWhere.is_revoked = model.is_revoked !== undefined && model.is_revoked !== '' ? model.is_revoked : null
+    dateRange.value = model.dateRange ?? []
     handleSearch()
 }
 
@@ -118,15 +109,18 @@ const onReset = async () => {
     await rawHandleReset()
 }
 
-const revokingId = ref<number | string | null>(null)
+const revokingIds = reactive(new Set<string>())
+const isRevokeDisabled = (row: OnlineSession) => Number(row.is_revoked) === 1 || revokingIds.has(String(row.id))
 
 const handleRevoke = async (row: OnlineSession) => {
+    if (isRevokeDisabled(row)) return
+    const key = String(row.id)
+    revokingIds.add(key)
     try {
         const { value } = await ElMessageBox.prompt(t('log.session.revokeConfirm'), t(CONFIRM_DIALOG_TITLE), {
             type: 'warning',
             inputPlaceholder: t('log.session.revokeReasonPlaceholder'),
         })
-        revokingId.value = row.id
         await revokeOnlineSessionById(row.id, value || '')
         ElMessage.success(t('common.result.operationSuccess'))
         await getList()
@@ -134,11 +128,11 @@ const handleRevoke = async (row: OnlineSession) => {
         if (error === 'cancel' || error === 'close') return
         Logger.error('撤销会话失败:', error)
     } finally {
-        revokingId.value = null
+        revokingIds.delete(key)
     }
 }
 
-const searchSchema = computed<ProTableSearchSchema>(() => [
+const searchSchema = computed<ProTableSearchSchema<typeof searchModel>>(() => [
     {
         prop: 'uid',
         label: t('log.session.uid'),

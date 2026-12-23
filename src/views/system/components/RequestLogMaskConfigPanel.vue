@@ -19,33 +19,33 @@
                 <section class="request-mask-section is-full fade-in-up" style="animation-delay: 0.1s">
                     <div class="request-mask-section-header">
                         <div class="header-title">
-                            <h4>{{ t('system.requestMask.common') }}</h4>
+                            <h4>{{ t(maskLabels.common) }}</h4>
                             <span class="header-tip">{{ t('system.requestMask.commonTip') }}</span>
                         </div>
                     </div>
                     <div class="section-content textarea-wrapper">
                         <el-input v-model="maskConfigText.common" type="textarea" :rows="8" resize="none" :placeholder="t('system.requestMask.placeholder')" />
-                        <div class="expand-icon" @click="openExpandDialog('common', t('system.requestMask.common'))" :title="t('common.actions.expand')">
+                        <button type="button" class="expand-icon" :aria-label="t('common.actions.expand') + ' ' + t(maskLabels['common'])" @click="openExpandDialog('common')" :title="t('common.actions.expand')">
                             <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M10 21v-2H6.41l4.5-4.5-1.41-1.41-4.5 4.5V14H3v7h7zm4.5-10.09L19 6.41V10h2V3h-7v2h3.59l-4.5 4.5 1.41 1.41z" /></svg>
-                        </div>
+                        </button>
                     </div>
                 </section>
 
-                <section v-for="(group, index) in maskFieldGroups" :key="group.title" class="request-mask-section fade-in-up" :style="{ animationDelay: `${0.2 + index * 0.1}s` }">
+                <section v-for="(group, index) in maskFieldGroups" :key="group.titleKey" class="request-mask-section fade-in-up" :style="{ animationDelay: `${0.2 + index * 0.1}s` }">
                     <div class="request-mask-section-header">
                         <div class="header-title">
-                            <h4>{{ group.title }}</h4>
+                            <h4>{{ t(group.titleKey) }}</h4>
                         </div>
                     </div>
                     <div class="request-mask-fields">
-                        <el-form-item v-for="field in group.fields" :key="field.key" :label="field.label">
+                        <el-form-item v-for="field in group.fields" :key="field" :label="t(maskLabels[field])">
                             <div class="textarea-wrapper">
-                                <el-input v-model="maskConfigText[field.key]" type="textarea" :rows="8" resize="none" :placeholder="t('system.requestMask.placeholder')" />
-                                <div class="expand-icon" @click="openExpandDialog(field.key, field.label)" :title="t('common.actions.expand')">
+                                <el-input v-model="maskConfigText[field]" type="textarea" :rows="8" resize="none" :placeholder="t('system.requestMask.placeholder')" />
+                                <button type="button" class="expand-icon" :aria-label="t('common.actions.expand') + ' ' + t(maskLabels[field])" @click="openExpandDialog(field)" :title="t('common.actions.expand')">
                                     <svg viewBox="0 0 24 24" width="14" height="14">
                                         <path fill="currentColor" d="M10 21v-2H6.41l4.5-4.5-1.41-1.41-4.5 4.5V14H3v7h7zm4.5-10.09L19 6.41V10h2V3h-7v2h3.59l-4.5 4.5 1.41 1.41z" />
                                     </svg>
-                                </div>
+                                </button>
                             </div>
                         </el-form-item>
                     </div>
@@ -101,38 +101,28 @@ const maskConfigText = reactive<Record<keyof RequestLogMaskConfig, string>>({
     response_body: '',
 })
 
-type MaskField = {
-    key: keyof RequestLogMaskConfig
-    label: string
+const maskLabels: Record<keyof RequestLogMaskConfig, string> = {
+    common: 'system.requestMask.common',
+    request_header: 'system.requestMask.requestHeader',
+    request_body: 'system.requestMask.requestBody',
+    response_header: 'system.requestMask.responseHeader',
+    response_body: 'system.requestMask.responseBody',
 }
+const maskFieldGroups = [
+    { titleKey: 'system.requestMask.requestGroup', fields: ['request_header', 'request_body'] },
+    { titleKey: 'system.requestMask.responseGroup', fields: ['response_header', 'response_body'] },
+] as const
 
 const MASK_CONFIG_FIELDS: Array<keyof RequestLogMaskConfig> = ['common', 'request_header', 'request_body', 'response_header', 'response_body']
 
 const expandDialogVisible = ref(false)
 const currentExpandField = ref<keyof RequestLogMaskConfig | null>(null)
-const currentExpandTitle = ref('')
+const currentExpandTitle = computed(() => currentExpandField.value ? t(maskLabels[currentExpandField.value]) : '')
 
-const openExpandDialog = (field: keyof RequestLogMaskConfig, title: string) => {
+const openExpandDialog = (field: keyof RequestLogMaskConfig) => {
     currentExpandField.value = field
-    currentExpandTitle.value = title
     expandDialogVisible.value = true
 }
-const maskFieldGroups = computed<Array<{ title: string; fields: MaskField[] }>>(() => [
-    {
-        title: t('system.requestMask.requestGroup'),
-        fields: [
-            { key: 'request_header', label: t('system.requestMask.requestHeader') },
-            { key: 'request_body', label: t('system.requestMask.requestBody') },
-        ],
-    },
-    {
-        title: t('system.requestMask.responseGroup'),
-        fields: [
-            { key: 'response_header', label: t('system.requestMask.responseHeader') },
-            { key: 'response_body', label: t('system.requestMask.responseBody') },
-        ],
-    },
-])
 
 function parseMaskConfigText(text: string) {
     return text
@@ -326,6 +316,8 @@ onMounted(() => {
     width: 100%;
 
     .expand-icon {
+        border: 0;
+        padding: 0;
         position: absolute;
         bottom: 6px;
         right: 6px;

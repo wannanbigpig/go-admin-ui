@@ -71,7 +71,7 @@ describe('home monitor lifecycle', () => {
         vi.doMock('@/modules/dashboard/echarts', loadChartModule)
         mocks.monitor.mockResolvedValue(null)
         mocks.statistics.mockResolvedValue({
-            trend: { days: [{ date: '2026-09-17', request_count: 1, error_count: 0, login_count: 1 }] },
+            trend: { days: [{ date: '2026-09-16', request_count: 0, error_count: 0, login_count: 0 }, { date: '2026-09-17', request_count: 1, error_count: 0, login_count: 1 }] },
             errors: { status_codes: [] },
         })
         const wrapper = mount(Home, {
@@ -258,12 +258,18 @@ describe('home monitor lifecycle', () => {
         await flushPromises()
 
         expect(mocks.statistics).toHaveBeenLastCalledWith({ start_date: '2026-09-01', end_date: '2026-09-10' })
+        await wrapper.get('[data-testid="dashboard-range-7d"]').trigger('click')
+        await flushPromises()
+        await wrapper.get('[data-testid="dashboard-range-custom"]').trigger('click')
+        await flushPromises()
+        expect(mocks.statistics).toHaveBeenCalledTimes(5)
+        expect(mocks.statistics).toHaveBeenLastCalledWith({ start_date: '2026-09-01', end_date: '2026-09-10' })
         expect(mocks.overview).toHaveBeenCalledTimes(1)
         wrapper.unmount()
     })
 
     it('keeps the latest selected range and updates the existing chart instance', async () => {
-        const stats = (date: string) => ({ trend: { days: [{ date, request_count: 1, error_count: 0, login_count: 1 }] }, errors: { status_codes: [] } })
+        const stats = (date: string) => ({ trend: { days: [{ date: 'previous', request_count: 0, error_count: 0, login_count: 0 }, { date, request_count: 1, error_count: 0, login_count: 1 }] }, errors: { status_codes: [] } })
         mocks.monitor.mockResolvedValue(null)
         mocks.statistics.mockResolvedValueOnce(stats('initial'))
         const wrapper = mount(Home, {
@@ -283,65 +289,105 @@ describe('home monitor lifecycle', () => {
         await flushPromises()
         finishOlder(stats('stale'))
         await flushPromises()
-        expect(mocks.setOption.mock.lastCall?.[0].xAxis.data).toEqual(['latest'])
+        expect(mocks.setOption.mock.lastCall?.[0].xAxis.data).toEqual(['previous', 'latest'])
         expect(mocks.initChart).toHaveBeenCalledTimes(1)
         expect(mocks.dispose).not.toHaveBeenCalled()
         wrapper.unmount()
         expect(mocks.dispose).toHaveBeenCalledTimes(1)
     })
 
-    it('shows error shares and restores the ring even when every status is hidden', async () => {
+    it('shows all three single-day values and keeps a valid empty HTTP result separate from today', async () => {
+        mocks.monitor.mockResolvedValue(null)
+        mocks.overview.mockResolvedValue({ metrics: [], error_codes: [{ status_code: 400, count: 10 }] })
+        mocks.statistics.mockResolvedValue({
+            trend: { days: [{ date: '09-10', request_count: 180, error_count: 0, login_count: 25 }] },
+            errors: { total: 0, status_codes: [] },
+        })
+        const wrapper = mount(Home, { global: { config: { warnHandler: vi.fn() }, stubs: { RecentActivityPanel: true, TodoCard: true, WelcomeClock: true } } })
+        await flushPromises()
+        expect(wrapper.findAll('.trend-single strong').map((n) => n.text())).toEqual(['180', '0', '25'])
+        expect(wrapper.find('.dashboard-chart--trend').exists()).toBe(false)
+        expect(wrapper.find('.error-codes-legend').exists()).toBe(false)
+        expect(wrapper.get('.http-failures strong').text()).toBe('0')
+        expect(wrapper.text()).toContain('home.dashboard.errorCodes.empty')
+        expect(mocks.initChart).not.toHaveBeenCalled()
+        wrapper.unmount()
+    })
+
+    it('scales the selected series independently, preserves comparison and computes shares from timed requests', async () => {
+        mocks.monitor.mockResolvedValue(null)
+        mocks.statistics.mockResolvedValue({
+            trend: { days: [{ date: '09-16', request_count: 180, error_count: 1, login_count: 9 }, { date: '09-17', request_count: 210, error_count: 3, login_count: 4 }] },
+            response_time: { buckets: [{ label: 'lt_100ms', count: 3 }, { label: 'gt_3s', count: 1 }], avg_ms: 105 },
+            errors: { total: 4, status_codes: [] },
+        })
+        const wrapper = mount(Home, { global: { config: { warnHandler: vi.fn() }, stubs: { RecentActivityPanel: true, TodoCard: true, WelcomeClock: true } } })
+        await flushPromises()
+        await vi.dynamicImportSettled()
+        const lines = () => mocks.setOption.mock.calls.filter(([option]) => option.series[0].type === 'line').at(-1)?.[0].series
+        const latency = mocks.setOption.mock.calls.find(([option]) => option.series[0].type === 'bar')![0]
+        expect(latency.yAxis.splitLine.show).toBe(false)
+        expect(wrapper.get('.latency-share').text()).toContain('75%')
+        expect(lines().map((s: { data: number[] }) => s.data)).toEqual([[180, 210]])
+        await wrapper.get('[data-testid="dashboard-trend-errors"]').trigger('click')
+        await flushPromises()
+        expect(lines().map((s: { data: number[] }) => s.data)).toEqual([[1, 3]])
+        await wrapper.get('[data-testid="dashboard-trend-all"]').trigger('click')
+        await flushPromises()
+        expect(lines().map((s: { data: number[] }) => s.data)).toEqual([[180, 210], [1, 3], [9, 4]])
+        expect(mocks.statistics).toHaveBeenCalledTimes(1)
+        wrapper.unmount()
+    })
+
+    it('ranks HTTP bars and restores shares without changing the failure count for the period', async () => {
         mocks.monitor.mockResolvedValue(null)
         mocks.statistics.mockResolvedValue({
             trend: { days: [] },
-            errors: { status_codes: [{ status_code: 500, count: 4 }, { status_code: 400, count: 8 }] },
+            errors: { total: 15, status_codes: [{ status_code: 500, count: 4 }, { status_code: 400, count: 8 }] },
         })
         const wrapper = mount(Home, { global: { config: { warnHandler: vi.fn() }, stubs: { RecentActivityPanel: true, TodoCard: true } } })
         try {
             await flushPromises()
             await vi.dynamicImportSettled()
             const code = (value: string) => wrapper.findAll('.error-codes-legend button').find((button) => button.attributes('aria-label')?.startsWith(value + ' ·'))!
-            const chartOptions = () => mocks.setOption.mock.lastCall?.[0]
-            const chartSlices = () => chartOptions().series[0].data.map(({ name, value }: { name: string; value: number }) => [name, value])
+            const bars = () => wrapper.findAll('.error-codes-legend button[aria-pressed="true"] .http-bar__fill').map((bar) => bar.attributes('style'))
+            const failureTotal = () => wrapper.get('.http-failures strong').text()
             const visibleTotal = () => wrapper.get('.error-codes-total strong').text()
             const share = (value: string) => code(value).get('.error-codes-legend__share').text()
             expect(code('400').attributes('aria-pressed')).toBe('true')
             expect(code('400').get('.error-codes-legend__count').text()).toBe('8 次')
             expect(share('400')).toBe('66.7%')
             expect(code('400').attributes('aria-label')).toBe('400 · 8 次 · 66.7%')
-            expect(chartOptions().series[0].type).toBe('pie')
-            expect(chartOptions().series[0].radius).toEqual(['64%', '88%'])
-            expect(chartSlices()).toEqual([['400', 8], ['500', 4]])
+            expect(bars()).toEqual(['width: 100%;', 'width: 50%;'])
             expect(visibleTotal()).toBe('12')
-            expect(chartOptions().tooltip.formatter({ name: '500', value: 4 })).toBe('500: 4 (33.3%)')
+            expect(failureTotal()).toBe('15')
 
             await code('400').trigger('click')
             expect(code('400').attributes('aria-pressed')).toBe('false')
             expect(code('400').get('.error-codes-legend__count').text()).toBe('8 次')
             expect(share('400')).toBe('0%')
             expect(share('500')).toBe('100%')
-            expect(chartSlices()).toEqual([['500', 4]])
+            expect(bars()).toEqual(['width: 100%;'])
+            expect(failureTotal()).toBe('15')
             expect(visibleTotal()).toBe('4')
-            expect(chartOptions().tooltip.formatter({ name: '500', value: 4 })).toBe('500: 4 (100%)')
 
             await code('500').trigger('click')
-            expect(chartOptions().series[0].showEmptyCircle).toBe(true)
-            expect(chartSlices()).toEqual([])
+            expect(bars()).toEqual([])
+            expect(failureTotal()).toBe('15')
             expect(visibleTotal()).toBe('0')
             expect(code('500').attributes('aria-pressed')).toBe('false')
             expect(share('500')).toBe('0%')
 
             await code('400').trigger('click')
             expect(code('400').attributes('aria-pressed')).toBe('true')
-            expect(chartSlices()).toEqual([['400', 8]])
+            expect(bars()).toEqual(['width: 100%;'])
             expect(visibleTotal()).toBe('8')
             expect(share('400')).toBe('100%')
-            expect(chartOptions().tooltip.formatter({ name: '400', value: 8 })).toBe('400: 8 (100%)')
             expect(mocks.statistics).toHaveBeenCalledTimes(1)
 
             mocks.statistics.mockResolvedValueOnce({
                 trend: { days: [] },
-                errors: { status_codes: [{ status_code: 500, count: 20 }, { status_code: 404, count: 3 }, { status_code: 429, count: 0 }] },
+                errors: { total: 25, status_codes: [{ status_code: 500, count: 20 }, { status_code: 404, count: 3 }, { status_code: 429, count: 0 }] },
             })
             await wrapper.get('[data-testid="dashboard-range-30d"]').trigger('click')
             await flushPromises()
@@ -349,7 +395,8 @@ describe('home monitor lifecycle', () => {
             expect(code('404').attributes('aria-pressed')).toBe('true')
             expect(code('429').get('.error-codes-legend__count').text()).toBe('0 次')
             expect(share('429')).toBe('0%')
-            expect(chartSlices()).toEqual([['404', 3]])
+            expect(bars()).toEqual(['width: 100%;', 'width: 0%;'])
+            expect(failureTotal()).toBe('25')
             expect(visibleTotal()).toBe('3')
             expect(mocks.statistics).toHaveBeenCalledTimes(2)
         } finally {

@@ -17,9 +17,8 @@ const mockLocalStorage = {
     get length() {
         return store.size
     },
-}
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-vi.stubGlobal('localStorage', mockLocalStorage as any)
+} satisfies Storage
+vi.stubGlobal('localStorage', mockLocalStorage)
 
 const activeScopes: EffectScope[] = []
 const createTestScope = <T>(fn: () => T): T => {
@@ -58,7 +57,7 @@ vi.mock('@/utils/logger', () => ({
     Logger: hoisted.mockLogger,
 }))
 
-import { invalidateDictOptionsCache, useDictOptions } from '@/composables/useDictOptions'
+import { buildDictTagMap, invalidateDictOptionsCache, useDictOptions } from '@/composables/useDictOptions'
 import { useSettingStore } from '@/stores/setting'
 import type { DictOption } from '@/types/system'
 
@@ -76,6 +75,15 @@ describe('composables/useDictOptions.ts', () => {
     afterEach(() => {
         activeScopes.forEach((s) => s.stop())
         activeScopes.length = 0
+    })
+
+    it('字典颜色只接受组件支持的类型，未配置或未知的颜色显示为 info', () => {
+        const tags = buildDictTagMap([
+            { value: 1, label: 'A', tag_type: 'primary' },
+            { value: 2, label: 'B', tag_type: 'invalid' },
+            { value: 3, label: 'C' },
+        ])
+        expect(tags).toEqual({ 1: { type: 'primary', text: 'A' }, 2: { type: 'info', text: 'B' }, 3: { type: 'info', text: 'C' } })
     })
 
     it('相同 typeCode 与语言的并发加载应复用同一个请求', async () => {

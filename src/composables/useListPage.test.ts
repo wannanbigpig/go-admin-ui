@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
-import { useListPage } from '@/composables/useListPage'
+import { emptyListPage, useListPage } from '@/composables/useListPage'
 
 vi.mock('@/utils/logger', () => ({
     Logger: {
@@ -16,6 +16,29 @@ interface TestItem {
 }
 
 describe('composables/useListPage.ts', () => {
+    it('clearing a scope immediately discards late data before the next search', async () => {
+        const pending = Promise.withResolvers<{ list: number[]; total: number }>()
+        const onSuccess = vi.fn()
+        const list = useListPage({ query: { page: 3 }, delayFirstFetch: false, fetcher: () => pending.promise, onSuccess })
+        const request = list.getList()
+        list.clearList()
+        pending.resolve({ list: [1], total: 1 })
+        await request
+        expect(list.items.value).toEqual([])
+        expect(list.pagination).toMatchObject({ page: 1, total: 0 })
+        expect(onSuccess).not.toHaveBeenCalled()
+        expect(list.loading.value).toBe(false)
+    })
+
+    it('业务空页保留请求分页，缺省值与首次请求一致', async () => {
+        const fetcher = vi.fn(async (params: { page?: number; per_page?: number }) => emptyListPage(params))
+        const page = useListPage({ query: reactive({}), fetcher, delayFirstFetch: false })
+        await page.getList()
+        expect(fetcher).toHaveBeenCalledWith({ page: 1, per_page: 10 })
+        expect(emptyListPage({})).toEqual({ list: [], total: 0, page: 1, pageSize: 10 })
+        expect(emptyListPage({ page: 3, per_page: 20 })).toEqual({ list: [], total: 0, page: 3, pageSize: 20 })
+    })
+
     it('getList 应写入 items 与分页信息', async () => {
         const query = reactive({
             page: 1,
@@ -100,6 +123,8 @@ describe('composables/useListPage.ts', () => {
 
         await handleSortChange({ prop: 'created_at', order: null })
         expect(fetcher.mock.lastCall?.[0]).not.toHaveProperty('sort_by')
+        await handleSortChange({ prop: null, order: null })
+        expect(fetcher.mock.lastCall?.[0]).not.toHaveProperty('sort_by')
         await handleSortChange({ prop: 'unsafe_column', order: 'descending' })
         expect(fetcher.mock.lastCall?.[0]).not.toHaveProperty('sort_by')
     })
@@ -171,6 +196,35 @@ describe('composables/useListPage.ts', () => {
                 keyword: '',
             })
         )
+    })
+
+    it.each([0, 3])('重置仅按状态 %i 筛选的列表时，应恢复初始的 undefined 状态', async (status) => {
+        const query = reactive({ page: 1, per_page: 15, keyword: '', status: undefined as number | undefined })
+        const fetcher = vi.fn(async (_params: typeof query) => ({ list: [], total: 0 }))
+        const page = useListPage({ query, fetcher, delayFirstFetch: false })
+        query.status = status
+        await page.handleSearch()
+        expect(fetcher.mock.lastCall?.[0].status).toBe(status)
+        await page.handleReset()
+        expect(query.status).toBeUndefined()
+        expect(fetcher.mock.lastCall?.[0]).toEqual({ page: 1, per_page: 15, keyword: '', status: undefined })
+    })
+
+    it('仅显式允许保留的刷新失败沿用原列表和总数，仍然通知 onError', async () => {
+        const query = reactive({ page: 2, per_page: 10 })
+        const row = { id: 11, name: 'item-11' }
+        const fetcher = vi.fn().mockResolvedValueOnce({ list: [row], total: 12 }).mockRejectedValue(new Error('offline'))
+        const onError = vi.fn()
+        const page = useListPage<TestItem, typeof query>({ query, fetcher, onError, keepPreviousOnError: () => query.page === 2, delayFirstFetch: false })
+        await page.getList()
+        await page.getList()
+        expect(page.items.value).toEqual([row])
+        expect(page.pagination.total).toBe(12)
+        expect(page.pagination.page).toBe(2)
+        expect(onError).toHaveBeenCalledOnce()
+        await page.handleSearch()
+        expect(page.items.value).toEqual([])
+        expect(page.pagination.total).toBe(0)
     })
 
     it('fetcher 抛错时应回退到空页结果，并触发 onError', async () => {

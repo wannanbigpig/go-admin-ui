@@ -127,9 +127,12 @@ describe('article rich text', () => {
         host.querySelector('.ProseMirror')!.dispatchEvent(event)
         expect(event.defaultPrevented).toBe(true)
         expect(edit).toHaveBeenCalledWith(edited, edited.length, host.querySelector('.markdown-inline-source-host'))
+        expect(editor!.hasMarkdownBlockChange(edited)).toBe(true)
+        expect(editor!.hasMarkdownBlockChange(source)).toBe(false)
         expect(change).not.toHaveBeenCalled()
 
         editor!.cancelMarkdownBlock()
+        expect(editor!.hasMarkdownBlockChange(edited)).toBe(false)
         expect(host.querySelector('h2 strong')?.textContent).toBe('功能概览')
     })
 

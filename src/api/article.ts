@@ -1,5 +1,5 @@
 import { ArticleOperation, ArticleScope, ArticleState, enumKey } from '@/constants/businessEnums'
-import { get, post, request } from '@/utils/request'
+import { get, post, request, requestFileBlob } from '@/utils/request'
 
 export const ARTICLE_ATTACHMENT_LIMIT = 50
 import type { PageData, PageParams } from '@/types/common'
@@ -112,10 +112,8 @@ export const transitionArticle = (action: Exclude<ArticleAction, typeof ArticleO
 export const getPublishedArticles = (params: PageParams) => get<PageData<PublishedArticle>>('/v1/article-center/list', params)
 export const getPublishedArticle = (id: number) => get<PublishedDetail>('/v1/article-center/detail', { id })
 export function getArticleAttachment(id: number, uuid: string, published: boolean, revision_id?: number, signal?: AbortSignal) {
-    return request<Blob>(`/v1/${published ? 'article-center' : 'article'}/attachment`, 'GET', {
+    return requestFileBlob(`/v1/${published ? 'article-center' : 'article'}/attachment`, {
         params: { id, uuid, revision_id },
-        responseType: 'blob',
-        rawBlob: true,
         signal,
     })
 }

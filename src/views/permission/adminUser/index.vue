@@ -13,11 +13,20 @@
                 </el-avatar>
                 <div v-else-if="item.eye" style="display: flex; align-items: center; gap: 3px">
                     <span>{{ val || '-' }}</span>
-                    <el-icon v-show="hasSensitiveValue(row, String(item.prop))" size="small" class="xl-cursor-hover" @click="item.getFullInfo?.(row, item)">
-                        <i-ep-loading v-if="isFullInfoLoading(row, String(item.prop))" />
-                        <i-ant-design-eye-invisible-outlined v-else-if="isFieldRevealed(row, String(item.prop))" />
-                        <i-ant-design-eye-outlined v-else />
-                    </el-icon>
+                    <el-button
+                        v-if="hasSensitiveValue(row, String(item.prop))"
+                        link
+                        :aria-label="t('common.actions.toggleField', { field: item.h_label })"
+                        :aria-pressed="isFieldRevealed(row, String(item.prop))"
+                        :disabled="isFullInfoLoading(row, String(item.prop))"
+                        @click="item.getFullInfo?.(row, item)"
+                    >
+                        <el-icon>
+                            <i-ep-loading v-if="isFullInfoLoading(row, String(item.prop))" />
+                            <i-ant-design-eye-invisible-outlined v-else-if="isFieldRevealed(row, String(item.prop))" />
+                            <i-ant-design-eye-outlined v-else />
+                        </el-icon>
+                    </el-button>
                 </div>
                 <span v-else-if="item.copy" class="xl-label-with-icon">
                     <span>{{ val }}</span>
@@ -28,20 +37,17 @@
                 <span v-else>{{ val }}</span>
             </template>
             <template #operation>
-                <el-table-column width="200" :label="t('common.labels.operation')" align="center" fixed="right">
-                    <template #default="scope">
-                        <xl-action-buttons :buttons="actionButtons" :scope="scope" :maxVisibleButtons="2" />
-                    </template>
-                </el-table-column>
+                <!-- @vue-generic {AdminUser} -->
+                <xl-action-column :width="200" :buttons="actionButtons" />
             </template>
         </xl-pro-table>
         <!-- 编辑抽屉 -->
-        <xl-drawer v-model="showDrawer" :title="formTitle" :formRef="formDataRef" :onConfirm="editConfirmSubmit" :isSubmitting="isSubmitting" :loading="detailLoading" size="md">
-            <el-form v-loading="detailLoading" ref="formDataRef" size="default" :model="formData" label-width="auto" :rules="getDynamicRules(formData.id)" :key="currentIndex ?? 0">
+        <xl-drawer v-model="showDrawer" :title="formTitle" :formRef="formDataRef" :onConfirm="editConfirmSubmit" :isSubmitting="isSubmitting" :loading="detailLoading || avatarUploadRef?.loading" size="md">
+            <el-form v-loading="detailLoading" ref="formDataRef" size="default" :model="formData" label-position="top" :rules="getDynamicRules(formData.id)" :key="currentIndex ?? 0">
                 <el-row>
                     <el-col :span="12">
                         <el-form-item :label="t('common.labels.avatar')" prop="avatar">
-                            <AvatarUpload v-model="formData.avatar" :max-size="ADMIN_USER_AVATAR_CONFIG.MAX_SIZE" />
+                            <AvatarUpload v-if="showDrawer && !detailLoading" ref="avatarUploadRef" v-model="formData.avatar" :disabled="isSubmitting" :max-size="ADMIN_USER_AVATAR_CONFIG.MAX_SIZE" />
                         </el-form-item>
                     </el-col>
                 </el-row>
@@ -60,7 +66,7 @@
                 <el-row :gutter="20">
                     <el-col :span="12">
                         <el-form-item :label="t('common.labels.phone')" prop="phone_number">
-                            <el-input v-model.trim="formData.phone_number" :placeholder="t('common.placeholders.inputPhone')" />
+                            <el-input v-model.trim="formData.phone_number" :disabled="editingSelf" :placeholder="t('common.placeholders.inputPhone')" />
                         </el-form-item>
                     </el-col>
                     <el-col :span="12">
@@ -73,13 +79,13 @@
                     <el-col :span="12">
                         <el-form-item prop="dept_ids" :label="t('common.labels.department')">
                             <el-select v-model="formData.dept_ids" :placeholder="t('common.placeholders.selectDepartment')" clearable filterable multiple>
-                                <el-option v-for="dept in departmentOptions" :key="dept.value" :label="dept.label" :value="dept.value" />
+                                <el-option v-for="dept in departmentFormOptions" :key="dept.value" :label="dept.label" :value="dept.value" />
                             </el-select>
                         </el-form-item>
                     </el-col>
                     <el-col :span="12">
                         <el-form-item prop="status" :label="t('common.labels.status')">
-                            <el-select v-model="formData.status" :placeholder="t('common.placeholders.selectStatus')" clearable :disabled="isRootAdminEditing">
+                            <el-select v-model="formData.status" :placeholder="t('common.placeholders.selectStatus')" :disabled="isRootAdminEditing">
                                 <el-option :label="t('common.status.enabled')" :value="ADMIN_USER_STATUS.NORMAL" />
                                 <el-option :label="t('common.status.disabled')" :value="ADMIN_USER_STATUS.DISABLED" />
                             </el-select>
@@ -87,7 +93,8 @@
                     </el-col>
                 </el-row>
 
-                <el-row :gutter="20">
+                <el-alert v-if="editingSelf" type="info" :closable="false" :title="t('permission.adminUser.selfCredentials')" class="xl-m-bottom-16" />
+                <el-row v-if="canSetPassword" :gutter="20">
                     <el-col :span="12">
                         <el-form-item :label="t('common.labels.password')" prop="password">
                             <el-input v-model="formData.password" :placeholder="t('common.placeholders.inputPassword')" type="password" show-password></el-input>
@@ -104,7 +111,8 @@
                         <el-form-item prop="is_super_admin" :label="t('permission.adminUser.isSuperAdmin')">
                             <div style="width: 100%">
                                 <el-switch
-                                    v-model="formData.is_super_admin"
+                                    :model-value="formData.is_super_admin"
+                                    @update:model-value="updateSuperAdmin"
                                     :active-value="1"
                                     :inactive-value="0"
                                     :disabled="isRootAdminEditing"
@@ -114,7 +122,7 @@
                                 />
                                 <el-collapse-transition>
                                     <div v-if="formData.is_super_admin === 1" style="margin-top: 8px">
-                                        <el-alert title="警告：超级管理员将拥有系统全部权限，请谨慎授权！" type="error" :closable="false" show-icon style="padding: 8px 12px; line-height: 1.4" />
+                                        <el-alert :title="t('permission.adminUser.superAdminWarning')" type="error" :closable="false" show-icon style="padding: 8px 12px; line-height: 1.4" />
                                     </div>
                                 </el-collapse-transition>
                             </div>
@@ -127,24 +135,20 @@
         <AdminUserPositionDrawer v-if="positionUser" :key="positionUser.id" :user="positionUser" @close="positionUser = null" @saved="getList()" />
 
         <!-- 绑定角色抽屉 -->
-        <xl-drawer v-model="showBindRoleDrawer" :title="t('permission.adminUser.bindRoleTitle')" :formRef="bindRoleFormRef" :onConfirm="bindRoleConfirmSubmit" :isSubmitting="isBindingRole" size="md">
+        <xl-drawer v-model="showBindRoleDrawer" :title="t('permission.adminUser.bindRoleTitle')" :on-reset="resetRoleBinding" :loading="roleOptionsLoading" :onConfirm="bindRoleConfirmSubmit" :isSubmitting="isBindingRole" size="lg">
             <el-skeleton v-if="roleOptionsLoading" animated />
-            <el-form v-else ref="bindRoleFormRef" size="default" :model="bindRoleData" label-width="auto" :rules="bindRoleRules">
+            <el-form v-else ref="bindRoleFormRef" size="default" :model="bindRoleData" label-position="top" :rules="bindRoleRules">
                 <el-form-item :label="t('permission.adminUser.title')">
-                    <el-input :value="currentAdminUserName" disabled></el-input>
+                    <el-input :model-value="currentAdminUserName" disabled></el-input>
                 </el-form-item>
-                <el-form-item :label="t('common.actions.search')">
-                    <el-input v-model="roleSearch" :placeholder="t('permission.common.searchRoles')" clearable @keydown.enter.prevent="searchRoleOptions(roleSearch)" @clear="searchRoleOptions()" />
-                </el-form-item>
-                <el-form-item :label="t('common.labels.role')" prop="role_ids">
-                    <el-transfer
-                        v-model="bindRoleData.role_ids"
-                        v-loading="searchingRoleOptions"
-                        :props="{ key: 'id', label: 'name' }"
-                        :data="roleOptions"
-                        :titles="[t('permission.common.allRoles'), t('permission.common.boundRoles')]"
-                    />
-                </el-form-item>
+                <RoleBindingTransfer
+                    :key="roleTransferKey"
+                    :model-value="bindRoleData.role_ids"
+                    :options="roleOptions"
+                    :searching="searchingRoleOptions"
+                    @search="searchRoleOptions"
+                    @update:model-value="updateRoleSelection"
+                />
             </el-form>
         </xl-drawer>
     </div>
@@ -155,8 +159,9 @@ import PageHeading from '@/components/pageHeading/index.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import xlProTable from '@/components/proTable/index.vue'
 import xlDrawer from '@/components/drawer/index.vue'
+import RoleBindingTransfer from '../components/RoleBindingTransfer.vue'
 import xlActionButton from '@/components/actionButton/index.vue'
-import xlActionButtons from '@/components/actionButtons/index.vue'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
 import AvatarUpload from '@/components/avatarUpload/index.vue'
 import { getImageUrl } from '@/utils/helper'
 import { onMounted, computed, ref } from 'vue'
@@ -173,10 +178,8 @@ import { useAdminUserList } from '@/modules/adminUser/useAdminUserList'
 import { useAdminUserForm } from '@/modules/adminUser/useAdminUserForm'
 import { useAdminUserRoleBinding } from '@/modules/adminUser/useAdminUserRoleBinding'
 import type { AdminUser } from '@/types/adminUser'
-import type { ProTableColumns } from '@/components/proTable/types'
+import type { ProTableColumns, ProTableSearchSchema } from '@/components/proTable/types'
 import { useI18n } from 'vue-i18n'
-
-type TagMap = Record<string | number, { type: string; text?: string }>
 
 const { getButtonInfoFull } = usePermission()
 const updateButtonInfo = getButtonInfoFull('adminUser:update')
@@ -192,7 +195,7 @@ const copyUsername = async (username: string) => {
     }
 }
 
-const onSearch = (model: Record<string, unknown>) => {
+const onSearch = (model: Partial<typeof queryWhere>) => {
     Object.assign(queryWhere, model)
     handleSearch()
 }
@@ -202,6 +205,7 @@ let {
     loading,
     adminUserList,
     departmentOptions,
+    departmentFormOptions,
     queryWhere,
     pagination,
     getList,
@@ -209,21 +213,37 @@ let {
     handleSearch,
     handleSortChange,
     handleReset,
-    createToggleFullInfo,
+    toggleFullInfo,
     isFullInfoLoading,
-    fetchAdminUserFullPhone,
-    fetchAdminUserFullEmail,
+    isFieldRevealed,
 } = useAdminUserList()
 /* eslint-enable prefer-const */
 
-const { showDrawer, formDataRef, formTitle, currentIndex, isSubmitting, detailLoading, formData, isEditMode, isRootAdminEditing, getDynamicRules, openEditDrawer, editConfirmSubmit } = useAdminUserForm({ refreshList: getList })
-
-const { showBindRoleDrawer, bindRoleFormRef, isBindingRole, currentAdminUserName, roleOptions, roleOptionsLoading, roleSearch, searchingRoleOptions, searchRoleOptions, bindRoleData, bindRoleRules, handleBindRole, bindRoleConfirmSubmit } =
-    useAdminUserRoleBinding({
-        refreshList: getList,
-    })
-
 const auth = useAuthStore()
+const { showDrawer, formDataRef, avatarUploadRef, formTitle, currentIndex, isSubmitting, detailLoading, formData, isEditMode, isRootAdminEditing, editingSelf, canSetPassword, getDynamicRules, openEditDrawer, editConfirmSubmit } = useAdminUserForm({ currentUserId: () => auth.userInfo.id, refreshList: getList })
+
+const updateSuperAdmin = (value: unknown) => {
+    if (value === 0 || value === 1) formData.is_super_admin = value
+}
+
+const {
+    showBindRoleDrawer,
+    bindRoleFormRef,
+    isBindingRole,
+    currentAdminUserName,
+    roleOptions,
+    roleOptionsLoading,
+    roleTransferKey,
+    resetRoleBinding,
+    searchingRoleOptions,
+    searchRoleOptions,
+    bindRoleData,
+    bindRoleRules,
+    updateRoleSelection,
+    handleBindRole,
+    bindRoleConfirmSubmit,
+} = useAdminUserRoleBinding({ refreshList: getList })
+
 const positionUser = ref<AdminUser | null>(null)
 
 const actionButtons = computed(() => {
@@ -290,13 +310,9 @@ const handleDelete = async (row: AdminUser) => {
     }
 }
 
-const isFieldRevealed = (row: AdminUser, field: string) => {
-    const showField = `showFull${field.charAt(0).toUpperCase()}${field.slice(1)}`
-    return Boolean((row as Record<string, unknown>)[showField])
-}
-
 const hasSensitiveValue = (row: AdminUser, field: string) => {
-    const value = (row as Record<string, unknown>)[field]
+    if (field !== 'phone_number' && field !== 'email') return false
+    const value = row[field]
     return value !== null && value !== undefined && String(value).trim() !== ''
 }
 
@@ -310,18 +326,18 @@ const statusOptions = computed(() => [
     { label: t('common.status.disabled'), value: ADMIN_USER_STATUS.DISABLED },
 ])
 
-const searchSchema = computed(() => [
+const searchSchema = computed<ProTableSearchSchema<typeof queryWhere>>(() => [
     {
         prop: 'username',
         label: t('common.labels.username'),
-        type: 'input' as const,
+        type: 'input',
         placeholder: t('common.placeholders.inputUsername'),
         span: 4,
     },
     {
         prop: 'status',
         label: t('common.labels.status'),
-        type: 'select' as const,
+        type: 'select',
         placeholder: t('common.placeholders.selectStatus'),
         options: statusOptions.value,
         span: 3,
@@ -329,17 +345,17 @@ const searchSchema = computed(() => [
     {
         prop: 'dept_id',
         label: t('common.labels.department'),
-        type: 'select' as const,
+        type: 'select',
         placeholder: t('common.placeholders.selectDepartment'),
         options: departmentOptions.value,
         span: 4,
     },
 ])
 
-const columns = computed<ProTableColumns<AdminUser>>(() => [
+const columns = computed<ProTableColumns<AdminUser, typeof queryWhere>>(() => [
     { prop: 'id', sortable: 'custom', align: 'center', h_label: t('common.labels.id') },
     { prop: 'avatar', align: 'center', h_label: t('common.labels.avatar'), width: 100, customRow: true, avatar: true },
-    { prop: 'nickname', sortable: 'custom', h_label: t('common.labels.nickname'), width: 160, overflow: true },
+    { prop: 'nickname', compactFirst: true, sortable: 'custom', h_label: t('common.labels.nickname'), width: 160, overflow: true },
     {
         prop: 'username',
         sortable: 'custom',
@@ -356,7 +372,7 @@ const columns = computed<ProTableColumns<AdminUser>>(() => [
         minWidth: 160,
         customRow: true,
         eye: true,
-        getFullInfo: createToggleFullInfo('phone_number', 'old_phone_number', fetchAdminUserFullPhone),
+        getFullInfo: (row) => toggleFullInfo(row, 'phone_number'),
         formatter: (row: AdminUser) => {
             if (!row.phone_number) return ''
             return row.country_code ? `+${row.country_code} ${row.phone_number}` : row.phone_number
@@ -368,7 +384,7 @@ const columns = computed<ProTableColumns<AdminUser>>(() => [
         minWidth: 180,
         customRow: true,
         eye: true,
-        getFullInfo: createToggleFullInfo('email', 'old_email', fetchAdminUserFullEmail),
+        getFullInfo: (row) => toggleFullInfo(row, 'email'),
     },
     {
         prop: 'departments',
@@ -376,7 +392,7 @@ const columns = computed<ProTableColumns<AdminUser>>(() => [
         minWidth: 200,
         customRow: true,
         formatter: (row: AdminUser) => {
-            if (!row.departments || !Array.isArray(row.departments) || row.departments.length === 0) {
+            if (!Array.isArray(row.departments) || row.departments.length === 0) {
                 return '-'
             }
             return row.departments.map((dept) => dept.name).join(', ')
@@ -402,7 +418,7 @@ const columns = computed<ProTableColumns<AdminUser>>(() => [
         tag: {
             1: { type: 'success', text: t('common.yes') },
             0: { type: 'info', text: t('common.no') },
-        } as TagMap,
+        },
     },
     {
         prop: 'status',
@@ -413,7 +429,7 @@ const columns = computed<ProTableColumns<AdminUser>>(() => [
         tag: {
             [ADMIN_USER_STATUS.NORMAL]: { type: 'success', text: t('common.status.enabled') },
             [ADMIN_USER_STATUS.DISABLED]: { type: 'danger', text: t('common.status.disabled') },
-        } as TagMap,
+        },
         h_tip: t('permission.adminUser.statusTip'),
     },
     { prop: 'created_at', sortable: 'custom', align: 'center', h_label: t('common.labels.createdAt'), width: 160 },

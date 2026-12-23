@@ -2,7 +2,7 @@
     <div class="notification-center-page">
         <!-- 顶部搜索表单 -->
         <div class="xl-container xl-m-bottom-16">
-            <el-form ref="queryFormRef" class="xl-search-form" :model="queryParams" @submit.prevent="handleSearch" @keydown.enter.prevent="handleSearch">
+            <el-form ref="queryFormRef" class="xl-search-form" :model="queryParams" @submit.prevent="handleSearch">
                 <el-row id="notificationSearchForm" :gutter="20">
                     <el-col :span="5">
                         <el-form-item :label="t('system.notification.category')" prop="category">
@@ -18,7 +18,7 @@
                             </el-select>
                         </el-form-item>
                     </el-col>
-                    <xl-collapsible-search-btn :loading="loading" :maxShow="2" @search="handleSearch" @reset="handleReset" :modelRef="queryFormRef" nodeName="#notificationSearchForm > .el-col" />
+                    <xl-collapsible-search-btn :loading="loading" :maxShow="2" @reset="handleReset" :modelRef="queryFormRef" nodeName="#notificationSearchForm > .el-col" />
                 </el-row>
             </el-form>
         </div>
@@ -91,7 +91,7 @@
                     <!-- 分页部分嵌套在左栏底部 -->
                     <div class="sidebar-pagination" v-if="total > 0">
                         <el-pagination
-                            v-model:current-page="pagination.page"
+                            :current-page="pagination.page"
                             v-model:page-size="pagination.pageSize"
                             :total="total"
                             :pager-count="5"
@@ -197,7 +197,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import xlCollapsibleSearchBtn from '@/components/collapsibleSearchBtn/index.vue'
-import { useNotificationStore, normalizeNotification } from '@/stores/notification'
+import { useNotificationStore, normalizeNotificationList } from '@/stores/notification'
 import { getNotificationList } from '@/api/system'
 import { normalizeListData } from '@/modules/shared/response'
 import { useListPage } from '@/composables/useListPage'
@@ -219,6 +219,7 @@ const hasError = ref(false)
 // 响应式数据
 const selectedNotification = ref<AppNotification | null>(null)
 const drawerVisible = ref(false)
+let retainedDetail: AppNotification | null = null
 
 const queryParams = reactive({
     category: '',
@@ -227,7 +228,9 @@ const queryParams = reactive({
     per_page: 15,
 })
 
-const canManageNotifications = computed(() => checkPermission('notification:send'))
+const appliedQuery = { ...queryParams }
+
+const canManageNotifications = computed(() => checkPermission('notification:send', true))
 
 const categoryOptions = useNotificationCategoryOptions()
 
@@ -293,6 +296,7 @@ const getSummaryText = (item: AppNotification) => {
 // 选中消息
 const selectNotification = (item: AppNotification) => {
     selectedNotification.value = item
+    if (loading.value) retainedDetail = item
     if (!item.read) {
         void handleMarkRead(item)
     }
@@ -305,9 +309,9 @@ const {
     loading,
     items: list,
     pagination,
-    getList: fetchList,
+    getList: reloadList,
 } = useListPage<AppNotification, typeof queryParams>({
-    query: queryParams,
+    query: appliedQuery,
     delayFirstFetch: false,
     fetcher: async (query) => {
         const params: Record<string, unknown> = {
@@ -323,32 +327,33 @@ const {
 
         const response = await getNotificationList(params)
         const normalized = normalizeListData<AppNotification>(response)
-        return { ...normalized, list: normalized.list.map((item) => reactive(normalizeNotification(item as unknown as Record<string, unknown>))) }
+        return { ...normalized, list: normalizeNotificationList(normalized.list).map((item) => reactive(item)) }
     },
     onSuccess: () => {
         hasError.value = false
-
-        // 保持选中同步或默认选中第一项
-        if (list.value.length > 0) {
-            const found = list.value.find((item) => item.id === selectedNotification.value?.id)
-            if (found) {
-                selectedNotification.value = found
-            } else {
-                selectedNotification.value = window.innerWidth > 768 ? list.value[0] : null
-            }
-        } else {
-            selectedNotification.value = null
-        }
+        const found = list.value.find((item) => item.id === selectedNotification.value?.id)
+        // 仍在当前页时详情与列表共用同一条记录，移出当前页才需要保留原详情。
+        if (!found && retainedDetail && selectedNotification.value === retainedDetail) return
+        selectedNotification.value = found ?? (window.innerWidth > 768 ? list.value[0] ?? null : null)
+        if (!selectedNotification.value) drawerVisible.value = false
     },
     onError: () => {
         hasError.value = true
+        if (retainedDetail && selectedNotification.value === retainedDetail) return
         selectedNotification.value = null
+        drawerVisible.value = false
     },
 })
 const total = computed(() => pagination.total)
 const canMarkAllRead = computed(() => notificationStore.hasUnread || list.value.some((item) => !item.read))
 
+const fetchList = () => {
+    retainedDetail = null
+    return reloadList()
+}
+
 const handleSearch = async () => {
+    Object.assign(appliedQuery, queryParams)
     pagination.page = 1
     await fetchList()
 }
@@ -361,19 +366,24 @@ const handleReset = async () => {
 }
 
 const handlePageChange = async (page: number) => {
+    // 总数减少时分页器会自动退页，保留详情直到用户主动翻页或筛选。
+    const autoAdjust = pagination.page > Math.ceil(pagination.total / pagination.pageSize)
     pagination.page = page
-    await fetchList()
+    if (autoAdjust) await reloadList()
+    else await fetchList()
 }
 
 const handleMarkRead = async (item: AppNotification) => {
     if (item.read) return
     const previousRead = item.read
+    if (appliedQuery.is_read === 0) retainedDetail = item
     item.read = true
     const success = await notificationStore.markRead(item.id)
     if (!success) {
         item.read = previousRead
-    } else if (queryParams.is_read === 0) {
-        await fetchList()
+        if (retainedDetail === item) retainedDetail = null
+    } else if (appliedQuery.is_read === 0) {
+        await reloadList()
     }
 }
 
@@ -389,10 +399,16 @@ const handleDelete = async (item: AppNotification) => {
     }
 
     if (!(await notificationStore.deleteNotification(item.id))) return
-    if (selectedNotification.value?.id === item.id) selectedNotification.value = null
-    drawerVisible.value = false
-    if (list.value.length === 1 && pagination.page > 1) pagination.page -= 1
-    await fetchList()
+    if (selectedNotification.value?.id === item.id) {
+        selectedNotification.value = null
+        drawerVisible.value = false
+        retainedDetail = null
+    } else if (!loading.value) {
+        retainedDetail = selectedNotification.value
+    }
+    // 翻页请求返回前，列表仍是上一页的数据，不能据此回退当前页。
+    if (!loading.value && list.value.length === 1 && list.value[0]?.id === item.id && pagination.page > 1) pagination.page -= 1
+    await reloadList()
     ElMessage.success(t('common.result.deleteSuccess'))
 }
 
@@ -418,7 +434,7 @@ const handleMarkAllRead = async () => {
 
     try {
         if (!(await notificationStore.markAllRead())) return
-        if (queryParams.is_read === 0) {
+        if (appliedQuery.is_read === 0) {
             pagination.page = 1
         }
         await fetchList()

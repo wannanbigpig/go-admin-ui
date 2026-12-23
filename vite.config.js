@@ -23,6 +23,7 @@ const vendorChunkName = (id) => {
     const moduleId = id.replaceAll('\\', '/')
     if (!moduleId.includes('/node_modules/')) return null
 
+    if (/\/node_modules\/(?:prosemirror-[^/]+|@tiptap\/pm)\//.test(moduleId)) return 'vendor-prosemirror'
     if (moduleId.includes('/echarts/lib/chart/')) return 'vendor-echarts-charts'
     if (moduleId.includes('/echarts/lib/component/')) return 'vendor-echarts-components'
     if (moduleId.includes('/node_modules/echarts/')) return 'vendor-echarts-core'
@@ -145,7 +146,7 @@ export default defineConfig(({ mode }) => {
 
         // 预扫描全部懒加载页面，避免首次点击菜单时才发现 Element Plus 深层样式依赖并触发整页重载。
         optimizeDeps: {
-            entries: ['index.html', 'src/{views,layout,components,modules}/**/*.vue', 'src/modules/article/richText.ts'],
+            entries: ['index.html', 'src/{views,layout,components,modules}/**/*.vue', 'src/modules/article/richText.ts', 'src/utils/sha256.worker.ts'],
             include: elementPlusStyleEntries,
         },
 

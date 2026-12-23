@@ -193,14 +193,12 @@ export function useFileUpload() {
                 onReuse: () => {
                     if (isUploadCanceled(options)) return
                     reused = true
-                    task.status = 'reuse'
-                    task.progress = 100
-                    options?.onReuse?.()
                 },
             })
             if (isUploadCanceled(options)) return
             task.progress = 100
             task.status = reused ? 'reuse' : 'success'
+            if (reused) options?.onReuse?.()
             if (result) {
                 task.result = result
                 options?.onResult?.(result)
@@ -231,6 +229,7 @@ export function useFileUpload() {
             })
             if (isUploadCanceled(options)) return
             task.status = 'uploading'
+            task.progress = 0
             if (options?.enableMultipart && capabilities.supports_multipart_upload && task.file!.size > MULTIPART_THRESHOLD) {
                 try {
                     const result = await uploadMultipart(task, {
@@ -267,8 +266,6 @@ export function useFileUpload() {
     }
 
     const runLocalBatchUpload = async (tasks: UploadTask[], options?: UploadOptions) => {
-        if (tasks.length <= 1) return false
-
         const resolvedDriver = await resolveSystemFileUploadDriver({
             folder_id: getTaskTargetFolderId(tasks[0], options),
             driver: options?.driver as StorageDriver | undefined,
@@ -378,8 +375,6 @@ export function useFileUpload() {
     }
 
     const runDirectBatchUpload = async (tasks: UploadTask[], options?: UploadOptions) => {
-        if (tasks.length <= 1) return false
-
         const resolvedDriver = await resolveSystemFileUploadDriver({
             folder_id: getTaskTargetFolderId(tasks[0], options),
             driver: options?.driver as StorageDriver | undefined,
@@ -405,6 +400,7 @@ export function useFileUpload() {
                 })
                 if (isUploadCanceled(options)) return true
                 task.status = 'uploading'
+                task.progress = 0
             }
 
             const taskById = new Map<string, UploadTask>()
@@ -430,7 +426,7 @@ export function useFileUpload() {
             const pendingUploads: Array<{ task: UploadTask; file: File; credential: SystemFileUploadCredential }> = []
 
             const handledCredentialClientIds = new Set<string>()
-            for (const item of credentialResult.items || []) {
+            for (const item of credentialResult.items) {
                 const task = tasks.find((current) => current.id === item.client_id)
                 if (!task) continue
                 if (item.client_id) handledCredentialClientIds.add(item.client_id)
@@ -460,7 +456,6 @@ export function useFileUpload() {
 
                 if (credential.reuse) {
                     reuseClientIds.add(task.id)
-                    options?.onReuse?.()
                     completeItems.push({
                         client_id: task.id,
                         complete_token: completeToken,
@@ -542,7 +537,7 @@ export function useFileUpload() {
             if (isUploadCanceled(options)) return true
 
             const handledClientIds = new Set<string>()
-            for (const item of completeResult.items || []) {
+            for (const item of completeResult.items) {
                 const task = tasks.find((current) => current.id === item.client_id)
                 if (!task) continue
                 if (item.client_id) {
@@ -556,6 +551,7 @@ export function useFileUpload() {
                 }
                 task.progress = 100
                 task.status = reuseClientIds.has(task.id) ? 'reuse' : 'success'
+                if (task.status === 'reuse') options?.onReuse?.()
                 task.result = item.data
                 options?.onResult?.(item.data)
             }
@@ -716,9 +712,6 @@ async function uploadMultipart(task: UploadTask, options?: UploadOptions) {
         if (isUploadCanceled(options)) throw new axios.CanceledError()
 
         if (!initResult.upload_id) {
-            task.status = 'reuse'
-            task.progress = 100
-            options?.onReuse?.()
             const result = await completeMultipartUpload({
                 complete_token: completeToken,
                 reuse: true,
@@ -731,6 +724,9 @@ async function uploadMultipart(task: UploadTask, options?: UploadOptions) {
                 parts: [],
             })
             if (isUploadCanceled(options)) throw new axios.CanceledError()
+            task.status = 'reuse'
+            task.progress = 100
+            options?.onReuse?.()
             return result
         }
 
@@ -771,9 +767,7 @@ async function uploadMultipart(task: UploadTask, options?: UploadOptions) {
                 const presignedPart = presignedParts[chunk.index]
                 const blob = task.file!.slice(chunk.start, chunk.end)
                 const partSize = chunk.end - chunk.start
-                const headers: Record<string, string> = {
-                    ...(presignedPart.headers || {}),
-                }
+                const headers: Record<string, string> = { ...presignedPart.headers }
                 inflightLoaded.set(chunk.index, 0)
                 try {
                     const response = await withStorageUploadTimeout(partsSignal, (uploadSignal, keepAlive) => axios.put(presignedPart.upload_url, blob, {

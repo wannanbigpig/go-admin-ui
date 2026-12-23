@@ -1,7 +1,7 @@
 <template>
     <div>
         <div class="xl-container xl-m-bottom-16">
-            <el-form ref="taskQueryFormRef" class="xl-search-form" :model="taskQuery" @submit.prevent="handleTaskSearch" @keydown.enter.prevent="handleTaskSearch">
+            <el-form ref="taskQueryFormRef" class="xl-search-form" :model="taskQuery" @submit.prevent="handleTaskSearch">
                 <el-row id="taskSearchForm" :gutter="20">
                     <el-col :span="4">
                         <el-form-item :label="t('system.task.code')" prop="code">
@@ -27,7 +27,7 @@
                             </el-select>
                         </el-form-item>
                     </el-col>
-                    <xl-collapsible-search-btn :loading="taskLoading" :maxShow="4" @search="handleTaskSearch" @reset="handleTaskReset" :modelRef="taskQueryFormRef" nodeName="#taskSearchForm > .el-col" />
+                    <xl-collapsible-search-btn :loading="taskLoading" :maxShow="4" @reset="handleTaskReset" :modelRef="taskQueryFormRef" nodeName="#taskSearchForm > .el-col" />
                 </el-row>
             </el-form>
         </div>
@@ -53,49 +53,27 @@
                     <span v-else>{{ val }}</span>
                 </template>
                 <template #operation>
-                    <el-table-column width="260" :label="t('common.labels.operation')" align="center" fixed="right">
-                        <template #default="scope">
-                            <xl-action-button
-                                v-permission="'task:trigger'"
-                                code="task:trigger"
-                                type="primary"
-                                link
-                                :show-icon="false"
-                                :text="t('system.task.triggerNow')"
-                                :disabled="!canTrigger(scope.row) || triggeringTaskCode === scope.row.code"
-                                @click="handleTrigger(scope.row)"
-                            />
-                            <xl-action-button
-                                v-permission="'task:update'"
-                                code="task:update"
-                                type="primary"
-                                link
-                                :show-icon="false"
-                                :text="t('system.task.operationConfig')"
-                                @click="handleOpenOperationConfig(scope.row)"
-                            />
-                            <xl-action-button v-permission="'task:update'" code="task:update" type="primary" link :show-icon="false" :text="t('system.task.recordPolicy')" @click="handleOpenRecordPolicy(scope.row)" />
-                        </template>
-                    </el-table-column>
+                    <!-- @vue-generic {TaskDefinition} -->
+                    <xl-action-column :width="locale === 'en-US' ? 320 : 260" :buttons="taskActions" :max-visible-buttons="3" />
                 </template>
             </xl-table-list>
         </div>
 
         <el-drawer v-model="showOperationConfigDrawer" :title="t('system.task.operationConfigTitle')" size="var(--xl-drawer-md)" destroy-on-close>
             <el-alert class="xl-m-bottom-10" :title="t('system.task.operationConfigNotice')" type="warning" show-icon />
-            <el-form label-position="top" :model="operationConfigForm">
+            <el-form label-position="top" :model="operationConfigForm" :disabled="savingOperationConfig">
                 <el-form-item :label="t('system.task.code')">
                     <el-input v-model="operationConfigForm.task_code" disabled />
                 </el-form-item>
                 <el-form-item :label="t('common.labels.status')">
-                    <el-switch v-model="operationConfigForm.status" :active-value="1" :inactive-value="0" />
+                    <el-switch :model-value="operationConfigForm.status" @update:model-value="operationConfigForm.status = $event === 1 ? 1 : 0" :active-value="1" :inactive-value="0" />
                 </el-form-item>
                 <el-form-item :label="t('system.task.allowManual')">
-                    <el-switch v-model="operationConfigForm.allow_manual" :disabled="isBusinessExport(currentOperationTask?.code)" :active-value="1" :inactive-value="0" />
-                    <div v-if="isBusinessExport(currentOperationTask?.code)" class="form-help-text">{{ t('system.task.businessExportTriggerHint') }}</div>
+                    <el-switch :model-value="operationConfigForm.allow_manual" @update:model-value="operationConfigForm.allow_manual = $event === 1 ? 1 : 0" :disabled="savingOperationConfig || isBusinessSubmitOnly(currentOperationTask)" :active-value="1" :inactive-value="0" />
+                    <div v-if="currentOperationTask && isBusinessSubmitOnly(currentOperationTask)" class="form-help-text">{{ businessSubmitHint(currentOperationTask) }}</div>
                 </el-form-item>
                 <el-form-item :label="t('system.task.allowRetry')">
-                    <el-switch v-model="operationConfigForm.allow_retry" :active-value="1" :inactive-value="0" :disabled="isHighRiskCron" />
+                    <el-switch :model-value="operationConfigForm.allow_retry" @update:model-value="operationConfigForm.allow_retry = $event === 1 ? 1 : 0" :active-value="1" :inactive-value="0" :disabled="savingOperationConfig || isHighRiskCron" />
                     <div v-if="isHighRiskCron" class="form-help-text">{{ t('system.task.highRiskCronRetryHint') }}</div>
                 </el-form-item>
                 <template v-if="operationConfigTaskKind === TaskKind.cron">
@@ -156,7 +134,7 @@
 
         <el-drawer v-model="showRecordPolicyDrawer" :title="t('system.task.recordPolicyTitle')" size="var(--xl-drawer-md)" destroy-on-close>
             <el-alert class="xl-m-bottom-10" :title="recordPolicyNotice" type="info" show-icon />
-            <el-form label-position="top" :model="recordPolicyForm">
+            <el-form label-position="top" :model="recordPolicyForm" :disabled="savingRecordPolicy">
                 <el-form-item :label="t('system.task.code')">
                     <el-input v-model="recordPolicyForm.task_code" disabled />
                 </el-form-item>
@@ -166,16 +144,16 @@
                     </el-select>
                 </el-form-item>
                 <el-form-item v-if="shouldShowRecordSuccessRate" :label="t('system.task.recordSuccessRate')">
-                    <el-input-number v-model="recordPolicyForm.record_success_rate" :min="0" :max="100" :step="5" controls-position="right" />
+                    <el-input-number v-model="recordPolicyForm.record_success_rate" :precision="0" :min="0" :max="100" :step="5" controls-position="right" />
                 </el-form-item>
                 <el-form-item v-if="shouldShowRecordSuccessInterval" :label="t('system.task.recordSuccessIntervalSeconds')">
-                    <el-input-number v-model="recordPolicyForm.record_success_interval_seconds" :min="0" :step="60" controls-position="right" />
+                    <el-input-number v-model="recordPolicyForm.record_success_interval_seconds" :precision="0" :max="MAX_RECORD_INTERVAL" :min="0" :step="60" controls-position="right" />
                 </el-form-item>
                 <el-form-item :label="t('system.task.recordDetailOnManual')">
-                    <el-switch v-model="recordPolicyForm.record_detail_on_manual" :active-value="1" :inactive-value="0" />
+                    <el-switch :model-value="recordPolicyForm.record_detail_on_manual" @update:model-value="recordPolicyForm.record_detail_on_manual = $event === 1 ? 1 : 0" :active-value="1" :inactive-value="0" />
                 </el-form-item>
                 <el-form-item :label="t('system.task.recordDetailOnFailure')">
-                    <el-switch v-model="recordPolicyForm.record_detail_on_failure" :active-value="1" :inactive-value="0" disabled />
+                    <el-switch :model-value="recordPolicyForm.record_detail_on_failure" :active-value="1" :inactive-value="0" disabled />
                 </el-form-item>
             </el-form>
             <template #footer>
@@ -189,26 +167,27 @@
 </template>
 
 <script setup lang="ts">
+import { useDialogSession } from '@/composables/useDialogSession'
 import { TaskKind, SuccessMode } from '@/constants/businessEnums'
 import { computed, onMounted, onActivated, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import xlCollapsibleSearchBtn from '@/components/collapsibleSearchBtn/index.vue'
 import xlTableList from '@/components/tableList/index.vue'
-import xlActionButton from '@/components/actionButton/index.vue'
-import { useListPage } from '@/composables/useListPage'
+import xlActionColumn from '@/components/tableList/ActionColumn.vue'
+import type { ActionButtonConfig } from '@/components/actionButtons/index.vue'
+import { emptyListPage, useListPage } from '@/composables/useListPage'
 import { useDictOptions } from '@/composables/useDictOptions'
 import { createTaskOperationConfigPayload, createTaskQuery, createTaskRecordPolicyPayload } from '@/modules/system/model'
 import { SYSTEM_DICT_TYPES, commonStatusFallbackOptions, yesNoFallbackOptions, taskKindFallbackOptions, taskRecordSuccessModeFallbackOptions } from '@/modules/system/dictOptions'
+import { buildCronSpec, parseCronSpecToConfig } from '@/modules/system/taskCron'
 import { fetchTaskList, modifyTaskOperationConfig, modifyTaskRecordPolicy, triggerTaskNow } from '@/modules/system/service'
 import { Logger } from '@/utils/logger'
 import type { TableColumn } from '@/types/common'
 import type { TaskDefinition, TaskOperationConfigPayload, TaskRecordPolicyPayload, TaskTriggerPayload } from '@/types/system'
 import { CONFIRM_DIALOG_TITLE } from '@/constants/messages'
 
-const { t } = useI18n()
-
-type CronConfigMode = 'every_seconds' | 'every_minutes' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'advanced'
+const { t, locale } = useI18n()
 
 const { options: commonStatusOptions, tagMap: commonStatusTagMap, load: loadCommonStatusOptions } = useDictOptions(SYSTEM_DICT_TYPES.commonStatus, commonStatusFallbackOptions)
 const { tagMap: yesNoTagMap, load: loadYesNoOptions } = useDictOptions(SYSTEM_DICT_TYPES.yesNo, yesNoFallbackOptions)
@@ -217,36 +196,36 @@ const { tagMap: recordSuccessModeTagMap, load: loadRecordSuccessModeOptions } = 
 
 const taskQueryFormRef = ref<FormInstance>()
 const taskQuery = reactive(createTaskQuery())
-const triggeringTaskCode = ref('')
+const triggeringTaskCodes = reactive(new Set<string>())
 const showOperationConfigDrawer = ref(false)
+const captureOperationConfigSession = useDialogSession(showOperationConfigDrawer)
 const showRecordPolicyDrawer = ref(false)
+const captureRecordPolicySession = useDialogSession(showRecordPolicyDrawer)
 const savingOperationConfig = ref(false)
 const savingRecordPolicy = ref(false)
 const currentOperationTask = ref<TaskDefinition | null>(null)
 const currentPolicyTask = ref<TaskDefinition | null>(null)
 const operationConfigForm = reactive<TaskOperationConfigPayload>(createTaskOperationConfigPayload())
-const recordPolicyForm = reactive<TaskRecordPolicyPayload>(createTaskRecordPolicyPayload())
-const cronConfigForm = reactive({
-    mode: 'daily' as CronConfigMode,
-    secondInterval: 5,
-    minuteInterval: 5,
-    minute: 0,
-    time: '04:00',
-    weekday: 1,
-    dayOfMonth: 1,
-    advancedSpec: '',
-})
+// 数字输入允许暂时清空，保存时再转为完整的任务策略。
+type NumberInput = number | null | undefined
+type RecordPolicyForm = Omit<TaskRecordPolicyPayload, 'record_success_rate' | 'record_success_interval_seconds'> & {
+    record_success_rate: NumberInput
+    record_success_interval_seconds: NumberInput
+}
+const recordPolicyForm = reactive<RecordPolicyForm>(createTaskRecordPolicyPayload())
+const cronConfigForm = reactive(parseCronSpecToConfig(''))
 
+const appliedTaskQuery = { ...taskQuery }
 const {
     loading: taskLoading,
     items: taskList,
     pagination: taskPagination,
     getList: getTaskList,
-    handleSearch: handleTaskSearch,
+    handleSearch: searchFirstPage,
     handleSortChange: handleTaskSortChange,
     handleReset: handleTaskReset,
 } = useListPage<TaskDefinition, typeof taskQuery>({
-    query: taskQuery,
+    query: appliedTaskQuery,
     sortFields: ['id', 'code', 'name', 'updated_at'],
     queryFormRef: taskQueryFormRef,
     fetcher: async (params) => {
@@ -254,26 +233,31 @@ const {
             return await fetchTaskList(params)
         } catch (error) {
             Logger.error('获取任务定义列表失败:', error)
-            return {
-                list: [],
-                total: 0,
-                page: params.page ?? 1,
-                pageSize: params.per_page ?? 10,
-            }
+            return emptyListPage(params)
         }
     },
 })
+
+const handleTaskSearch = () => {
+    Object.assign(appliedTaskQuery, taskQuery)
+    return searchFirstPage()
+}
 
 const emit = defineEmits<{
     (e: 'triggered'): void
 }>()
 
 const isBusinessExport = (code?: string) => code === 'export:request-log' || code === 'export:file-list'
-const canTrigger = (row: TaskDefinition) => Number(row.allow_manual) === 1 && Number(row.status) === 1 && !isBusinessExport(row.code)
+const isBusinessSubmitOnly = (row: TaskDefinition | null) => row?.business_submit_only === true || isBusinessExport(row?.code)
+const businessSubmitHint = (row: TaskDefinition) => (isBusinessExport(row.code) ? t('system.task.businessExportTriggerHint') : t('system.task.businessSubmitOnlyHint'))
+const manualTriggerValue = (row: TaskDefinition) => (isBusinessSubmitOnly(row) ? 0 : row.allow_manual)
+const canTrigger = (row: TaskDefinition) => Number(manualTriggerValue(row)) === 1 && Number(row.status) === 1
 
 const handleTrigger = async (row: TaskDefinition) => {
+    const code = row.code
+    if (!canTrigger(row) || triggeringTaskCodes.has(code)) return
+    triggeringTaskCodes.add(code)
     try {
-        if (!canTrigger(row)) return
         const isHighRisk = Number(row.is_high_risk) === 1
         const payload: TaskTriggerPayload = { task_code: row.code }
         if (isHighRisk) {
@@ -287,7 +271,6 @@ const handleTrigger = async (row: TaskDefinition) => {
         } else {
             await ElMessageBox.confirm(t('system.task.triggerConfirm'), t(CONFIRM_DIALOG_TITLE), { type: 'warning' })
         }
-        triggeringTaskCode.value = row.code
         await triggerTaskNow(payload)
         ElMessage.success(t('common.result.operationSuccess'))
         emit('triggered')
@@ -295,7 +278,7 @@ const handleTrigger = async (row: TaskDefinition) => {
         if (error === 'cancel' || error === 'close') return
         Logger.error('触发任务失败:', error)
     } finally {
-        triggeringTaskCode.value = ''
+        triggeringTaskCodes.delete(code)
     }
 }
 
@@ -303,7 +286,7 @@ const recordPolicyNotice = computed(() => {
     if (!currentPolicyTask.value) return t('system.task.recordPolicyNotice')
     if (Number(currentPolicyTask.value.is_high_risk) === 1) return t('system.task.recordPolicyHighRiskNotice')
     if (currentPolicyTask.value.code.startsWith('export:')) return t('system.task.recordPolicyExportNotice')
-    if (Number(currentPolicyTask.value.allow_manual) === 1) return t('system.task.recordPolicyManualNotice')
+    if (Number(manualTriggerValue(currentPolicyTask.value)) === 1) return t('system.task.recordPolicyManualNotice')
     return t('system.task.recordPolicyNotice')
 })
 const normalizeRecordSuccessMode = (mode: unknown): TaskRecordPolicyPayload['record_success_mode'] => {
@@ -311,7 +294,7 @@ const normalizeRecordSuccessMode = (mode: unknown): TaskRecordPolicyPayload['rec
         case SuccessMode.sample:
         case SuccessMode.interval:
         case SuccessMode.none:
-            return mode as TaskRecordPolicyPayload['record_success_mode']
+            return mode
         default:
             return SuccessMode.all
     }
@@ -345,7 +328,7 @@ const cronWeekdayOptions = computed(() => [
     { label: t('system.task.weekdaySaturday'), value: 6 },
     { label: t('system.task.weekdaySunday'), value: 0 },
 ])
-const generatedCronSpec = computed(() => buildCronSpec())
+const generatedCronSpec = computed(() => buildCronSpec(cronConfigForm, currentOperationTask.value?.cron_spec))
 const operationConfigCronDescription = computed(() => {
     if (operationConfigTaskKind.value !== TaskKind.cron) return ''
     if (generatedCronSpec.value === currentOperationTask.value?.cron_spec) return currentOperationTask.value?.cron_spec_description || ''
@@ -355,7 +338,7 @@ const operationConfigCronDescription = computed(() => {
 const handleOpenOperationConfig = (row: TaskDefinition) => {
     currentOperationTask.value = row
     Object.assign(operationConfigForm, createTaskOperationConfigPayload(row))
-    if (isBusinessExport(row.code)) {
+    if (isBusinessSubmitOnly(row)) {
         operationConfigForm.allow_manual = 0
     }
     if (isHighRiskCron.value) operationConfigForm.allow_retry = 0
@@ -366,18 +349,20 @@ const handleOpenOperationConfig = (row: TaskDefinition) => {
 }
 
 const handleSaveOperationConfig = async () => {
+    if (savingOperationConfig.value) return
+    const isCurrent = captureOperationConfigSession()
     try {
         if (operationConfigTaskKind.value === TaskKind.cron) {
+            if (!generatedCronSpec.value) {
+                ElMessage.warning(t(cronConfigForm.mode === 'advanced' ? 'system.task.cronSpecRequired' : 'system.task.cronConfigInvalid'))
+                return
+            }
             operationConfigForm.cron_spec = generatedCronSpec.value
-        }
-        if (operationConfigTaskKind.value === TaskKind.cron && !String(operationConfigForm.cron_spec || '').trim()) {
-            ElMessage.warning(t('system.task.cronSpecRequired'))
-            return
         }
         savingOperationConfig.value = true
         await modifyTaskOperationConfig({ ...operationConfigForm })
         ElMessage.success(t('common.result.operationSuccess'))
-        showOperationConfigDrawer.value = false
+        if (isCurrent()) showOperationConfigDrawer.value = false
         await getTaskList()
     } catch (error) {
         Logger.error('更新任务运营配置失败:', error)
@@ -386,102 +371,11 @@ const handleSaveOperationConfig = async () => {
     }
 }
 
-const normalizeCronNumber = (value: number | undefined, min: number, max: number, fallback: number) => {
+const MAX_RECORD_INTERVAL = 4_294_967_295 // record_success_interval_seconds 为 INT UNSIGNED
+const normalizeTaskNumber = (value: NumberInput, min: number, max: number, fallback: number) => {
     const number = Number(value)
     if (!Number.isFinite(number)) return fallback
     return Math.min(max, Math.max(min, Math.trunc(number)))
-}
-
-const parseCronTime = (value: string) => {
-    const [hourRaw = '0', minuteRaw = '0'] = String(value || '').split(':')
-    return {
-        hour: normalizeCronNumber(Number(hourRaw), 0, 23, 0),
-        minute: normalizeCronNumber(Number(minuteRaw), 0, 59, 0),
-    }
-}
-
-const buildCronSpec = () => {
-    switch (cronConfigForm.mode) {
-        case 'every_seconds':
-            return `0/${normalizeCronNumber(cronConfigForm.secondInterval, 1, 59, 5)} * * * * *`
-        case 'every_minutes': {
-            const interval = normalizeCronNumber(cronConfigForm.minuteInterval, 1, 59, 5)
-            return interval === 1 ? '0 * * * * *' : `0 0/${interval} * * * *`
-        }
-        case 'hourly':
-            return `0 ${normalizeCronNumber(cronConfigForm.minute, 0, 59, 0)} * * * *`
-        case 'daily': {
-            const time = parseCronTime(cronConfigForm.time)
-            return `0 ${time.minute} ${time.hour} * * *`
-        }
-        case 'weekly': {
-            const time = parseCronTime(cronConfigForm.time)
-            return `0 ${time.minute} ${time.hour} * * ${normalizeCronNumber(cronConfigForm.weekday, 0, 6, 1)}`
-        }
-        case 'monthly': {
-            const time = parseCronTime(cronConfigForm.time)
-            return `0 ${time.minute} ${time.hour} ${normalizeCronNumber(cronConfigForm.dayOfMonth, 1, 31, 1)} * *`
-        }
-        default:
-            return String(cronConfigForm.advancedSpec || '').trim()
-    }
-}
-
-const parseEveryStep = (value?: string) => {
-    if (value === '*') return 1
-    const parts = String(value || '').split('/')
-    if (parts.length !== 2) return null
-    if (parts[0] !== '0' && parts[0] !== '*') return null
-    const number = Number(parts[1])
-    return Number.isFinite(number) && number > 0 ? Math.trunc(number) : null
-}
-
-const formatCronTime = (hour?: string, minute?: string) => {
-    const normalizedHour = String(normalizeCronNumber(Number(hour), 0, 23, 0)).padStart(2, '0')
-    const normalizedMinute = String(normalizeCronNumber(Number(minute), 0, 59, 0)).padStart(2, '0')
-    return `${normalizedHour}:${normalizedMinute}`
-}
-
-const isCronNumber = (value?: string) => /^\d+$/.test(String(value || ''))
-
-const parseCronSpecToConfig = (spec: string) => {
-    const fallback = {
-        mode: 'advanced' as CronConfigMode,
-        secondInterval: 5,
-        minuteInterval: 5,
-        minute: 0,
-        time: '04:00',
-        weekday: 1,
-        dayOfMonth: 1,
-        advancedSpec: spec,
-    }
-    const fields = String(spec || '')
-        .trim()
-        .split(/\s+/)
-    if (fields.length !== 6) return fallback
-    const [second, minute, hour, dayOfMonth, month, weekday] = fields
-    if (month !== '*') return fallback
-    const secondStep = parseEveryStep(second)
-    if (secondStep && minute === '*' && hour === '*' && dayOfMonth === '*' && weekday === '*') {
-        return { ...fallback, mode: 'every_seconds' as CronConfigMode, secondInterval: secondStep, advancedSpec: spec }
-    }
-    const minuteStep = parseEveryStep(minute)
-    if (second === '0' && minuteStep && hour === '*' && dayOfMonth === '*' && weekday === '*') {
-        return { ...fallback, mode: 'every_minutes' as CronConfigMode, minuteInterval: minuteStep, advancedSpec: spec }
-    }
-    if (second === '0' && isCronNumber(minute) && hour === '*' && dayOfMonth === '*' && weekday === '*') {
-        return { ...fallback, mode: 'hourly' as CronConfigMode, minute: normalizeCronNumber(Number(minute), 0, 59, 0), advancedSpec: spec }
-    }
-    if (second === '0' && isCronNumber(minute) && isCronNumber(hour) && dayOfMonth === '*' && weekday === '*') {
-        return { ...fallback, mode: 'daily' as CronConfigMode, time: formatCronTime(hour, minute), advancedSpec: spec }
-    }
-    if (second === '0' && isCronNumber(minute) && isCronNumber(hour) && dayOfMonth === '*' && isCronNumber(weekday)) {
-        return { ...fallback, mode: 'weekly' as CronConfigMode, time: formatCronTime(hour, minute), weekday: normalizeCronNumber(Number(weekday), 0, 6, 1), advancedSpec: spec }
-    }
-    if (second === '0' && isCronNumber(minute) && isCronNumber(hour) && isCronNumber(dayOfMonth) && weekday === '*') {
-        return { ...fallback, mode: 'monthly' as CronConfigMode, time: formatCronTime(hour, minute), dayOfMonth: normalizeCronNumber(Number(dayOfMonth), 1, 31, 1), advancedSpec: spec }
-    }
-    return fallback
 }
 
 const describeCronSpecLocally = (spec: string) => {
@@ -514,13 +408,15 @@ const handleOpenRecordPolicy = (row: TaskDefinition) => {
 }
 
 const handleSaveRecordPolicy = async () => {
+    if (savingRecordPolicy.value) return
+    const isCurrent = captureRecordPolicySession()
     try {
         savingRecordPolicy.value = true
         const payload = normalizeRecordPolicyPayload()
         Object.assign(recordPolicyForm, payload)
         await modifyTaskRecordPolicy(payload)
         ElMessage.success(t('common.result.operationSuccess'))
-        showRecordPolicyDrawer.value = false
+        if (isCurrent()) showRecordPolicyDrawer.value = false
         await getTaskList()
     } catch (error) {
         Logger.error('更新任务记录策略失败:', error)
@@ -529,45 +425,37 @@ const handleSaveRecordPolicy = async () => {
     }
 }
 
-const normalizeRecordPolicyNumber = (value: number | undefined, min: number, max: number, fallback: number) => {
-    const number = Number(value)
-    if (!Number.isFinite(number)) return fallback
-    return Math.min(max, Math.max(min, Math.trunc(number)))
-}
-
 const normalizeRecordPolicyPayload = (): TaskRecordPolicyPayload => {
-    const payload: TaskRecordPolicyPayload = {
+    const mode = normalizeRecordSuccessMode(recordPolicyForm.record_success_mode)
+    const defaultRate = mode === SuccessMode.all ? 100 : 0
+    return {
         ...recordPolicyForm,
-        record_success_mode: normalizeRecordSuccessMode(recordPolicyForm.record_success_mode),
+        record_success_mode: mode,
+        record_success_rate: mode === SuccessMode.sample ? normalizeTaskNumber(recordPolicyForm.record_success_rate, 0, 100, 100) : defaultRate,
+        record_success_interval_seconds: mode === SuccessMode.interval ? normalizeTaskNumber(recordPolicyForm.record_success_interval_seconds, 0, MAX_RECORD_INTERVAL, 0) : 0,
         record_detail_on_failure: 1,
     }
-    switch (payload.record_success_mode) {
-        case SuccessMode.sample:
-            payload.record_success_rate = normalizeRecordPolicyNumber(payload.record_success_rate, 0, 100, 100)
-            payload.record_success_interval_seconds = 0
-            break
-        case SuccessMode.interval:
-            payload.record_success_rate = 0
-            payload.record_success_interval_seconds = normalizeRecordPolicyNumber(payload.record_success_interval_seconds, 0, Number.MAX_SAFE_INTEGER, 0)
-            break
-        case SuccessMode.none:
-            payload.record_success_rate = 0
-            payload.record_success_interval_seconds = 0
-            break
-        default:
-            payload.record_success_rate = 100
-            payload.record_success_interval_seconds = 0
-            break
-    }
-    return payload
 }
+
+const taskActions = computed<ActionButtonConfig<TaskDefinition>[]>(() => [
+    {
+        permission: 'task:trigger',
+        text: t('system.task.triggerNow'),
+        showIcon: false,
+        disabled: (row) => !canTrigger(row) || triggeringTaskCodes.has(row.code),
+        tooltip: (row) => (isBusinessSubmitOnly(row) ? businessSubmitHint(row) : ''),
+        click: handleTrigger,
+    },
+    { key: 'config', permission: 'task:update', text: t('system.task.operationConfig'), showIcon: false, click: handleOpenOperationConfig },
+    { key: 'policy', permission: 'task:update', text: t('system.task.recordPolicy'), showIcon: false, click: handleOpenRecordPolicy },
+])
 
 const taskTableTitle = computed(
     () =>
         [
             { prop: 'id', sortable: 'custom', h_label: t('common.labels.id'), width: 80, align: 'center' },
             { prop: 'code', sortable: 'custom', h_label: t('system.task.code'), minWidth: 180, overflow: true },
-            { prop: 'name', sortable: 'custom', h_label: t('system.task.name'), minWidth: 160, overflow: true },
+            { prop: 'name', compactFirst: true, sortable: 'custom', h_label: t('system.task.name'), minWidth: 160, overflow: true },
             {
                 prop: 'kind',
                 h_label: t('system.task.kind'),
@@ -589,6 +477,7 @@ const taskTableTitle = computed(
             {
                 prop: 'allow_manual',
                 h_label: t('system.task.allowManual'),
+                formatter: manualTriggerValue,
                 width: 110,
                 align: 'center',
                 customRow: true,
@@ -624,7 +513,7 @@ const taskTableTitle = computed(
             { prop: 'record_success_rate', h_label: t('system.task.recordSuccessRate'), width: 120, align: 'center' },
             { prop: 'record_success_interval_seconds', h_label: t('system.task.recordSuccessIntervalSecondsShort'), width: 130, align: 'center' },
             { prop: 'updated_at', sortable: 'custom', h_label: t('common.labels.updatedAt'), width: 160, align: 'center' },
-        ] as TableColumn<TaskDefinition>[]
+        ] satisfies TableColumn<TaskDefinition>[]
 )
 
 onMounted(async () => {

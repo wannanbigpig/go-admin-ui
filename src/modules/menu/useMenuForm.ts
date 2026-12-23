@@ -1,13 +1,14 @@
 import { computed, reactive, ref, onBeforeUnmount, getCurrentInstance, nextTick, watch } from 'vue'
 import { Logger } from '@/utils/logger'
 import { ElLoading, ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
+import { parseBindingId } from '@/modules/permission/bindingIds'
 import { useSubmitLock } from '@/composables/useSubmitLock'
 import { CANCEL_BUTTON_TEXT, CONFIRM_BUTTON_TEXT, CONFIRM_DIALOG_TITLE, CONFIRM_MESSAGES, DRAWER_EXIT_CONFIRM_MESSAGE_KEY, RESULT_MESSAGES } from '@/constants/messages'
 import { createMenu, updateMenu, getMenuDetail, deleteMenu, getMenuList, getApiOptions, type ApiOption } from '@/api/permission'
 import { createEmptyTitleI18n, createMenuForm, MENU_OPERATION_TYPE, MENU_STEP, MENU_SWITCH_VALUE, MENU_TITLE_LOCALES, MENU_TYPE } from '@/modules/menu/model'
-import { normalizeDetailData, normalizeListData } from '@/modules/shared/response'
-import { checkNumber, normalizeExternalUrl, pick } from '@/utils/helper'
-import type { Menu } from '@/types/menu'
+import { extractListData, normalizeDetailData } from '@/modules/shared/response'
+import { normalizeExternalUrl, pick } from '@/utils/helper'
+import type { Menu, MenuWriteFields } from '@/types/menu'
 import { translate } from '@/locales'
 import { useSettingStore } from '@/stores/setting'
 
@@ -15,17 +16,40 @@ interface UseMenuFormOptions {
     getList: () => Promise<void>
 }
 
+type ParentMenuOption = {
+    id: Menu['id']
+    title?: string
+    disabled?: boolean
+    children?: ParentMenuOption[]
+}
+
+type MenuDraft = Omit<Menu, 'pid' | 'sort' | 'api_list'> & {
+    title_i18n: Record<string, string>
+    pid: Menu['pid'] | null | undefined
+    sort: number | null | undefined
+    api_list?: Array<number | string>
+}
+
 export function useMenuForm({ getList }: UseMenuFormOptions) {
     const showDrawer = ref(false)
     const step = ref(MENU_STEP.BASIC_INFO)
-    const formTitle = ref(translate('permission.menu.addTitle'))
     const formDataRef = ref<FormInstance>()
     const isParentFixed = ref(false)
     const currentIndex = ref<number | null>(null)
     const { isSubmitting, runWithSubmitLock } = useSubmitLock()
     const initialFormData = createMenuForm()
-    const formData = reactive(createMenuForm()) as Menu & { title_i18n: Record<string, string> }
+    const formData = reactive<MenuDraft>(createMenuForm())
+    const formTitle = computed(() => translate(Number(formData.id) > 0 ? 'permission.menu.editTitle' : 'permission.menu.addTitle'))
+    const isButton = computed(() => formData.type === MENU_TYPE.BUTTON)
+    // 按钮保存时固定鉴权，切回菜单或目录后仍使用原草稿。
+    const effectiveAuth = computed(() => (isButton.value ? MENU_SWITCH_VALUE.YES : formData.is_auth))
     const formDataKeys = Object.keys(initialFormData) as Array<keyof typeof initialFormData>
+
+    // 菜单树、权限选项和详情可能跨越下一次打开，只有当前操作可以回填或关闭抽屉。
+    let drawerVersion = 0
+    watch(showDrawer, (visible) => {
+        if (!visible) drawerVersion++
+    }, { flush: 'sync' })
 
     let originalFormSnapshot = JSON.stringify(formData)
     const hasUnsavedChanges = () => JSON.stringify(formData) !== originalFormSnapshot
@@ -37,35 +61,15 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
     let loadedPermissionLocale = ''
     let permissionRequest = 0
 
-    const normalizePermissionId = (value: unknown): number | string | null => {
-        if (value === null || value === undefined || value === '') return null
-
-        if (typeof value === 'number') {
-            return Number.isNaN(value) ? null : value
-        }
-
-        if (typeof value === 'string') {
-            const trimmedValue = value.trim()
-            if (!trimmedValue) return null
-            const numericValue = Number(trimmedValue)
-            return Number.isNaN(numericValue) ? trimmedValue : numericValue
-        }
-
-        return null
-    }
-
-    const normalizePermissionSelection = (value: unknown): Array<number | string> => {
-        if (!Array.isArray(value)) return []
-
-        return value
-            .map((item) => {
-                if (typeof item === 'object' && item !== null) {
-                    return normalizePermissionId((item as Record<string, unknown>).id ?? (item as Record<string, unknown>).permission_id ?? (item as Record<string, unknown>).api_id)
-                }
-
-                return normalizePermissionId(item)
-            })
-            .filter((item): item is number | string => item !== null)
+    let invalidApiList = false
+    const normalizePermissionSelection = (value: unknown): number[] => {
+        const selection: readonly unknown[] = Array.isArray(value) ? value : []
+        return selection.map((item) => {
+            if (!item || typeof item !== 'object') return parseBindingId(item)
+            const id = 'id' in item ? item.id : undefined
+            const permissionId = 'permission_id' in item ? item.permission_id : undefined
+            return parseBindingId(id ?? permissionId ?? ('api_id' in item ? item.api_id : undefined))
+        }).filter((id): id is number => id !== null)
     }
 
     const buildPermissionDisplayName = (item: ApiOption, fallbackId: number | string) => {
@@ -92,7 +96,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
             }
             permissionList.value = [...allOptions.values()]
                 .map((item) => {
-                    const normalizedId = normalizePermissionId(item.id)
+                    const normalizedId = parseBindingId(item.id)
                     if (normalizedId === null) return null
 
                     return {
@@ -103,7 +107,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
                         display_name: buildPermissionDisplayName(item, normalizedId),
                     }
                 })
-                .filter((item): item is { id: number | string; name: string; route: string; method: string; display_name: string } => item !== null)
+                .filter(item => item !== null)
             loadedPermissionLocale = locale
             appendMissingSelectedPermissions(formData.api_list ?? [])
         } catch (error) {
@@ -128,11 +132,12 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
     })
     if (getCurrentInstance()) {
         onBeforeUnmount(() => {
+            drawerVersion++
             clearPermissionListCache()
         })
     }
 
-    const appendMissingSelectedPermissions = (selectedIds: number[]) => {
+    const appendMissingSelectedPermissions = (selectedIds: Array<number | string>) => {
         const existedIds = new Set(permissionList.value.map((item) => String(item.id)))
         const missingItems = selectedIds
             .filter((id) => !existedIds.has(String(id)))
@@ -182,29 +187,18 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
     const menuCascaderOptions = computed(() => {
         // 返回菜单列表用于级联选择器，需要排除当前菜单本身
         const currentId = formData.id
-        const processMenuItem = (item: Menu, parentDisabled = false): Menu => {
-            const menuItem = { ...item }
-            // 禁用当前菜单本身和按钮类型
-            if (parentDisabled || item.id === currentId || item.type === MENU_TYPE.BUTTON) {
-                menuItem.disabled = true
+        const processMenuItem = (item: Menu, parentDisabled = false): ParentMenuOption => {
+            const disabled = parentDisabled || item.id === currentId || item.type === MENU_TYPE.BUTTON || Boolean(item.disabled)
+            return {
+                id: item.id,
+                title: item.title,
+                disabled,
+                children: item.children?.map((child) => processMenuItem(child, disabled)),
             }
-            if (Array.isArray(item.children) && item.children.length > 0) {
-                menuItem.children = item.children.map((child: Menu) => processMenuItem(child, Boolean(menuItem.disabled)))
-            }
-            return menuItem
         }
-        const filterMenu = (menus: unknown): Menu[] => {
-            if (!Array.isArray(menus)) return []
-            return menus.filter((menu) => menu.id !== currentId).map((menu) => processMenuItem(menu))
-        }
-        // 添加顶级菜单选项
-        const topMenuOption: Menu = {
-            ...createMenuForm(),
-            id: 0,
-            pid: 0,
-            title: translate('permission.common.topMenu'),
-        }
-        return [topMenuOption, ...filterMenu(menuList.value)]
+        const topMenuOption: ParentMenuOption = { id: 0, title: translate('permission.common.topMenu') }
+        const options = menuList.value.filter((menu) => menu.id !== currentId).map((menu) => processMenuItem(menu))
+        return [topMenuOption, ...options]
     })
 
     const editedMenuHasChildren = computed(() => {
@@ -217,38 +211,41 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
     const loadMenuList = async () => {
         try {
             const response = await getMenuList()
-            const result = normalizeListData<Menu>(response)
-            menuList.value = result.list
+            return extractListData<Menu>(response)
         } catch (error) {
             Logger.error('获取菜单列表失败:', error)
-            menuList.value = []
+            return []
         }
+    }
+
+    // 输入中的小数点和尾零只用于展示，提交和脏值比较始终使用当前菜单的数值。
+    const durationInput = ref<string>()
+    // 接口用 float32 接收，数据库只保留两位小数。转成后端精度后必须仍是同一数值。
+    const canStoreDuration = (value: number) =>
+        value >= 0 && value <= 99_999_999 && Number(Math.fround(value).toFixed(2)) === value
+    const durationInvalid = computed(() => !isButton.value && !canStoreDuration(Number(durationInput.value ?? formData.animate_duration ?? 0)))
+    const finishDurationInput = () => {
+        if (!durationInvalid.value) durationInput.value = undefined
     }
 
     const resetFormData = () => {
+        invalidApiList = false
+        durationInput.value = undefined
         Object.assign(formData, createMenuForm())
     }
 
-    const handleAnimateDurationChange = (() => {
-        let numericValue: number = 0
-        return (value: string | number, decimal = 2) => {
-            const val = String(value).replace(/^(0+)(?=\d)/, '')
-            formData.animate_duration = Number(val)
-
-            if (value === '') {
-                formData.animate_duration = 0
-                return
-            }
-
-            if (checkNumber(value, decimal)) {
-                numericValue = Number(val)
-                return true
-            }
-
-            formData.animate_duration = numericValue
-            return false
+    const handleAnimateDurationChange = (value: string | number) => {
+        if (value === '') {
+            durationInput.value = undefined
+            formData.animate_duration = 0
+            return
         }
-    })()
+        const text = String(value).replace(/^0+(?=\d)/, '').replace(/^\./, '0.')
+        if (!/^\d+(?:\.\d{0,2})?$/.test(text)) return
+        const duration = Number(text)
+        durationInput.value = text
+        if (canStoreDuration(duration)) formData.animate_duration = duration
+    }
 
     const handlePathChange = (val: string) => {
         const isExternalLink = val.startsWith('http://') || val.startsWith('https://')
@@ -292,7 +289,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
             {
                 trigger: 'blur',
                 validator: (_rule: unknown, value: unknown, callback: (error?: string | Error) => void) => {
-                    if (formData.is_external_links === MENU_SWITCH_VALUE.YES && !normalizeExternalUrl(value)) {
+                    if (!isButton.value && formData.is_external_links === MENU_SWITCH_VALUE.YES && !normalizeExternalUrl(value)) {
                         return callback(new Error(translate('permission.menu.form.externalUrlInvalid')))
                     }
                     return callback()
@@ -315,6 +312,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
             {
                 trigger: 'blur',
                 validator: (_rule: unknown, value: unknown, callback: (error?: string | Error) => void) => {
+                    if (isButton.value) return callback()
                     const strValue = typeof value === 'string' ? value.trim() : ''
                     if (formData.type === MENU_TYPE.MENU && formData.is_external_links !== MENU_SWITCH_VALUE.YES && !strValue) {
                         return callback(new Error(translate('permission.menu.form.componentRequired')))
@@ -336,7 +334,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
                 trigger: 'blur',
                 validator: (_rule: unknown, value: unknown, callback: (error?: string | Error) => void) => {
                     const strValue = typeof value === 'string' ? value.trim() : ''
-                    if (formData.type === MENU_TYPE.BUTTON && !strValue) {
+                    if (isButton.value && !strValue) {
                         return callback(new Error(translate('permission.menu.form.permissionCodeRequired')))
                     }
                     return callback()
@@ -347,11 +345,18 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
 
     const handleStepChange = async (targetStep: number) => {
         if (targetStep === MENU_STEP.PERMISSION) {
+            if (durationInvalid.value) {
+                formDataRef.value?.scrollToField('animate_duration')
+                return
+            }
+            const version = drawerVersion
             try {
                 await formDataRef.value?.validate()
+                if (version !== drawerVersion) return
                 step.value = targetStep
                 await fetchPermissionList()
             } catch (fields) {
+                if (version !== drawerVersion) return
                 if (fields && typeof fields === 'object') {
                     const firstErrorField = Object.keys(fields)[0]
                     if (firstErrorField && formDataRef.value) {
@@ -366,6 +371,17 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
     }
 
     const handleSubmit = async () => {
+        if (!showDrawer.value) return
+        const apiIds = normalizePermissionSelection(formData.api_list)
+        if (invalidApiList || !Array.isArray(formData.api_list) || apiIds.length !== formData.api_list.length) {
+            ElMessage.error(translate('permission.menu.form.invalidApiList'))
+            return
+        }
+        if (durationInvalid.value) {
+            step.value = MENU_STEP.BASIC_INFO
+            return
+        }
+        const version = drawerVersion
         await runWithSubmitLock(async () => {
             const titleI18n = sanitizeTitleI18n(formData.title_i18n)
             if (Object.keys(titleI18n).length === 0) {
@@ -374,32 +390,42 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
                 return
             }
 
-            const submitData: Record<string, unknown> = { ...formData, title_i18n: titleI18n }
-            delete submitData.title
-
-            // 按钮类型：清空路由、组件、动画相关字段
-            if (formData.type === MENU_TYPE.BUTTON) {
-                submitData.name = ''
-                submitData.path = ''
-                submitData.redirect = ''
-                submitData.component_key = ''
-                submitData.is_auth = MENU_SWITCH_VALUE.YES
-                submitData.animate_duration = 0
-                submitData.animate_enter = ''
-                submitData.animate_leave = ''
-            } else {
-                // 非按钮类型：不需要权限标识字段
-                submitData.code = ''
+            const fields = {
+                title_i18n: titleI18n,
+                pid: formData.pid ?? undefined,
+                sort: formData.sort,
+                icon: formData.icon,
+                is_show: formData.is_show,
+                is_auth: effectiveAuth.value,
+                status: formData.status,
+                description: formData.description,
+                api_list: apiIds,
+            }
+            const type = formData.type
+            if (type !== MENU_TYPE.DIRECTORY && type !== MENU_TYPE.MENU && type !== MENU_TYPE.BUTTON) return
+            const submitData: MenuWriteFields = {
+                ...fields,
+                type,
+                code: isButton.value ? formData.code : '',
+                name: isButton.value ? '' : formData.name ?? '',
+                path: isButton.value ? '' : formData.path,
+                redirect: isButton.value ? '' : formData.redirect,
+                component_key: isButton.value ? '' : formData.component_key,
+                is_external_links: isButton.value ? MENU_SWITCH_VALUE.NO : formData.is_external_links,
+                is_new_window: isButton.value ? MENU_SWITCH_VALUE.NO : formData.is_new_window,
+                animate_duration: isButton.value ? 0 : formData.animate_duration,
+                animate_enter: isButton.value ? '' : formData.animate_enter,
+                animate_leave: isButton.value ? '' : formData.animate_leave,
             }
 
-            if (Number(submitData.id) > 0) {
-                await updateMenu(submitData)
+            if (Number(formData.id) > 0) {
+                await updateMenu({ ...submitData, id: formData.id })
             } else {
-                await createMenu(submitData)
+                await createMenu({ ...submitData, id: 0 })
             }
             ElMessage.success(translate('permission.menu.form.operationSuccess'))
             // 先关抽屉再刷新列表：刷新仍在锁内但抽屉已隐藏，避免成功后按钮还"提交中"卡顿。
-            showDrawer.value = false
+            if (version === drawerVersion) showDrawer.value = false
             await getList()
         }).catch((error) => {
             Logger.error('提交失败:', error)
@@ -413,8 +439,11 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
 
     const handleCancel = () => {
         if (hasUnsavedChanges()) {
+            const version = drawerVersion
             ElMessageBox.confirm(translate(DRAWER_EXIT_CONFIRM_MESSAGE_KEY, { formTitle: formTitle.value }), translate(CONFIRM_DIALOG_TITLE))
-                .then(() => closeDrawer())
+                .then(() => {
+                    if (version === drawerVersion) closeDrawer()
+                })
                 .catch(() => {
                     // 取消操作
                 })
@@ -425,8 +454,10 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
 
     const handleDrawerClose = (done: () => void) => {
         if (hasUnsavedChanges()) {
+            const version = drawerVersion
             ElMessageBox.confirm(translate(DRAWER_EXIT_CONFIRM_MESSAGE_KEY, { formTitle: formTitle.value }), translate(CONFIRM_DIALOG_TITLE))
                 .then(() => {
+                    if (version !== drawerVersion) return
                     isParentFixed.value = false
                     done()
                 })
@@ -439,7 +470,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
         }
     }
 
-    const loadMenuDetail = async (menuId: number, index: number) => {
+    const loadMenuDetail = async (menuId: number, index: number, version: number) => {
         const loadingInstance = ElLoading.service({
             lock: true,
             text: translate('log.request.loadingText'),
@@ -448,18 +479,17 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
 
         try {
             const response = await getMenuDetail({ id: menuId })
+            if (version !== drawerVersion) return
             const menuDetail = normalizeDetailData<Menu>(response, {} as Menu)
-            if (menuDetail) {
+            if (Number(menuDetail.id) === menuId) {
                 Object.assign(formData, pick(menuDetail, formDataKeys))
                 formData.title_i18n = normalizeTitleI18n(menuDetail.title_i18n)
-                const rawPermissionSelection = menuDetail.api_list ?? menuDetail.api_ids ?? menuDetail.permission_ids ?? menuDetail.permission_list
-                formData.api_list = normalizePermissionSelection(rawPermissionSelection).reduce<number[]>((result, item) => {
-                    const numericId = typeof item === 'number' ? item : Number(item)
-                    if (!Number.isNaN(numericId)) {
-                        result.push(numericId)
-                    }
-                    return result
-                }, [])
+                const rawPermissionSelection = [menuDetail.api_list, menuDetail.api_ids, menuDetail.permission_ids, menuDetail.permission_list]
+                    .find(value => value !== undefined)
+                formData.api_list = normalizePermissionSelection(rawPermissionSelection)
+                // 历史数据仍展示能识别的项，但不能把部分结果作为完整授权覆盖回去。
+                invalidApiList = !Array.isArray(rawPermissionSelection) || rawPermissionSelection.length !== formData.api_list.length
+                if (invalidApiList) ElMessage.error(translate('permission.menu.form.invalidApiList'))
                 appendMissingSelectedPermissions(formData.api_list)
                 currentIndex.value = index
                 showDrawer.value = true
@@ -467,6 +497,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
                 throw new Error(translate('common.unknown'))
             }
         } catch (error) {
+            if (version !== drawerVersion) return
             ElMessage.error(translate('request.failed'))
             Logger.error(error)
         } finally {
@@ -484,21 +515,27 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
             return
         }
 
+        const menuId = type === MENU_OPERATION_TYPE.EDIT ? Number(row?.id) : 0
+        showDrawer.value = false
+        const version = ++drawerVersion
         resetFormData()
+        currentIndex.value = null
         step.value = MENU_STEP.BASIC_INFO
 
         // 加载菜单列表用于级联选择器
-        await loadMenuList()
+        const menus = await loadMenuList()
+        if (version !== drawerVersion) return
+        menuList.value = menus
 
         // 预加载权限列表（只加载一次）
         await fetchPermissionList()
+        if (version !== drawerVersion) return
 
-        if (type === MENU_OPERATION_TYPE.EDIT && row) {
-            formTitle.value = translate('permission.menu.editTitle')
+        if (type === MENU_OPERATION_TYPE.EDIT) {
             isParentFixed.value = false
-            await loadMenuDetail(Number(row.id), index ?? 0)
+            await loadMenuDetail(menuId, index ?? 0, version)
+            if (version !== drawerVersion || !showDrawer.value) return
         } else {
-            formTitle.value = translate('permission.menu.addTitle')
             if (fixedParentId !== null) {
                 formData.pid = fixedParentId
                 isParentFixed.value = true
@@ -510,6 +547,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
 
         originalFormSnapshot = JSON.stringify(formData)
         await nextTick()
+        if (version !== drawerVersion) return
         formDataRef.value?.setInitialValues(formData)
         formDataRef.value?.clearValidate()
     }
@@ -553,7 +591,7 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
 
     const filterPermission = (query: string, item: { name?: string; route?: string; method?: string; display_name?: string }) => {
         const keyword = query.toLowerCase()
-        return item.name?.toLowerCase().includes(keyword) || item.route?.toLowerCase().includes(keyword) || item.method?.toLowerCase().includes(keyword) || item.display_name?.toLowerCase().includes(keyword)
+        return [item.name, item.route, item.method, item.display_name].some((value) => value?.toLowerCase().includes(keyword))
     }
 
     // 需要从 useMenuList 获取 menuList
@@ -563,6 +601,8 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
         showDrawer,
         step,
         formTitle,
+        isButton,
+        effectiveAuth,
         formDataRef,
         isParentFixed,
         currentIndex,
@@ -573,6 +613,9 @@ export function useMenuForm({ getList }: UseMenuFormOptions) {
         editedMenuHasChildren,
         permissionListLoading,
         permissionList,
+        durationInput,
+        durationInvalid,
+        finishDurationInput,
         handleAnimateDurationChange,
         handlePathChange,
         handleStepChange,

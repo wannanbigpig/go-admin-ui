@@ -4,7 +4,7 @@ import { i18n } from '@/locales'
 import type { SystemFile } from '@/types/system'
 
 const request = vi.hoisted(() => vi.fn())
-vi.mock('@/utils/request', () => ({ request, get: vi.fn(), post: vi.fn() }))
+vi.mock('@/utils/request', () => ({ requestFileBlob: request, get: vi.fn(), post: vi.fn() }))
 
 import FileDetailDrawer from './FileDetailDrawer.vue'
 
@@ -58,7 +58,7 @@ describe('private file document preview', () => {
         await wrapper.get('.detail-link').trigger('click')
         await flushPromises()
         expect(request).toHaveBeenCalledTimes(1)
-        expect(request).toHaveBeenCalledWith('/v1/file/private-document', 'GET', expect.objectContaining({ responseType: 'blob' }))
+        expect(request).toHaveBeenCalledWith('/v1/file/private-document', expect.objectContaining({ silent: false }))
         expect(tab.location.replace).not.toHaveBeenCalled()
         expect(tab.close).toHaveBeenCalledOnce()
         expect(downloads).toEqual([{ url: 'blob:document', name: 'untrusted.html' }])
@@ -69,6 +69,7 @@ describe('private file document preview', () => {
     it.each(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain; charset=utf-8'])('preserves %s preview', async (type) => {
         request.mockResolvedValue(new Blob(['passive content'], { type }))
         const wrapper = mountDrawer()
+        expect(wrapper.get('.detail-link').attributes()).toMatchObject({ target: '_blank', rel: 'noopener noreferrer' })
         await wrapper.get('.detail-link').trigger('click')
         await flushPromises()
         expect(request).toHaveBeenCalledOnce()

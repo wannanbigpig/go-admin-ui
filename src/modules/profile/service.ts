@@ -1,11 +1,12 @@
 import { changeProfilePhone, getProfileSecurityOptions, getUserInfo, sendProfileCode, updateProfile } from '@/api/auth'
-import { createEmptyUserInfo } from '@/modules/auth/model'
 import { normalizeDetailData } from '@/modules/shared/response'
 import type { ChangePhonePayload, ProfileCodePayload, ProfileSecurityOptions, SmsCodeSendResult, UpdateProfilePayload, UserInfo } from '@/types/auth'
 
 export async function fetchProfile(): Promise<UserInfo> {
     const response = await getUserInfo()
-    return normalizeDetailData(response, createEmptyUserInfo())
+    const profile = normalizeDetailData<UserInfo | null>(response, null)
+    if (!profile?.id) throw new Error('Invalid profile response')
+    return profile
 }
 
 export async function modifyProfile(data: UpdateProfilePayload) {

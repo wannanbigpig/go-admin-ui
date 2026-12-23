@@ -20,7 +20,9 @@
 | `corepack pnpm run test:run`         | 执行 Vitest 单测                               |
 | `corepack pnpm run test:coverage`    | 执行单测并检查核心逻辑覆盖率门槛               |
 
-Vite 8 使用 Rolldown 打包并由 Oxc 完成转换和压缩。项目统一使用 TypeScript 6 稳定版，直接配合 Vue、`vue-tsc` 与 ESLint 工具链；日常执行统一的 `type-check` 脚本即可。
+Vite 8 使用 Rolldown 打包并由 Oxc 完成转换和压缩。项目使用 TypeScript 6。`corepack pnpm run type-check` 依次检查 Node 配置、Vue 应用和 E2E 测试。应用同时启用 TypeScript 的 `strict` 与 Vue 的 `strictTemplates`，普通 CI 和发布工作流都运行这条命令。
+
+业务模型放在 `src/types/*.ts`，通过 `import type` 引用。项目保留 `skipLibCheck`，它也会跳过项目自身的 `.d.ts` 文件，新增业务类型应使用常规 `.ts` 文件。
 
 ## 2. 认证与登录流程
 
@@ -82,6 +84,29 @@ Vite 8 使用 Rolldown 打包并由 Oxc 完成转换和压缩。项目统一使�
 - 刷新请求仅在同一认证会话内共享，账号切换后不会复用或重放旧会话结果；
 - 支持上传与下载；
 - 业务异常统一消息提示。
+
+### 任务中心接入
+
+「任务运维 → 执行记录」使用 `GET /admin/v1/task/run/list` 和 `GET /admin/v1/task/run/detail`。在 `src/views/system/components/TaskRunPanel.vue` 复用 `src/modules/system/service.ts` 的列表、详情、事件和取消方法。运行类型定义在 `src/types/system.ts` 的 `TaskRun`，与「我的导出」的个人导出记录分开。
+
+| 字段 | 页面行为 |
+| --- | --- |
+| `status` | 执行状态。1=等待、2=进行中、6=重试中可申请取消。9=取消中可重发信号。5=已取消。任务在协作取消期间先结束时，展示实际结果。 |
+| `can_cancel`、`cancel_block_reason` | 取消和重发都要求 `task:cancel` 权限。后端返回 `false` 时，列表和抽屉禁用对应操作并展示限制原因。旧响应未返回该字段时沿用状态和权限判断。 |
+| `dispatch_status` | pending=待投递，sent=已入队，failed=投递失败，stopped=已停止投递。发送超时也可能已入队，需核实后再决定是否补偿。 |
+| `cancel_sync_status` | pending=通知待同步，sent=通知已同步，failed=通知同步失败。最终执行状态与通知进度分别显示，通知失败时无需重跑任务。 |
+
+详情按运行状态决定是否继续刷新。首次读取详情成功后，即使事件请求失败也会继续轮询。列表在原状态列补充待投递、通知待同步和失败提示，详情展示接口实际返回的投递与通知字段。已有终态但通知待同步时继续轮询，抽屉不会重新开放取消。首次请求 `POST /admin/v1/task/run/cancel` 传入 `run_id` 和可选 `reason`。重发仅传 `run_id`，沿用首次申请人和原因。遇到信号投递错误，先刷新详情核实取消是否已经受理。
+
+历史导出失去当前关联后，按 `can_retry=false` 禁用重试并显示原因。有详情权限时，在「重试信息」点击最新重试记录 ID 可打开对应运行。
+
+「我的导出」仅在 `status=1` 且 `dispatch_status=failed` 时提示「投递未确认」。请先提供 `public_id` 联系管理员核查，避免重复提交。该提示不改变执行状态或刷新条件。相同查询的活动列表刷新失败时保留原记录，连续失败 3 次后暂停自动刷新，可手动查询恢复。
+
+后端在 `cmd/bootstrapx/app_tasks.go` 的 `registerApplicationTasks` 统一注册任务。通过 `taskkit.RegisterAsync` 注册的异步任务从业务页面调用对应业务 API，服务端校验数据范围后通过 `Submit` 按任务编码、含租户的业务键和预约版本登记运行。仅允许业务入口取消的任务也由该业务页面发起，服务端核对归属后调用 `CancelBusinessTask`。
+
+任务定义列表 `GET /admin/v1/task/list` 对注册型异步任务返回 `business_submit_only=true`。即使历史配置为 `allow_manual=1`，任务定义页也禁用「立即触发」和运营配置中的手动触发开关，保存时提交 `allow_manual=0`，不回传只读标记。未提供该标记时仍按原规则处理，内置请求日志和文件列表导出继续使用各自的业务入口。
+
+需要手动扫描时，为投递型 Cron 开启手动触发。具备 `task:trigger` 权限的管理员在任务定义中点击「立即触发」，沿用 `POST /admin/v1/task/trigger`。手动 Cron 的 `task_id` 用于追踪来源，前次结束后用相同 ID 仍能再次执行。扫描结果见父任务结束事件的 `meta.dispatch`，子任务的入队事件通过 `meta.parent_run_id` 关联本轮扫描。
 
 ### Mock 约定
 

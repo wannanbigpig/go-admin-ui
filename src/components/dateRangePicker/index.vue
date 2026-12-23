@@ -1,6 +1,6 @@
 <template>
     <el-date-picker
-        v-model="dateRange"
+        :model-value="modelValue"
         type="datetimerange"
         :name="['start_date', 'end_date']"
         :range-separator="t('common.to')"
@@ -12,22 +12,23 @@
         clearable
         :disabled-date="disabledDate"
         :shortcuts="showShortcuts ? shortcuts : []"
-        @calendar-change="handleCalendarChange"
-        @change="handleDateRangeChange"
-        @visible-change="handleVisibleChange"
+        @update:model-value="handleRangeUpdate"
+        v-bind="pickerListeners"
     />
 </template>
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, type CommonPicker } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 
-type DateRangeValue = (string | Date)[] | null
+type DateRangeInput = string[] | Date[] | null
+type DateRangeValue = [] | [string, string]
+type CalendarRange = [Date, Date | null]
 
 // ==================== Props ====================
 interface Props {
-    modelValue?: DateRangeValue
+    modelValue?: DateRangeInput
     /** 是否显示快速选择选项 */
     showShortcuts?: boolean
 }
@@ -44,13 +45,12 @@ const emit = defineEmits<{
 }>()
 
 // ==================== 响应式数据 ====================
-const currentSelectingRange = ref<DateRangeValue>(null) // 当前正在选择的日期范围
+const currentSelectingRange = ref<CalendarRange | null>(null)
 
-// ==================== 计算属性 ====================
-const dateRange = computed<DateRangeValue>({
-    get: () => props.modelValue,
-    set: (val) => emit('update:modelValue', val ?? []),
-})
+// value-format 约定完整区间为两个时间字符串，清空统一使用空数组。
+const handleRangeUpdate = (value: DateRangeValue | null | undefined) => {
+    emit('update:modelValue', value ?? [])
+}
 
 // ==================== 快速选择选项 ====================
 /**
@@ -66,15 +66,20 @@ const formatDateTime = (date: Date) => {
     return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`
 }
 
+// 首尾都计入范围，按本地日历回退，跨月时也包含今天。
+const recentDays = (days: number) => {
+    const end = new Date()
+    const start = new Date(end)
+    start.setDate(start.getDate() - (days - 1))
+    start.setHours(0, 0, 0, 0)
+    end.setHours(23, 59, 59, 0)
+    return [formatDateTime(start), formatDateTime(end)]
+}
+
 const shortcuts = computed(() => [
     {
         text: t('common.date.today'),
-        value: () => {
-            const now = new Date()
-            const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
-            const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59)
-            return [formatDateTime(start), formatDateTime(end)]
-        },
+        value: () => recentDays(1),
     },
     {
         text: t('common.date.yesterday'),
@@ -89,25 +94,11 @@ const shortcuts = computed(() => [
     },
     {
         text: t('common.date.last7Days'),
-        value: () => {
-            const now = new Date()
-            const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59)
-            const start = new Date(now)
-            start.setDate(start.getDate() - 6)
-            start.setHours(0, 0, 0, 0)
-            return [formatDateTime(start), formatDateTime(end)]
-        },
+        value: () => recentDays(7),
     },
     {
         text: t('common.date.last30Days'),
-        value: () => {
-            const now = new Date()
-            const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59)
-            const start = new Date(now)
-            start.setDate(start.getDate() - 30)
-            start.setHours(0, 0, 0, 0)
-            return [formatDateTime(start), formatDateTime(end)]
-        },
+        value: () => recentDays(30),
     },
 ])
 
@@ -115,7 +106,7 @@ const shortcuts = computed(() => [
 /**
  * 处理日历变化事件，用于获取当前正在选择的日期范围
  */
-const handleCalendarChange = (val: DateRangeValue) => {
+const handleCalendarChange = (val: CalendarRange) => {
     currentSelectingRange.value = val
 }
 
@@ -131,8 +122,8 @@ const handleVisibleChange = (visible: boolean) => {
 /**
  * 处理日期范围变化，验证范围是否超过1个月
  */
-const handleDateRangeChange = (val: DateRangeValue) => {
-    if (val && Array.isArray(val) && val.length === 2) {
+const handleDateRangeChange = (val: DateRangeInput) => {
+    if (Array.isArray(val) && val.length === 2) {
         const [start, end] = val
         if (start && end) {
             const startDate = new Date(start)
@@ -141,15 +132,21 @@ const handleDateRangeChange = (val: DateRangeValue) => {
             const diffDays = diffTime / (1000 * 60 * 60 * 24)
 
             // 如果范围超过1个月（31天），提示用户并清空选择
-            // 允许正好31天，因为"近一个月"是30天，加上边界情况可能正好31天
             if (diffDays > 31) {
                 ElMessage.warning(t('common.date.rangeLimitOneMonth'))
-                dateRange.value = null
+                handleRangeUpdate(null)
                 currentSelectingRange.value = null
             }
         }
     }
 }
+
+// ElDatePicker 仅声明 model 更新，下面三个事件透传给内部 CommonPicker。
+const pickerListeners = {
+    'onCalendar-change': handleCalendarChange,
+    onChange: handleDateRangeChange,
+    'onVisible-change': handleVisibleChange,
+} satisfies Pick<InstanceType<typeof CommonPicker>['$props'], 'onCalendar-change' | 'onChange' | 'onVisible-change'>
 
 /**
  * 限制日期范围选择（最多1个月，且只能选择最近一年内的时间）
@@ -165,9 +162,9 @@ const disabledDate = (time: Date) => {
     }
 
     // 使用当前正在选择的日期范围或已选择的日期范围
-    const range = currentSelectingRange.value || dateRange.value
+    const range = currentSelectingRange.value || props.modelValue
 
-    if (range && Array.isArray(range) && range.length > 0) {
+    if (Array.isArray(range) && range.length > 0) {
         const start = range[0]
         const end = range[1]
 

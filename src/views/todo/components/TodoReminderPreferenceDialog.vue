@@ -6,8 +6,11 @@
         destroy-on-close
         class="reminder-preference-dialog"
     >
-        <el-skeleton v-if="loading" animated :rows="4" />
-        <el-form v-else label-position="top" class="reminder-form">
+        <el-skeleton v-if="loading || (saving && !loaded)" animated :rows="4" />
+        <el-alert v-else-if="!loaded" type="error" :closable="false" :title="t('todo.reminder.loadFailed')">
+            <el-button link type="primary" @click="load">{{ t('common.actions.retry') }}</el-button>
+        </el-alert>
+        <el-form v-else :disabled="saving" label-position="top" class="reminder-form" @submit.prevent>
             <div class="reminder-settings-list">
                 <!-- 1. 站内提醒设置卡片 -->
                 <div class="setting-item-card">
@@ -21,7 +24,7 @@
                         </div>
                     </div>
                     <div class="setting-item-right">
-                        <el-switch v-model="form.in_app_enabled" />
+                        <el-switch :model-value="form.in_app_enabled" @update:model-value="form.in_app_enabled = $event === true" />
                     </div>
                 </div>
 
@@ -37,7 +40,7 @@
                         </div>
                     </div>
                     <div class="setting-item-right">
-                        <el-switch v-model="form.sms_enabled" :disabled="!smsAvailable" />
+                        <el-switch :model-value="form.sms_enabled" :disabled="saving || !smsAvailable" @update:model-value="form.sms_enabled = $event === true" />
                     </div>
                 </div>
 
@@ -65,13 +68,14 @@
                         </div>
                         <div class="lead-time-input-wrap">
                             <el-input-number
-                                v-model="form.lead_minutes"
+                                :model-value="form.lead_minutes"
                                 :min="0"
                                 :max="43200"
                                 :step="1"
                                 :precision="0"
                                 controls-position="right"
                                 class="lead-time-number-input"
+                                @update:model-value="form.lead_minutes = $event ?? null"
                             />
                             <span class="lead-time-unit-label">{{ t('todo.reminder.minutes') }}</span>
                         </div>
@@ -79,17 +83,19 @@
 
                     <!-- 常用时间快捷预设胶囊标签 -->
                     <div class="lead-time-presets">
-                        <span class="presets-label">常用预设：</span>
+                        <span class="presets-label">{{ t('todo.reminder.presets') }}</span>
                         <div class="presets-tags">
-                            <span
+                            <button
                                 v-for="preset in leadTimePresets"
                                 :key="preset.value"
                                 class="preset-pill"
+                                type="button"
+                                :disabled="saving"
                                 :class="{ 'is-active': form.lead_minutes === preset.value }"
                                 @click="form.lead_minutes = preset.value"
                             >
                                 {{ preset.label }}
-                            </span>
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -102,7 +108,7 @@
                 <el-button
                     type="primary"
                     :loading="saving"
-                    :disabled="loading || !leadTimeValid"
+                    :disabled="!loaded || validLeadMinutes === null"
                     @click="save"
                 >
                     {{ t('todo.reminder.save') }}
@@ -113,58 +119,70 @@
 </template>
 
 <script setup lang="ts">
+import { useDialogSession } from '@/composables/useDialogSession'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Bell, ChatDotRound, Timer } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { fetchTodoReminderPreference, submitTodoReminderPreference } from '@/modules/todo/service'
+import type { TodoReminderPreferencePayload } from '@/types/todo'
 import { Logger } from '@/utils/logger'
 
 const visible = defineModel<boolean>({ default: false })
+const captureSession = useDialogSession(visible)
 const { t } = useI18n()
 const router = useRouter()
 const loading = ref(false)
+const loaded = ref(false)
 const saving = ref(false)
 const smsAvailable = ref(false)
-const form = reactive({ in_app_enabled: true, sms_enabled: false, lead_minutes: 1440 })
-const leadTimeValid = computed(() => Number.isInteger(form.lead_minutes) && form.lead_minutes >= 0 && form.lead_minutes <= 43200)
-
-const isZh = computed(() => t('todo.reminder.minutes') === '分钟')
+const form = reactive<Omit<TodoReminderPreferencePayload, 'lead_minutes'> & { lead_minutes: number | null }>({ in_app_enabled: true, sms_enabled: false, lead_minutes: 1440 })
+const validLeadMinutes = computed(() => {
+    const minutes = form.lead_minutes
+    return minutes !== null && Number.isInteger(minutes) && minutes >= 0 && minutes <= 43200 ? minutes : null
+})
 
 const leadTimePresets = computed(() => [
-    { label: isZh.value ? '15 分钟' : '15m', value: 15 },
-    { label: isZh.value ? '30 分钟' : '30m', value: 30 },
-    { label: isZh.value ? '1 小时' : '1h', value: 60 },
-    { label: isZh.value ? '2 小时' : '2h', value: 120 },
-    { label: isZh.value ? '1 天 (24h)' : '1d (24h)', value: 1440 },
-    { label: isZh.value ? '7 天' : '7d', value: 10080 },
+    { label: t('todo.reminder.minutesShort', { count: 15 }), value: 15 },
+    { label: t('todo.reminder.minutesShort', { count: 30 }), value: 30 },
+    { label: t('todo.reminder.hoursShort', { count: 1 }), value: 60 },
+    { label: t('todo.reminder.hoursShort', { count: 2 }), value: 120 },
+    { label: t('todo.reminder.oneDay'), value: 1440 },
+    { label: t('todo.reminder.daysShort', { count: 7 }), value: 10080 },
 ])
 
 const load = async () => {
+    const isCurrent = captureSession()
+    loaded.value = false
     loading.value = true
     try {
         const preference = await fetchTodoReminderPreference()
+        if (!isCurrent()) return
         smsAvailable.value = preference.sms_available
         form.in_app_enabled = preference.in_app_enabled
         form.sms_enabled = preference.sms_available && preference.sms_enabled
         form.lead_minutes = preference.lead_minutes
+        loaded.value = true
     } catch (error) {
         Logger.error('获取待办提醒偏好失败:', error)
     } finally {
-        loading.value = false
+        if (isCurrent()) loading.value = false
     }
 }
 
 const save = async () => {
-    if (loading.value || saving.value || !leadTimeValid.value) return
+    const isCurrent = captureSession()
+    const minutes = validLeadMinutes.value
+    if (!loaded.value || saving.value || minutes === null) return
     saving.value = true
     try {
         const preference = await submitTodoReminderPreference({
             in_app_enabled: form.in_app_enabled,
             sms_enabled: smsAvailable.value && form.sms_enabled,
-            lead_minutes: form.lead_minutes,
+            lead_minutes: minutes,
         })
+        if (!isCurrent()) return
         smsAvailable.value = preference.sms_available
         form.in_app_enabled = preference.in_app_enabled
         form.sms_enabled = preference.sms_available && preference.sms_enabled
@@ -183,9 +201,15 @@ const goToProfile = () => {
     router.push('/profile')
 }
 
-watch(visible, (open) => {
-    if (open) load()
-})
+// 保存期间关闭再打开，等写请求结束后再读取当前设置。
+watch(
+    [visible, saving],
+    ([open, busy], [wasOpen]) => {
+        if (wasOpen && !open) loaded.value = false
+        if (open && !busy && !loaded.value) void load()
+    },
+    { immediate: true }
+)
 
 defineExpose({ form, load, save, smsAvailable, goToProfile })
 </script>
@@ -356,7 +380,12 @@ defineExpose({ form, load, save, smsAvailable, goToProfile })
     user-select: none;
     transition: all 0.2s ease;
 
-    &:hover {
+    &:disabled {
+        cursor: not-allowed;
+        opacity: 0.6;
+    }
+
+    &:enabled:hover {
         color: var(--el-color-primary);
         border-color: var(--el-color-primary-light-5);
     }

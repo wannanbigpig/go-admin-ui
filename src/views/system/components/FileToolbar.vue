@@ -3,11 +3,14 @@
         <div class="header-left">
             <div class="breadcrumb-nav" v-if="selectedCategory === 'all'">
                 <el-breadcrumb separator="/">
-                    <el-breadcrumb-item @click="emit('breadcrumb-click', null)">
-                        <el-icon><HomeFilled /></el-icon>
+                    <el-breadcrumb-item>
+                        <button type="button" class="breadcrumb-button" @click="emit('breadcrumb-click', null)">
+                            <el-icon><HomeFilled /></el-icon>
+                            {{ t('system.file.rootFolder') }}
+                        </button>
                     </el-breadcrumb-item>
-                    <el-breadcrumb-item v-for="item in folderPath" :key="item.id" @click="emit('breadcrumb-click', item.id)">
-                        {{ item.name }}
+                    <el-breadcrumb-item v-for="item in folderPath" :key="item.id">
+                        <button type="button" class="breadcrumb-button" :title="item.name" @click="emit('breadcrumb-click', item.id)">{{ item.name }}</button>
                     </el-breadcrumb-item>
                 </el-breadcrumb>
             </div>
@@ -16,39 +19,42 @@
             </div>
         </div>
         <div class="header-right">
-            <div class="view-toggle">
-                <el-button-group>
-                    <el-button :type="viewMode === 'grid' ? 'primary' : ''" @click="emit('update:viewMode', 'grid')">
+            <div class="file-search">
+                <el-button-group class="view-toggle">
+                    <el-button :type="viewMode === 'grid' ? 'primary' : ''" :aria-label="t('filePicker.gridView')" :aria-pressed="viewMode === 'grid'" @click="emit('update:viewMode', 'grid')">
                         <el-icon><Menu /></el-icon>
                     </el-button>
-                    <el-button :type="viewMode === 'list' ? 'primary' : ''" @click="emit('update:viewMode', 'list')">
+                    <el-button :type="viewMode === 'list' ? 'primary' : ''" :aria-label="t('filePicker.listView')" :aria-pressed="viewMode === 'list'" @click="emit('update:viewMode', 'list')">
                         <el-icon><List /></el-icon>
                     </el-button>
                 </el-button-group>
+                <el-input
+                    :model-value="searchName || ''"
+                    class="search-input"
+                    :placeholder="t('system.file.searchFile')"
+                    :aria-label="t('system.file.searchFile')"
+                    :prefix-icon="Search"
+                    clearable
+                    @update:model-value="(val: string) => emit('update:searchName', val)"
+                    @input="emit('search')"
+                />
             </div>
-            <el-input
-                :model-value="searchName || ''"
-                class="search-input"
-                :placeholder="t('system.file.searchFile')"
-                :prefix-icon="Search"
-                clearable
-                @update:model-value="(val: string) => emit('update:searchName', val)"
-                @input="emit('search')"
-            />
-            <xl-action-button v-permission="'file:list'" :text="t('system.file.exportList')" :tooltip-content="t('system.file.exportLimitHint')" :loading="exporting" @click="emit('export')" />
-            <xl-action-button v-permission="'file:create'" :text="t('system.file.selectUploadFolder')" @click="emit('upload-directory')" />
-            <xl-action-button v-permission="'file:create'" type="primary" :text="t('system.file.selectUploadFiles')" @click="emit('upload-files')" />
+            <div class="file-actions">
+                <xl-action-button v-if="canDetail" :text="t('system.file.exportList')" :tooltip-content="t('system.file.exportLimitHint')" :loading="exporting" @click="emit('export')" />
+                <xl-action-button v-if="canUploadDirectory" :text="t('system.file.selectUploadFolder')" @click="emit('upload-directory')" />
+                <xl-action-button v-if="canUpload" type="primary" :text="t('system.file.selectUploadFiles')" @click="emit('upload-files')" />
+            </div>
         </div>
     </header>
 
-    <div v-if="selectedCount > 0" class="batch-action-bar">
+    <div v-if="selectedCount > 0 && (canUpdate || canDelete)" class="batch-action-bar">
         <div class="batch-left">
-            <el-checkbox v-if="viewMode === 'grid'" :model-value="isAllSelected" :indeterminate="isIndeterminate" @change="(val: any) => emit('toggle-select-all', val as boolean)" style="margin-right: 12px" />
+            <el-checkbox v-if="viewMode === 'grid'" :aria-label="t('system.file.selectAll')" :model-value="isAllSelected" :indeterminate="isIndeterminate" @change="emit('toggle-select-all', $event === true)" />
             <span class="batch-selection-text">{{ t('system.file.batchSelected', { count: selectedCount }) }}</span>
         </div>
         <div class="batch-actions">
-            <xl-action-button v-permission="'file:update'" :text="t('system.file.batchMove')" @click="emit('batch-move')" />
-            <xl-action-button v-permission="'file:delete'" type="danger" :loading="batchDeleting" :text="t('system.file.batchDelete')" @click="emit('batch-delete')" />
+            <xl-action-button v-if="canUpdate" :text="t('system.file.batchMove')" @click="emit('batch-move')" />
+            <xl-action-button v-if="canDelete" type="danger" :loading="batchDeleting" :text="t('system.file.batchDelete')" @click="emit('batch-delete')" />
         </div>
     </div>
 </template>
@@ -56,10 +62,12 @@
 <script setup lang="ts">
 import { HomeFilled, Menu, List, Search } from '@element-plus/icons-vue'
 import { computed } from 'vue'
+import { useFilePermissions } from '../composables/useFilePermissions'
 import { useI18n } from 'vue-i18n'
 import xlActionButton from '@/components/actionButton/index.vue'
 
 const { t } = useI18n()
+const { canDetail, canUpload, canUploadDirectory, canDelete, canUpdate } = useFilePermissions()
 
 interface Props {
     selectedCategory: string
@@ -103,43 +111,90 @@ const categoryTitle = computed(() => {
 
 <style scoped lang="scss">
 .file-header {
-    height: 64px;
-    padding: 0 var(--xl-space-5);
+    box-sizing: border-box;
+    min-height: 64px;
+    padding: var(--xl-space-3) var(--xl-space-5);
     display: flex;
+    flex-shrink: 0;
     align-items: center;
-    justify-content: space-between;
+    gap: var(--xl-space-4);
     border-bottom: 1px solid var(--el-border-color-lighter);
     background-color: var(--el-bg-color);
 }
 
 .header-left {
-    display: flex;
-    align-items: center;
-    gap: 20px;
+    flex: 1;
+    min-width: 0;
 }
 
-.header-right {
+.header-right,
+.file-search,
+.file-actions,
+.batch-actions {
     display: flex;
     align-items: center;
-    gap: var(--xl-space-4);
+    gap: var(--xl-space-3);
+}
+
+.header-right,
+.file-actions,
+.batch-actions {
+    flex-wrap: wrap;
+}
+
+.file-search {
+    min-width: 0;
+}
+
+.view-toggle {
+    flex-shrink: 0;
+}
+
+.search-input {
+    width: 240px;
+    min-width: 0;
 }
 
 .breadcrumb-nav {
+    max-height: 80px;
+    overflow: auto;
+
+    :deep(.el-breadcrumb) {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        row-gap: var(--xl-space-1);
+    }
+
     :deep(.el-breadcrumb__item) {
-        cursor: pointer;
-        &:hover .el-breadcrumb__inner {
-            color: var(--el-color-primary);
-        }
+        display: flex;
+        align-items: center;
+        min-width: 0;
+    }
+
+    :deep(.el-breadcrumb__inner) {
+        min-width: 0;
     }
 }
 
-.breadcrumb-item-content {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--xl-space-1);
+.breadcrumb-button {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 24px;
+    font-size: 14px;
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--el-text-color-regular);
+    cursor: pointer;
 
-    .breadcrumb-text {
-        font-size: 14px;
+    &:hover,
+    &:focus-visible {
+        color: var(--el-color-primary);
+        outline-offset: -2px;
     }
 }
 
@@ -149,12 +204,11 @@ const categoryTitle = computed(() => {
     color: var(--el-text-color-primary);
 }
 
-.search-input {
-    width: 240px;
-}
-
 .batch-action-bar {
     display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: var(--xl-space-2);
     align-items: center;
     justify-content: space-between;
     padding: var(--xl-space-3) var(--xl-space-5);
@@ -164,6 +218,11 @@ const categoryTitle = computed(() => {
     .batch-left {
         display: flex;
         align-items: center;
+        gap: var(--xl-space-3);
+
+        .el-checkbox {
+            margin-right: 0;
+        }
     }
 
     .batch-selection-text {
@@ -171,10 +230,62 @@ const categoryTitle = computed(() => {
         color: var(--el-color-primary);
         font-weight: 600;
     }
+}
 
+@container (max-width: 840px) {
+    .file-header,
+    .batch-action-bar {
+        padding: var(--xl-space-3);
+    }
+
+    .file-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--xl-space-2);
+    }
+
+    .header-left {
+        flex: none;
+    }
+
+    .file-search {
+        flex: 1 1 260px;
+    }
+
+    .search-input {
+        flex: 1;
+    }
+
+    .header-right,
+    .file-actions,
     .batch-actions {
-        display: flex;
-        gap: var(--xl-space-3);
+        gap: var(--xl-space-2);
+    }
+
+    .file-actions:empty {
+        display: none;
+    }
+}
+
+@container (max-width: 640px) {
+    .file-actions {
+        flex: 1 1 100%;
+
+        :deep(.xl-action-button-wrapper) {
+            flex: 1 0 auto;
+        }
+
+        :deep(.xl-action-button-tooltip-trigger),
+        :deep(.el-button) {
+            width: 100%;
+        }
+    }
+
+    .file-actions,
+    .batch-actions {
+        :deep(.el-button) {
+            padding-inline: var(--xl-space-2);
+        }
     }
 }
 </style>

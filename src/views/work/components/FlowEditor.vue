@@ -1,15 +1,15 @@
 <template>
-    <xl-drawer :model-value="true" :title="row?.name || t('work.newFlow')" size="lg" @update:model-value="close">
+    <xl-drawer :model-value="true" :is-submitting="busy" :title="row?.name || t('work.newFlow')" size="lg" :before-close="close">
         <div v-loading="loading" class="work-body">
             <el-tabs v-model="tab">
                 <el-tab-pane name="config" :label="t('work.config')">
-                    <el-form label-position="top" :disabled="!mayEdit || loading || busy">
+                    <el-form label-position="top" :disabled="editorDisabled">
                         <div class="pair">
                             <el-form-item :label="t('work.name')" required><el-input v-model.trim="name" maxlength="100" /></el-form-item>
-                            <el-form-item :label="t('work.code')" required><el-input v-model.trim="code" :disabled="!!row" :placeholder="t('work.fieldKeyHint')" maxlength="60" /></el-form-item>
+                            <el-form-item :label="t('work.code')" required><el-input v-model.trim="code" :disabled="editorDisabled || !!row" :placeholder="t('work.fieldKeyHint')" maxlength="60" /></el-form-item>
                         </div>
                         <el-form-item :label="t('work.deptFilter')"
-                            ><el-select v-model="draft.department_ids" multiple filterable clearable :placeholder="t('work.allDepts')">
+                            ><el-select v-bind="panelSelectProps" v-model="draft.department_ids" multiple filterable clearable :placeholder="t('work.allDepts')">
                                 <el-option v-for="d in options.departments" :key="d.id" :value="d.id" :label="d.name" /> </el-select
                         ></el-form-item>
                         <section class="group">
@@ -21,8 +21,8 @@
                                 <div class="entry-head">
                                     <strong>{{ t('work.fieldIndex', { n: i + 1 }) }}</strong>
                                     <div v-if="mayEdit">
-                                        <el-button link :disabled="i === 0" @click="move(draft.fields, i, -1)">{{ t('work.moveUp') }}</el-button
-                                        ><el-button link :disabled="i === draft.fields.length - 1" @click="move(draft.fields, i, 1)">{{ t('work.moveDown') }}</el-button
+                                        <el-button link :disabled="editorDisabled || i === 0" @click="move(draft.fields, i, -1)">{{ t('work.moveUp') }}</el-button
+                                        ><el-button link :disabled="editorDisabled || i === draft.fields.length - 1" @click="move(draft.fields, i, 1)">{{ t('work.moveDown') }}</el-button
                                         ><el-button link type="danger" @click="draft.fields.splice(i, 1)">{{ t('work.remove') }}</el-button>
                                     </div>
                                 </div>
@@ -30,9 +30,11 @@
                                     <el-form-item :label="t('work.fieldLabel')" required><el-input v-model.trim="field.label" /></el-form-item>
                                     <el-form-item :label="t('work.fieldKey')" required><el-input v-model.trim="field.key" /></el-form-item>
                                     <el-form-item :label="t('work.fieldType')"
-                                        ><el-select v-model="field.type"><el-option v-for="type in fieldTypes" :key="type" :value="type" :label="t(`work.types.${type}`)" /></el-select
+                                        ><el-select v-bind="panelSelectProps" v-model="field.type"><el-option v-for="type in fieldTypes" :key="type" :value="type" :label="t(`work.types.${type}`)" /></el-select
                                     ></el-form-item>
-                                    <el-form-item :label="t('work.mandatory')"><el-switch v-model="field.required" :aria-label="t('work.mandatory')" /></el-form-item>
+                                    <el-form-item :label="t('work.mandatory')">
+                                        <el-switch :model-value="field.required" :aria-label="t('work.mandatory')" @update:model-value="field.required = $event === true" />
+                                    </el-form-item>
                                 </div>
                                 <el-form-item v-if="field.type === 'select'" :label="t('work.fieldOptions')"
                                     ><el-input type="textarea" :model-value="(field.options || []).join('\n')" @update:model-value="(value: string) => (field.options = value.split('\n'))"
@@ -48,19 +50,20 @@
                                 <div class="entry-head">
                                     <strong>{{ t('work.nodeIndex', { n: i + 1 }) }}</strong>
                                     <div v-if="mayEdit">
-                                        <el-button link :disabled="i === 0" @click="move(draft.nodes, i, -1)">{{ t('work.moveUp') }}</el-button
-                                        ><el-button link :disabled="i === draft.nodes.length - 1" @click="move(draft.nodes, i, 1)">{{ t('work.moveDown') }}</el-button
+                                        <el-button link :disabled="editorDisabled || i === 0" @click="move(draft.nodes, i, -1)">{{ t('work.moveUp') }}</el-button
+                                        ><el-button link :disabled="editorDisabled || i === draft.nodes.length - 1" @click="move(draft.nodes, i, 1)">{{ t('work.moveDown') }}</el-button
                                         ><el-button link type="danger" @click="draft.nodes.splice(i, 1)">{{ t('work.remove') }}</el-button>
                                     </div>
                                 </div>
                                 <el-form-item :label="t('work.nodeName')" required><el-input v-model.trim="node.name" /></el-form-item>
                                 <div class="pair">
                                     <el-form-item :label="t('work.deptMode')"
-                                        ><el-select v-model="node.dept_mode" @change="resetDepartment(node)"
+                                        ><el-select v-bind="panelSelectProps" v-model="node.dept_mode" @change="resetDepartment(node)"
                                             ><el-option v-for="kind in ['applicant', 'fixed']" :key="kind" :value="kind" :label="t(`work.deptTypes.${kind}`)" /></el-select
                                     ></el-form-item>
                                     <el-form-item v-if="node.dept_mode === 'fixed'" :label="t('work.handlerDept')"
                                         ><el-select
+                                            v-bind="panelSelectProps"
                                             :model-value="node.dept_id || undefined"
                                             filterable
                                             clearable
@@ -73,19 +76,19 @@
                                             ><el-option v-for="d in options.departments" :key="d.id" :value="d.id" :label="d.name" /></el-select
                                     ></el-form-item>
                                     <el-form-item :label="t('work.mode')"
-                                        ><el-select v-model="node.assignee_mode" @change="resetAssignee(node)"
+                                        ><el-select v-bind="panelSelectProps" v-model="node.assignee_mode" @change="resetAssignee(node)"
                                             ><el-option v-for="mode in ['department', 'person', 'position']" :key="mode" :value="mode" :label="t(`work.modes.${mode}`)" /></el-select
                                     ></el-form-item>
                                     <el-form-item v-if="node.assignee_mode === 'position'" :label="t('work.position')"
-                                        ><el-select :model-value="node.position_id || undefined" filterable clearable @update:model-value="(v: number) => (node.position_id = v || 0)"
+                                        ><el-select v-bind="panelSelectProps" :model-value="node.position_id || undefined" filterable clearable @update:model-value="(v: number) => (node.position_id = v || 0)"
                                             ><el-option v-for="p in options.positions" :key="p.id" :value="p.id" :label="p.name" /></el-select
                                     ></el-form-item>
                                     <el-form-item v-if="node.assignee_mode === 'person'" :label="t('work.person')"
-                                        ><el-select :model-value="node.user_id || undefined" filterable clearable @update:model-value="(v: number) => (node.user_id = v || 0)"
+                                        ><el-select v-bind="panelSelectProps" :model-value="node.user_id || undefined" filterable clearable @update:model-value="(v: number) => (node.user_id = v || 0)"
                                             ><el-option v-for="u in eligibleUsers(node)" :key="u.id" :value="u.id" :label="u.name" /></el-select
                                     ></el-form-item>
                                     <el-form-item v-if="node.assignee_mode === 'person'" :label="t('work.backupPosition')">
-                                        <el-select :model-value="node.backup_position_id || undefined" clearable filterable @update:model-value="(v: number) => (node.backup_position_id = v || 0)">
+                                        <el-select v-bind="panelSelectProps" :model-value="node.backup_position_id || undefined" clearable filterable @update:model-value="(v: number) => (node.backup_position_id = v || 0)">
                                             <el-option v-for="p in options.positions" :key="p.id" :value="p.id" :label="p.name" />
                                         </el-select>
                                         <small>{{ t('work.backupHint') }}</small>
@@ -97,7 +100,7 @@
                 </el-tab-pane>
                 <el-tab-pane v-if="row" name="preview" :label="t('work.preview')"
                     ><div class="tools">
-                        <el-select v-model="simDept" :aria-label="t('work.chooseOrigin')" :placeholder="t('work.chooseOrigin')" filterable @change="preview = undefined"
+                        <el-select v-bind="panelSelectProps" v-model="simDept" :aria-label="t('work.chooseOrigin')" :placeholder="t('work.chooseOrigin')" filterable @change="preview = undefined"
                             ><el-option v-for="d in simulatedDepts" :key="d.id" :label="d.name" :value="d.id"
                         /></el-select>
                         <el-button :disabled="dirty || !simDept" :loading="previewBusy" @click="simulate">{{ t('work.preview') }}</el-button>
@@ -141,9 +144,9 @@
     </xl-drawer>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type TabPaneName } from 'element-plus'
 import xlDrawer from '@/components/drawer/index.vue'
 import {
     fieldTypes,
@@ -163,6 +166,7 @@ import {
 } from '@/api/workflow'
 import { usePermission } from '@/composables/usePermission'
 import { useSubmitLock } from '@/composables/useSubmitLock'
+import { panelSelectProps } from '@/modules/shared/form'
 const props = defineProps<{ id: number }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 const { t } = useI18n()
@@ -172,9 +176,10 @@ const mayEdit = computed(() => checkPermission('workFlow:save', true)),
     mayDisable = computed(() => checkPermission('workFlow:disable', true))
 const { runWithSubmitLock, isSubmitting: busy } = useSubmitLock()
 const loading = ref(true),
-    tab = ref('config'),
+    tab = ref<TabPaneName>('config'),
     row = ref<FlowRow>(),
     options = ref<FlowOptions>({ departments: [], positions: [], users: [] })
+const editorDisabled = computed(() => !mayEdit.value || loading.value || busy.value)
 const blank = (): FlowDefinition => ({ department_ids: [], fields: [], nodes: [] })
 const draft = ref<FlowDefinition>(blank()),
     code = ref(''),
@@ -187,12 +192,18 @@ const simDept = ref<number>(),
     previewBusy = ref(false),
     versions = ref<FlowVersion[]>([])
 const simulatedDepts = computed(() => options.value.departments.filter((d) => !draft.value.department_ids.length || draft.value.department_ids.includes(d.id)))
+let previewRequest = 0
+let versionsRequest = 0
 function populate(v: FlowRow) {
     row.value = v
     name.value = v.name
     code.value = v.code
     draft.value = JSON.parse(JSON.stringify(v.draft))
     initial.value = snapshot.value
+    // 同一部门也可能已换用新版本，旧模拟结果不能再写回。
+    previewRequest++
+    versionsRequest++
+    previewBusy.value = false
     preview.value = undefined
     if (!simulatedDepts.value.some((d) => d.id === simDept.value)) simDept.value = simulatedDepts.value[0]?.id
 }
@@ -295,7 +306,6 @@ async function status(action: 'publish' | 'disable') {
         }
     })
 }
-let previewRequest = 0
 async function simulate() {
     if (!row.value || !simDept.value || dirty.value) return
     const dept = simDept.value,
@@ -310,8 +320,20 @@ async function simulate() {
     }
 }
 async function loadVersions() {
-    if (row.value) versions.value = (await flowVersions(row.value.id)).versions
+    if (!row.value) return
+    const request = ++versionsRequest
+    try {
+        const result = await flowVersions(row.value.id)
+        if (request === versionsRequest) versions.value = result.versions
+    } catch {
+        // 请求层已提示错误，版本查询失败不应进入发布失败分支。
+        if (request === versionsRequest) versions.value = []
+    }
 }
+onBeforeUnmount(() => {
+    versionsRequest++
+    previewRequest++
+})
 watch(tab, (tab) => {
     if (tab === 'versions') void loadVersions()
 })

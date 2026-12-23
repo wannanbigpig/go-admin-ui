@@ -12,6 +12,8 @@ export default {
     pricePlaceholder: 'Please enter price',
     ownerDepartmentPlaceholder: 'Please select department (default department is used if empty)',
     nameRequired: 'Please enter product name',
+    priceTooLarge: 'Price cannot exceed 9,007,199,254,740,991 cents.',
+    priceInvalid: 'Enter the price in whole cents, starting at 0.',
     createSuccess: 'Created successfully',
     updateSuccess: 'Updated successfully',
     deleteSuccess: 'Deleted successfully',

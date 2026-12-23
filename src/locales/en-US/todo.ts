@@ -47,6 +47,12 @@ export default {
     deleteConfirm: 'Delete this manual todo?',
     businessReadonly: 'Business todos must be handled on their business page',
     reminder: {
+        presets: 'Presets',
+        minutesShort: '{count}m',
+        hoursShort: '{count}h',
+        oneDay: '1d (24h)',
+        daysShort: '{count}d',
+        loadFailed: 'Could not load reminder settings',
         entry: 'Reminder Settings',
         title: 'Todo Due Reminders',
         inApp: 'In-app reminders',

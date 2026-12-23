@@ -22,19 +22,15 @@ export function createPaginationState(fetcher: () => void, initial: Partial<Pagi
         pageSizeChange: (value: number) => {
             pagination.pageSize = value
             pagination.page = 1
-            if (typeof fetcher === 'function') {
-                fetcher()
-            }
+            fetcher()
         },
         pageChange: (value: number) => {
             pagination.page = value
-            if (typeof fetcher === 'function') {
-                fetcher()
-            }
+            fetcher()
         },
     })
 
-    return pagination as PaginationState
+    return pagination
 }
 
 export function applyPaginationResult(target: PaginationState, data: PaginationResultData = {}) {

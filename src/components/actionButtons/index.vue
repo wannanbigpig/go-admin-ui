@@ -1,80 +1,68 @@
 <template>
     <div class="xl-action-buttons">
-        <template v-if="shouldShowAllButtons">
-            <xl-action-button
-                v-for="(button, index) in visibleButtons"
-                :key="button.permission || (resolveButtonInfo(button)?.id as any) || button.text || index"
-                :show-icon="button.showIcon"
-                :show-text="button.showText"
-                :type="button.type || 'primary'"
-                :link="button.link !== false"
-                :disabled="normalizeDisabled(button)"
-                :tooltip-content="normalizeTooltip(button)"
-                :button-info="resolveButtonInfo(button)"
-                :text="button.text || String(resolveButtonInfo(button)?.title || button.permission || '')"
-                @click="handleClick(button, scope, $event)"
-            />
-        </template>
-        <template v-else>
-            <xl-action-button
-                v-for="(button, index) in visibleButtons.slice(0, maxVisibleButtons - 1)"
-                :key="button.permission || (resolveButtonInfo(button)?.id as any) || button.text || index"
-                :show-icon="button.showIcon"
-                :show-text="button.showText"
-                :type="button.type || 'primary'"
-                :link="button.link !== false"
-                :disabled="normalizeDisabled(button)"
-                :tooltip-content="normalizeTooltip(button)"
-                :button-info="resolveButtonInfo(button)"
-                :text="button.text || String(resolveButtonInfo(button)?.title || button.permission || '')"
-                @click="handleClick(button, scope, $event)"
-            />
-            <el-dropdown v-if="hasMoreButtons" trigger="click" size="small" teleported persistent>
-                <el-button type="primary" link class="more-trigger-button">
-                    <span class="more-trigger-content">
-                        <span>{{ t('layout.more') }}</span>
-                        <el-icon><ArrowDown /></el-icon>
-                    </span>
-                </el-button>
-                <template #dropdown>
-                    <el-dropdown-menu>
-                        <el-tooltip
-                            v-for="(button, index) in moreButtons"
-                            :key="button.permission || (resolveButtonInfo(button)?.id as any) || button.text || index"
-                            :content="normalizeTooltip(button)"
-                            :disabled="!normalizeTooltip(button)"
-                            placement="left"
-                        >
-                            <div class="more-button-tooltip-wrapper" :class="{ 'is-disabled': normalizeDisabled(button) }">
-                                <el-dropdown-item :divided="button.divided" :disabled="normalizeDisabled(button)" @click="handleClick(button, scope, $event)">
-                                    <el-icon v-if="resolveButtonInfo(button)?.icon && button.showIcon !== false" class="el-icon--left">
-                                        <xl-icon :icon="String(resolveButtonInfo(button)?.icon)" />
-                                    </el-icon>
-                                    {{ String(resolveButtonInfo(button)?.title || button.text || t('common.labels.operation')) }}
-                                </el-dropdown-item>
-                            </div>
-                        </el-tooltip>
-                    </el-dropdown-menu>
-                </template>
-            </el-dropdown>
-        </template>
+        <xl-action-button
+            v-for="(button, index) in inlineButtons"
+            :key="button.key ?? button.permission ?? button.text ?? index"
+            :show-icon="button.showIcon"
+            :show-text="button.showText"
+            :type="button.type || 'primary'"
+            :link="button.link !== false"
+            :disabled="normalizeDisabled(button)"
+            :tooltip-content="normalizeTooltip(button)"
+            :button-info="resolveButtonInfo(button)"
+            :text="resolveText(button)"
+            @click="handleClick(button, scope, $event)"
+        />
+        <el-dropdown v-if="hasMoreButtons" trigger="click" size="small" teleported persistent>
+            <el-button type="primary" link class="more-trigger-button">
+                <span class="more-trigger-content">
+                    <span>{{ t('layout.more') }}</span>
+                    <el-icon><ArrowDown /></el-icon>
+                </span>
+            </el-button>
+            <template #dropdown>
+                <el-dropdown-menu>
+                    <el-tooltip
+                        v-for="(button, index) in moreButtons"
+                        :key="button.key ?? button.permission ?? button.text ?? index"
+                        :content="normalizeTooltip(button)"
+                        :disabled="!normalizeTooltip(button)"
+                        placement="left"
+                    >
+                        <div class="more-button-tooltip-wrapper" :class="{ 'is-disabled': normalizeDisabled(button) }">
+                            <el-dropdown-item :divided="button.divided" :disabled="normalizeDisabled(button)" @click="handleClick(button, scope, $event)">
+                                <el-icon v-if="resolveButtonInfo(button)?.icon && button.showIcon !== false" class="el-icon--left">
+                                    <xl-icon :icon="String(resolveButtonInfo(button)?.icon)" />
+                                </el-icon>
+                                {{ resolveText(button) }}
+                            </el-dropdown-item>
+                        </div>
+                    </el-tooltip>
+                </el-dropdown-menu>
+            </template>
+        </el-dropdown>
     </div>
 </template>
 
 <script lang="ts">
+import type { ButtonProps } from 'element-plus'
+import type { ButtonPermissionInfo } from '@/modules/auth/permission'
+
 export interface TableScope<U> {
     row: U
     $index: number
 }
 
 export interface ActionButtonConfig<U> {
+    /** 多个操作共享权限时使用独立标识。 */
+    key?: string | number
     /** null 表示该操作由页面登录态及业务条件控制，不使用按钮权限节点。 */
     permission: string | null
-    buttonInfo?: Record<string, unknown>
+    buttonInfo?: Partial<ButtonPermissionInfo>
     text?: string
     showIcon?: boolean
     showText?: boolean
-    type?: string
+    type?: ButtonProps['type']
     link?: boolean
     disabled?: boolean | ((row: U, index: number) => boolean)
     visible?: (row: U, index: number) => boolean
@@ -132,6 +120,8 @@ const resolveButtonInfo = (button: ActionButtonConfig<T>) => {
     return (button.permission ? getButtonInfoFull(button.permission) : null) || button.buttonInfo || null
 }
 
+const resolveText = (button: ActionButtonConfig<T>) => button.text || String(resolveButtonInfo(button)?.title || button.permission || t('common.labels.operation'))
+
 const visibleButtons = computed(() => {
     return buttonsArray.value.filter((btn) => {
         const row = getRowData(props.scope)
@@ -161,18 +151,9 @@ const normalizeTooltip = (button: ActionButtonConfig<T>) => {
     return button.tooltip || ''
 }
 
-const shouldShowAllButtons = computed(() => {
-    return visibleButtons.value.length <= props.maxVisibleButtons
-})
-
-const moreButtons = computed(() => {
-    if (visibleButtons.value.length <= props.maxVisibleButtons) return []
-    return visibleButtons.value.slice(props.maxVisibleButtons - 1)
-})
-
-const hasMoreButtons = computed(() => {
-    return moreButtons.value.length > 0
-})
+const hasMoreButtons = computed(() => visibleButtons.value.length > props.maxVisibleButtons)
+const inlineButtons = computed(() => (hasMoreButtons.value ? visibleButtons.value.slice(0, props.maxVisibleButtons - 1) : visibleButtons.value))
+const moreButtons = computed(() => visibleButtons.value.slice(inlineButtons.value.length))
 
 const handleClick = (button: ActionButtonConfig<T>, scope: TableScope<T> | T, _event?: Event) => {
     if (normalizeDisabled(button)) return

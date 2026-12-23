@@ -35,17 +35,38 @@ export interface UserInfo {
     can_bind_direct_roles?: boolean
     can_bind_department_roles?: boolean
     is_super_admin?: number
+    is_super_admin_name?: string
     role_ids?: number[]
     dept_id?: number
     created_at?: string
     updated_at?: string
-    [key: string]: unknown
+    status?: number
+    status_name?: string
+    phone_number?: string
+    country_code?: string
+    email?: string
+    departments?: { id: number; name: string; pid?: number }[]
+    role_list?: number[]
+    effective_role_ids?: number[]
+    last_login?: string
+    last_ip?: string
 }
 
 /**
- * Token 响应结果
+ * 服务端会话时间，截止时间使用 Unix 秒
  */
+export interface SessionTiming {
+    session_id: string
+    server_time: number
+    idle_expires_at: number
+    session_expires_at: number
+    access_seconds: number
+    refresh_seconds: number
+    warning_seconds: number
+}
+
 export interface TokenResult {
+    session?: SessionTiming
     previous_session_id?: string
     access_token: string
     token_type: 'Bearer'
@@ -60,9 +81,8 @@ export type LoginResult = TokenResult
 export interface LoginPayload {
     username: string
     password: string
-    captcha_id?: string
-    captcha?: string
-    [key: string]: unknown
+    captcha_id: string
+    captcha: string
 }
 
 export interface LoginOptions {

@@ -62,6 +62,7 @@ describe('AuthenticatedFileImage', () => {
         })
         await flushPromises()
         expect(wrapper.get('img').attributes('src')).toBe('https://example.com/thumb.jpg')
+        expect(wrapper.get('img').attributes('alt')).toBe('photo.jpg')
         expect(wrapper.get('img').attributes('data-lazy')).toBe('true')
         expect(fetchBlob).not.toHaveBeenCalled()
         expect(observers).toHaveLength(0)

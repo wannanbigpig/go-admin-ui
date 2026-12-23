@@ -33,6 +33,7 @@ export default {
         avatarSizeInvalid: '头像图片大小不能超过 2MB！',
     },
     department: {
+        invalidBinding: '所选部门中有无效项，请移除后重新选择。',
         nameRequired: '部门名称不能为空',
         sortRequired: '排序不能为空',
         formName: '部门表单',

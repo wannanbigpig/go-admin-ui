@@ -73,7 +73,7 @@
             </div>
 
             <div class="notification-panel__footer">
-                <el-button v-if="hasPermission('notification:send')" link @click="openNotificationManage">
+                <el-button v-if="hasPermission('notification:send', true)" link @click="openNotificationManage">
                     {{ t('system.notification.manageEntry') }}
                 </el-button>
                 <el-button link type="primary" @click="openNotificationCenter">

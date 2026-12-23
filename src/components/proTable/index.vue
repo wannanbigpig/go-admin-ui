@@ -3,12 +3,12 @@
         <!-- 内建搜索区（columns/search-schema 驱动）；若未配置则保留 search slot 入口 -->
         <div v-if="hasBuiltinSearch || $slots.search" class="xl-container xl-m-bottom-16">
             <slot v-if="$slots.search" name="search" />
-            <el-form v-else ref="searchFormRef" class="xl-search-form" size="default" :model="localModel" @submit.prevent="handleSearch" @keydown.enter.prevent="handleSearch">
+            <el-form v-else ref="searchFormRef" class="xl-search-form" size="default" :model="localModel" @submit.prevent="handleSearch">
                 <el-row :gutter="20">
-                    <el-col v-for="(field, idx) in searchFields" :key="String(field.prop)" :span="field.span ?? 6" v-show="isFieldVisible(idx)">
+                    <el-col v-for="(field, idx) in searchFields" :key="String(field.prop)" :span="field.span ?? 6" :class="{ 'xl-search-range': field.type === 'daterange' }" v-show="isFieldVisible(idx)">
                         <el-form-item :label="field.label" :prop="String(field.prop)">
                             <template v-if="field.type === 'select'">
-                                <el-select v-model="localModel[field.prop]" :placeholder="field.placeholder" clearable>
+                                <el-select :model-value="getSelectValue(localModel[field.prop])" @update:model-value="(value) => (localModel[field.prop] = value)" :placeholder="field.placeholder" clearable>
                                     <el-option v-for="opt in field.options || []" :key="String(opt.value)" :label="opt.label" :value="opt.value" />
                                 </el-select>
                             </template>
@@ -16,22 +16,19 @@
                                 <xl-date-range-picker :model-value="getDateRangeValue(localModel[field.prop])" @update:model-value="(value) => (localModel[field.prop] = value)" />
                             </template>
                             <template v-else>
-                                <el-input v-model.trim="localModel[field.prop]" :placeholder="field.placeholder" clearable />
+                                <el-input :model-value="getInputValue(localModel[field.prop])" :model-modifiers="{ trim: true }" @update:model-value="(value) => (localModel[field.prop] = value)" :placeholder="field.placeholder" clearable />
                             </template>
                         </el-form-item>
                     </el-col>
 
-                    <div ref="searchBtnRef" class="xl-search-btn xl-pro-table__search-btn">
-                        <el-button type="primary" native-type="button" :disabled="loading" @click="handleSearch">{{ searchText }}</el-button>
-                        <el-button native-type="button" :disabled="loading" @click="handleReset">{{ resetText }}</el-button>
-                        <el-text v-show="canCollapse" class="xl-collapsible xl-cursor-pointer" type="primary" @click="toggleCollapse">
-                            {{ isExpanded ? collapseText : expandText }}
-                            <el-icon>
-                                <i-ep-arrow-down v-show="!isExpanded" />
-                                <i-ep-arrow-up v-show="isExpanded" />
-                            </el-icon>
-                        </el-text>
-                    </div>
+                    <xl-collapsible-search-btn
+                        ref="searchButtons"
+                        v-model:expanded="isExpanded"
+                        class="xl-pro-table__search-btn"
+                        :collapsible="canCollapse"
+                        :loading="loading"
+                        @reset="handleReset"
+                    />
                 </el-row>
             </el-form>
         </div>
@@ -63,8 +60,8 @@
                 :selectable="selectable"
                 :height="height"
                 :pagination="pagination"
-                @size-change="handleTableSizeChange"
-                @current-change="handleTableCurrentChange"
+                @size-change="handleSizeChange"
+                @current-change="handleCurrentChange"
                 @selection-change="(selection) => emit('selection-change', selection)"
                 @sort-change="(payload) => emit('sort-change', payload)"
             >
@@ -80,14 +77,16 @@
                     </template>
                     <template v-else-if="getCellType(scope.item) === 'eye'">
                         <span class="xl-pro-table__eye">
-                            <span>{{ revealMap[String(scope.row?.id ?? scope.item.prop)] ? scope.val : '••••••' }}</span>
+                            <span>{{ revealed.get(scope.row)?.has(scope.item.prop) ? scope.val : '••••••' }}</span>
                             <el-icon
                                 class="xl-cursor-pointer xl-m-left-10"
                                 role="button"
                                 tabindex="0"
-                                :aria-label="t('common.actions.toggleVisibility')"
+                                :aria-label="t('common.actions.toggleField', { field: scope.item.h_label })"
+                                :aria-pressed="!!revealed.get(scope.row)?.has(scope.item.prop)"
                                 @click="toggleReveal(scope.row, scope.item)"
                                 @keydown.enter="toggleReveal(scope.row, scope.item)"
+                                @keydown.space.prevent="toggleReveal(scope.row, scope.item)"
                             >
                                 <i-ep-view />
                             </el-icon>
@@ -106,14 +105,16 @@
     </div>
 </template>
 
-<script setup lang="ts" generic="T extends object">
-import { computed, ref, watch, reactive, getCurrentInstance } from 'vue'
+<script setup lang="ts" generic="T extends object, Query extends object = T">
+import { computed, ref, watch, reactive, shallowReactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { FormInstance } from 'element-plus'
+import xlCollapsibleSearchBtn from '@/components/collapsibleSearchBtn/index.vue'
+import { usePaginationEvents, type PaginationOptions } from '@/components/pagination/usePaginationEvents'
 import xlTableList from '@/components/tableList/index.vue'
 import xlDateRangePicker from '@/components/dateRangePicker/index.vue'
-import type { TableColumn } from '@/types/common'
-import type { ProTableColumns, ProTableSearchSchema, ProTableCellType, ProTableColumn } from './types'
+import type { SortChangePayload, TableCellScope, TableColumn } from '@/types/common'
+import type { ProTableColumns, ProTableSearchSchema, ProTableSearchField, ProTableCellType, ProTableColumn } from './types'
 
 interface Props {
     loading?: boolean
@@ -122,11 +123,11 @@ interface Props {
     /** 兼容旧用法：直接传 TableColumn[]；推荐使用 columns */
     tableTitle?: TableColumn<T>[]
     /** 新用法：列定义（含 search 推导与单元格 type） */
-    columns?: ProTableColumns<T>
+    columns?: ProTableColumns<T, NoInfer<Query>>
     /** 新用法：显式声明搜索 schema；未提供则从 columns.search 推导 */
-    searchSchema?: ProTableSearchSchema
+    searchSchema?: ProTableSearchSchema<NoInfer<Query>>
     /** 内建搜索模型；若启用内建搜索必须传入（v-model:search-model） */
-    searchModel?: Record<string, unknown>
+    searchModel?: Query
     /** 默认折叠后保留显示的搜索字段数，超过则出现展开按钮 */
     searchMaxShow?: number
     border?: boolean
@@ -136,14 +137,7 @@ interface Props {
     treeProps?: { children?: string; hasChildren?: string }
     selectable?: boolean | ((row: T, index: number) => boolean)
     height?: string | number
-    pagination?: {
-        total: number
-        page?: number
-        pageSize?: number
-        currentPage?: number
-        pageSizeChange?: (size: number) => void
-        pageChange?: (page: number) => void
-    }
+    pagination?: PaginationOptions
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -160,17 +154,26 @@ const props = withDefaults(defineProps<Props>(), {
     lazy: false,
     treeProps: () => ({ children: 'children', hasChildren: 'hasChildren' }),
     selectable: false,
-    pagination: () => ({}) as NonNullable<Props['pagination']>,
 })
+
+defineSlots<{
+    td?(scope: TableCellScope<T>): unknown
+    operation?(): unknown
+    empty?(): unknown
+    search?(): unknown
+    actions?(): unknown
+    toolbar?(): unknown
+    'list-header'?(): unknown
+}>()
 
 const emit = defineEmits<{
     'size-change': [size: number]
     'current-change': [page: number]
     'selection-change': [selection: T[]]
-    'sort-change': [payload: { column: unknown; prop: string; order: 'ascending' | 'descending' | null }]
-    search: [model: Record<string, unknown>]
+    'sort-change': [payload: SortChangePayload]
+    search: [model: Partial<NoInfer<Query>>]
     reset: []
-    'update:searchModel': [model: Record<string, unknown>]
+    'update:searchModel': [model: Partial<NoInfer<Query>>]
 }>()
 
 const { t } = useI18n()
@@ -180,14 +183,15 @@ const { t } = useI18n()
  * 将 ProTableColumn 转换为 TableColumn（沿用 tableList 现有渲染管线）。
  * 仅做字段映射，不破坏 customRow 行为。
  */
-const toTableColumn = <R,>(col: ProTableColumn<R>): TableColumn<R> => {
+const toTableColumn = (col: ProTableColumn<T, Query>): TableColumn<T> => {
+    if (col.virtual) return col
     const cellType = col.type
     const needsCustomTd = cellType === 'tag' || cellType === 'avatar' || cellType === 'eye' || cellType === 'custom'
     return {
         ...col,
         h_label: col.h_label ?? col.label ?? '',
         customRow: col.customRow || needsCustomTd,
-    } as TableColumn<R>
+    }
 }
 
 const resolvedTableTitle = computed<TableColumn<T>[]>(() => {
@@ -198,31 +202,31 @@ const resolvedTableTitle = computed<TableColumn<T>[]>(() => {
     return []
 })
 
-const getCellType = (item: TableColumn<T> | ProTableColumn<T>): ProTableCellType | undefined => {
-    return (item as ProTableColumn<T>).type
-}
+const getCellType = (item: TableColumn<T> & { type?: ProTableCellType }): ProTableCellType | undefined => item.type
 
 const resolveTagType = (item: TableColumn<T>, row: T, val: unknown) => {
     if (!item.tag) return 'info'
-    const key = item.tagKey ? (row as Record<string, unknown>)[item.tagKey as string] : val
+    const key = item.tagKey ? row[item.tagKey] : val
     return item.tag[key as string | number]?.type || 'info'
 }
 
 const resolveTagText = (item: TableColumn<T>, row: T, val: unknown) => {
     if (!item.tag) return val
-    const key = item.tagKey ? (row as Record<string, unknown>)[item.tagKey as string] : val
+    const key = item.tagKey ? row[item.tagKey] : val
     return item.tag[key as string | number]?.text ?? val
 }
 
 // ==================== eye 切换 ====================
-const revealMap = reactive<Record<string, boolean>>({})
+const revealed = shallowReactive(new WeakMap<T, Set<TableColumn<T>['prop']>>())
 const toggleReveal = (row: T, item: TableColumn<T>) => {
-    const key = String((row as Record<string, unknown>)?.id ?? item.prop)
-    revealMap[key] = !revealMap[key]
+    const fields = new Set(revealed.get(row))
+    if (fields.has(item.prop)) fields.delete(item.prop)
+    else fields.add(item.prop)
+    revealed.set(row, fields)
 }
 
 // ==================== 内建搜索 ====================
-const searchFields = computed<ProTableSearchSchema>(() => {
+const searchFields = computed<ProTableSearchField[]>(() => {
     if (props.searchSchema && props.searchSchema.length > 0) return props.searchSchema
     if (!props.columns) return []
     return props.columns
@@ -240,7 +244,14 @@ const searchFields = computed<ProTableSearchSchema>(() => {
 const hasBuiltinSearch = computed(() => searchFields.value.length > 0)
 
 const localModel = reactive<Record<string, unknown>>({})
-const getDateRangeValue = (value: unknown): (string | Date)[] | null => (Array.isArray(value) ? value : null)
+const searchSnapshot = (): Partial<Query> => ({ ...props.searchModel, ...localModel })
+const getInputValue = (value: unknown) => (typeof value === 'string' || typeof value === 'number' ? value : null)
+const getSelectValue = (value: unknown) => (typeof value === 'boolean' ? value : getInputValue(value))
+const getDateRangeValue = (value: unknown) => {
+    if (!Array.isArray(value)) return null
+    if (value.every((entry) => typeof entry === 'string')) return value
+    return value.every((entry) => entry instanceof Date) ? value : null
+}
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -248,13 +259,11 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
 
 const isModelValueEqual = (left: unknown, right: unknown): boolean => {
     if (Object.is(left, right)) return true
-    if (Array.isArray(left) || Array.isArray(right)) {
-        if (!Array.isArray(left) || !Array.isArray(right)) return false
+    if (Array.isArray(left) && Array.isArray(right)) {
         if (left.length !== right.length) return false
         return left.every((item, index) => isModelValueEqual(item, right[index]))
     }
-    if (isPlainRecord(left) || isPlainRecord(right)) {
-        if (!isPlainRecord(left) || !isPlainRecord(right)) return false
+    if (isPlainRecord(left) && isPlainRecord(right)) {
         const keys = Object.keys({ ...left, ...right })
         return keys.every((key) => isModelValueEqual(left[key], right[key]))
     }
@@ -264,8 +273,16 @@ const isModelValueEqual = (left: unknown, right: unknown): boolean => {
 // 监听 props.searchModel 的改变（浅层监听其第一层属性变化及对象引用替换）
 watch(
     () => (props.searchModel ? { ...props.searchModel } : null),
-    (newVal) => {
+    (newVal, previous) => {
         if (newVal) {
+            // 翻页只同步分页参数。输入框的草稿要保留到用户主动查询或重置。
+            if (isPlainRecord(newVal) && isPlainRecord(previous) && Object.keys({ ...previous, ...newVal }).every((key) => key === 'page' || key === 'per_page' || isModelValueEqual(newVal[key], previous[key]))) {
+                for (const key of ['page', 'per_page']) {
+                    if (key in newVal) localModel[key] = newVal[key]
+                    else delete localModel[key]
+                }
+                return
+            }
             // 移除 localModel 中 newVal 不存在的 key
             Object.keys(localModel).forEach((key) => {
                 if (!(key in newVal)) {
@@ -283,86 +300,41 @@ watch(
 watch(
     () => ({ ...localModel }),
     (newVal) => {
-        if (props.searchModel) {
-            let hasDiff = false
-            const keys = Object.keys({ ...newVal, ...props.searchModel })
-            for (const key of keys) {
-                if (!isModelValueEqual(newVal[key], props.searchModel[key])) {
-                    hasDiff = true
-                    break
-                }
-            }
-            if (hasDiff) {
-                emit('update:searchModel', { ...newVal })
-            }
+        if (props.searchModel && !isModelValueEqual(newVal, props.searchModel)) {
+            emit('update:searchModel', searchSnapshot())
         }
     }
 )
 
 const isExpanded = ref(false)
 const searchFormRef = ref<FormInstance | null>(null)
-const searchBtnRef = ref<HTMLDivElement | null>(null)
+const searchButtons = ref<InstanceType<typeof xlCollapsibleSearchBtn> | null>(null)
+const searchBtnRef = computed(() => searchButtons.value?.btnRef ?? null)
 
 const canCollapse = computed(() => props.searchMaxShow > 0 && searchFields.value.length > props.searchMaxShow)
 const isFieldVisible = (idx: number) => {
     if (!canCollapse.value) return true
     return isExpanded.value || idx < props.searchMaxShow
 }
-const toggleCollapse = () => {
-    isExpanded.value = !isExpanded.value
-}
-
-const searchText = computed(() => t('common.actions.search'))
-const resetText = computed(() => t('common.actions.reset'))
-const expandText = computed(() => t('common.actions.expand'))
-const collapseText = computed(() => t('common.actions.collapse'))
-
-const instance = getCurrentInstance()
-const hasSizeChangeListener = computed(() => {
-    const props = instance?.vnode.props
-    return !!(props && (props['onSize-change'] || props['onSizeChange']))
-})
-const hasCurrentChangeListener = computed(() => {
-    const props = instance?.vnode.props
-    return !!(props && (props['onCurrent-change'] || props['onCurrentChange']))
-})
-
-const handleTableSizeChange = (size: number) => {
-    if (hasSizeChangeListener.value) {
-        emit('size-change', size)
-    } else {
-        props.pagination?.pageSizeChange?.(size)
-    }
-}
-
-const handleTableCurrentChange = (page: number) => {
-    if (hasCurrentChangeListener.value) {
-        emit('current-change', page)
-    } else {
-        props.pagination?.pageChange?.(page)
-    }
-}
+const { handleSizeChange, handleCurrentChange } = usePaginationEvents(() => props.pagination, emit)
 
 const handleSearch = () => {
-    emit('search', { ...localModel })
+    emit('search', searchSnapshot())
 }
 
 const handleReset = () => {
+    // 只重置表单注册的字段。分页、数据范围等查询参数由页面管理。
     searchFormRef.value?.resetFields()
-    Object.keys(localModel).forEach((key) => {
-        const field = searchFields.value.find((f) => f.prop === key)
-        localModel[key] = field?.type === 'daterange' ? [] : ''
-    })
-    emit('update:searchModel', { ...localModel })
+    emit('update:searchModel', searchSnapshot())
     emit('reset')
 }
 
-// 当 searchSchema 变化时，确保 localModel 含有所有字段（初始化默认 ''）
+// 未提供的下拉字段保持缺省，避免把空字符串传给数字或布尔查询。
 watch(
     () => searchFields.value,
     (fields) => {
         fields.forEach((f) => {
-            if (!(f.prop in localModel)) {
+            if (f.type !== 'select' && !(f.prop in localModel)) {
                 localModel[f.prop] = f.type === 'daterange' ? [] : ''
             }
         })
@@ -411,25 +383,9 @@ defineExpose({
     gap: 12px;
 }
 
-.xl-pro-table__search-btn {
-    display: flex;
-    align-items: center;
-    margin-left: auto;
-    margin-bottom: 18px;
-    padding-right: 12px;
-}
-
 .xl-pro-table__eye {
     display: inline-flex;
     align-items: center;
-}
-
-.xl-collapsible {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-left: 12px;
-    line-height: 32px;
 }
 
 @media (max-width: 960px) {
@@ -440,15 +396,6 @@ defineExpose({
 
     .xl-pro-table__toolbar-actions {
         width: 100%;
-    }
-}
-
-@media (max-width: 600px) {
-    .xl-pro-table__search-btn {
-        width: 100%;
-        margin-left: 0;
-        padding: 0 10px;
-        justify-content: flex-start;
     }
 }
 </style>

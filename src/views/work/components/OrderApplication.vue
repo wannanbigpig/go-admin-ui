@@ -1,15 +1,15 @@
 <template>
-    <xl-drawer :model-value="true" :title="t(existing ? 'work.action.resubmit' : 'work.newOrder')" size="lg" @update:model-value="emit('close')"
+    <xl-drawer :model-value="true" :is-submitting="sending" :title="t(existing ? 'work.action.resubmit' : 'work.newOrder')" size="lg" @update:model-value="emit('close')"
         ><div v-loading="loading" class="body">
             <el-empty v-if="!loading && !existing && !templates.length" :description="t('work.noTemplate')" />
             <el-form v-else ref="formRef" :model="form" label-position="top" :disabled="sending || loading">
                 <div class="pair">
                     <el-form-item :label="t('work.template')" prop="template_id" :rules="[required('work.template')]"
-                        ><el-select v-model="form.template_id" filterable :disabled="!!existing" @change="chooseTemplate"
+                        ><el-select v-model="form.template_id" filterable :disabled="sending || loading || !!existing" @change="chooseTemplate"
                             ><el-option v-for="item in templates" :key="item.id" :value="item.id" :label="item.name" /></el-select
                     ></el-form-item>
                     <el-form-item :label="t('work.origin')" prop="dept_id" :rules="[required('work.origin')]"
-                        ><el-select v-model="form.dept_id" filterable :disabled="!!existing"><el-option v-for="d in departments" :key="d.id" :value="d.id" :label="d.name" /></el-select
+                        ><el-select v-model="form.dept_id" filterable :disabled="sending || loading || !!existing"><el-option v-for="d in departments" :key="d.id" :value="d.id" :label="d.name" /></el-select
                     ></el-form-item>
                 </div>
                 <el-alert v-if="form.template_id && !departments.length" type="warning" :closable="false" :title="t('work.noDept')" />
@@ -198,7 +198,7 @@ onMounted(async () => {
     }
 })
 async function save() {
-    if (!applicationReady.value || !form.dept_id || !form.template_id || uploading.value || failed.value.length || !(await validateFormSafely(formRef.value, 'WorkOrder'))) return
+    if (sending.value || !applicationReady.value || !form.dept_id || !form.template_id || uploading.value || failed.value.length || !(await validateFormSafely(formRef.value, 'WorkOrder'))) return
     const data = { title: form.title, form_data: Object.fromEntries(Object.entries(form.values).filter(([, v]) => v !== '' && v != null)), attachment_uuids: files.value.map((f) => f.uuid) }
     const template_id = form.template_id,
         dept_id = form.dept_id

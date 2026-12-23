@@ -50,20 +50,74 @@
 
 // ==================== 搜索表单样式 ====================
 .xl-search-form {
-    margin-bottom: -18px; // 抵消 el-form-item 的自带底部外边距，使得上下留白完美一致
+    container: xl-search / inline-size;
+    margin-bottom: -18px;
 
-    .el-form-item {
-        margin-bottom: 18px; // 保持行间距正常的间距
-    }
-}
+    // 按搜索区实际宽度限制每行栏数，保留业务指定的更大 span。
+    > .el-row {
+        --xl-search-column: 100%;
+        align-items: flex-end;
 
-@media (max-width: 600px) {
-    .xl-search-form {
-        > .el-row > .el-col {
-            flex: 0 0 100%;
-            max-width: 100%;
+        @container xl-search (min-width: 520px) {
+            --xl-search-column: 50%;
+        }
+        @container xl-search (min-width: 740px) {
+            --xl-search-column: calc(100% / 3);
+        }
+        @container xl-search (min-width: 840px) {
+            --xl-search-column: 25%;
+        }
+        @container xl-search (min-width: 920px) {
+            --xl-search-column: 20%;
         }
 
+        > .el-col {
+            min-width: var(--xl-search-column);
+        }
+
+        > .xl-search-range {
+            min-width: min(100%, max(404px, 2 * var(--xl-search-column)));
+        }
+
+        > .xl-search-btn {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+            align-items: center;
+            row-gap: 8px;
+            box-sizing: border-box;
+            flex: 1 0 auto;
+            min-width: 0;
+            max-width: 100%;
+            padding: 0 10px;
+            margin-bottom: 18px;
+
+            .xl-collapsible {
+                min-height: 32px;
+            }
+        }
+    }
+
+    .el-form-item {
+        flex-wrap: wrap;
+        margin-bottom: 18px;
+    }
+
+    .el-form-item__content {
+        min-width: min(100%, 128px);
+    }
+
+    .xl-search-range .el-form-item__content {
+        min-width: min(100%, 384px);
+    }
+
+    .el-input,
+    .el-select,
+    .el-date-editor {
+        width: 100%;
+    }
+
+    @container xl-search (max-width: 1219px) {
         .el-form-item {
             flex-direction: column;
             align-items: stretch;
@@ -77,16 +131,13 @@
             line-height: 20px;
         }
         .el-form-item__content {
-            min-width: 0;
             margin-left: 0 !important;
         }
-        .el-input,
-        .el-select,
-        .el-date-editor {
-            width: 100%;
-        }
-        .xl-search-btn {
-            flex-wrap: wrap;
+    }
+
+    @container xl-search (max-width: 519px) {
+        > .el-row > .xl-search-btn {
+            justify-content: flex-start;
         }
     }
 }

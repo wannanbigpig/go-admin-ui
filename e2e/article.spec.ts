@@ -33,6 +33,7 @@ interface ArticleFixtureAccess {
     taxonomy?: boolean
     articleTags?: boolean
     files?: boolean
+    uploadFiles?: boolean
     readOnlyMenu?: boolean
     approved?: boolean
     initialStatus?: ArticleDetail['status']
@@ -50,6 +51,7 @@ async function start(page: Page, access: ArticleFixtureAccess) {
     const allowedOps = access.readOnlyMenu ? ['list'] : ops
     const buttons = allowedOps.map((c, i) => ({ id: 100 + i, pid: 2, type: 3, code: 'article:' + c, title: c, is_show: 1 }))
     if (access.files) buttons.push({ id: 199, pid: 2, type: 3, code: 'file:list', title: '浏览文件', is_show: 1 })
+    if (access.uploadFiles) buttons.push({ id: 197, pid: 2, type: 3, code: 'file:create', title: '上传文件', is_show: 1 })
     if (access.unboundDraft) buttons.push({ id: 198, pid: 2, type: 3, code: 'article:aiAssist', title: 'AI 写作辅助', is_show: 1 })
     const directoryButtons = ['list', 'create', 'update', 'delete']
     const categories = [
@@ -216,6 +218,8 @@ async function start(page: Page, access: ArticleFixtureAccess) {
         if (path === 'article/taxonomy-options') return ok({ categories, tags })
         if (path === 'system/file/folder/tree') return ok({ result: [] })
         if (path === 'system/file/list') return list(access.files ? [imageFile] : [])
+        if (path === 'system/file/upload/options') return ok({ active_driver: 'local' })
+        if (path === 'system/file/upload/local' && req.method() === 'POST') return ok(imageFile)
         if (path === 'article/upload' && req.method() === 'POST') return ok({ ...imageFile, name: imageFile.origin_name })
         if (path === 'file/' + imageFile.uuid || (path === 'article/attachment' && url.searchParams.get('uuid') === imageFile.uuid)) {
             return route.fulfill({
@@ -722,6 +726,31 @@ test('保存及复查暂时失败时保留草稿，离开前确认是否放弃',
     expect(await canUnload()).toBe(true)
 })
 
+test('未应用的 Markdown 段落也受离开和刷新保护', async ({ page }) => {
+    await start(page, { edit: true })
+    await go(page, '/content/articles/write/9')
+    const editor = page.getByRole('region', { name: '编辑工作稿' })
+    const canvas = editor.getByRole('textbox', { name: '正文', exact: true })
+    const block = canvas.getByRole('textbox', { name: '编辑本段 Markdown', exact: true })
+    const canUnload = () => page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
+    await canvas.locator('[data-syntax="**"]').first().click()
+    await expect(block).toHaveValue('**原始正文**')
+    expect(await canUnload()).toBe(true)
+    await block.fill('## 无法  转换')
+    expect(await canUnload()).toBe(false)
+    await editor.getByLabel('文章标题').click()
+    await expect(block).toHaveAttribute('aria-invalid', 'true')
+    await editor.getByRole('button', { name: '返回文章管理', exact: true }).click()
+    const confirm = page.getByRole('dialog', { name: '放弃未保存的修改？' })
+    await confirm.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(block).toHaveValue('## 无法  转换')
+    await page.getByRole('button', { name: '刷新页面', exact: true }).click()
+    await confirm.getByRole('button', { name: '取消', exact: true }).click()
+    await block.press('Escape')
+    await expect(block).toBeHidden()
+    expect(await canUnload()).toBe(true)
+})
+
 test('顶栏刷新写作页时先确认是否放弃未保存的内容', async ({ page }) => {
     await start(page, { edit: true })
     await go(page, '/content/articles/write/9')
@@ -795,6 +824,59 @@ test('使用文章权限选择多个标签，保留停用项，发布版显示�
     const detail = page.getByRole('dialog', { name: '文章中心' })
     await expect(detail.getByText('资金', { exact: true })).toBeVisible()
     await expect(detail.getByText('客户服务', { exact: true })).toHaveCount(0)
+})
+
+test('仅有文件浏览权限时隐藏图片上传和拖放入口', async ({ page }) => {
+    await start(page, { edit: true, files: true })
+    await go(page, '/content/articles/write/9')
+    const editor = page.getByRole('region', { name: '编辑工作稿' })
+    await showMarkdownSource(editor)
+    await editor.getByRole('button', { name: '插入图片', exact: true }).click()
+    const picker = page.getByRole('dialog', { name: '选择文件' })
+    await expect(picker).toBeVisible()
+    await expect(picker.getByRole('button', { name: '上传图片' })).toHaveCount(0)
+    await expect(picker.locator('.file-picker-dropzone')).toHaveCount(0)
+})
+
+test('正文图片上传后取消不插入，确认只插入一次', async ({ page }) => {
+    await start(page, { edit: true, files: true, uploadFiles: true })
+    await go(page, '/content/articles/write/9')
+    const editor = page.getByRole('region', { name: '编辑工作稿' })
+    const source = await showMarkdownSource(editor)
+    await source.fill('原始正文')
+    const picker = page.getByRole('dialog', { name: '选择文件' })
+    const release = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    await page.route('**/system/file/upload/local', async (route) => {
+        started.resolve()
+        await release.promise
+        await route.fallback()
+    }, { times: 1 })
+    for (const action of ['取消', '确认']) {
+        await editor.getByRole('button', { name: '插入图片', exact: true }).click()
+        await expect(picker).toBeVisible()
+        const chooser = page.waitForEvent('filechooser')
+        await picker.getByRole('button', { name: '上传图片', exact: true }).click()
+        const uploaded = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/system/file/upload/local'))
+        await (await chooser).setFiles({ name: imageFile.origin_name, mimeType: imageFile.mime_type, buffer: Buffer.alloc(imageFile.size) })
+        if (action === '取消') {
+            await started.promise
+            try {
+                await picker.getByRole('button', { name: '上传图片', exact: true }).click()
+                await expect(page.getByText('当前上传尚未完成，请稍后再试')).toBeVisible()
+                await expect(picker.getByRole('button', { name: '确认', exact: true })).toBeDisabled()
+            } finally {
+                release.resolve()
+            }
+        }
+        await uploaded
+        await expect(picker.getByRole('button', { name: '确认', exact: true })).toBeEnabled()
+        await expect(source).toHaveValue('原始正文')
+        await picker.getByRole('button', { name: action, exact: true }).click()
+        await expect(picker).toBeHidden()
+        if (action === '取消') await expect(source).toHaveValue('原始正文')
+    }
+    await expect.poll(async () => (await source.inputValue()).split('attachment:' + imageFile.uuid).length - 1).toBe(1)
 })
 
 test('Markdown 可视标记支持原地逐字删除，富文本使用独立的排版工具栏', async ({ page }) => {
@@ -1291,7 +1373,8 @@ test('富文本保留字面输入，格式按钮、目录和宽屏共同作用�
 
     await page.setViewportSize({ width: 390, height: 844 })
     await page.emulateMedia({ colorScheme: 'dark' })
-    await page.getByRole('row').filter({ hasText: '差旅报销操作指南' }).getByRole('button', { name: '编辑', exact: true }).click()
+    await page.getByRole('row').filter({ hasText: '差旅报销操作指南' }).getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
     const reopened = page.getByRole('region', { name: '编辑工作稿' })
     await expect(reopened.getByRole('radio', { name: '富文本', exact: true })).toBeChecked()
     const restoredBody = reopened.getByRole('textbox', { name: '正文', exact: true })

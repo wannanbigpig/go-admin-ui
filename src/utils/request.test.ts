@@ -27,7 +27,7 @@ const hoisted = vi.hoisted(() => {
     let requestOnFulfilled: ((config: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>) | undefined
     let requestOnRejected: ((error: unknown) => Promise<never>) | undefined
     let responseOnFulfilled: ((response: Record<string, unknown>) => unknown | Promise<unknown>) | undefined
-    let responseOnRejected: ((error: unknown) => Promise<never>) | undefined
+    let responseOnRejected: ((error: unknown) => Promise<unknown>) | undefined
 
     const mockService = {
         interceptors: {
@@ -139,7 +139,7 @@ describe('utils/request.ts', () => {
     })
 
     it('应导出 axios.create 生成的 service 实例并注册拦截器', () => {
-        expect(service).toBe(hoisted.mockService as unknown as typeof service)
+        expect(service).toBe(hoisted.mockService)
         expect(hoisted.callbacks.requestOnFulfilled).toBeTypeOf('function')
         expect(hoisted.callbacks.requestOnRejected).toBeTypeOf('function')
         expect(hoisted.callbacks.responseOnFulfilled).toBeTypeOf('function')
